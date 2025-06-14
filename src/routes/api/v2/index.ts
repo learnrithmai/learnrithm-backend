@@ -11,6 +11,8 @@ import swaggerUi from "swagger-ui-express";
 import authRouter from "./auth";
 import user from "./user";
 import payment from "./payment";
+import testRouter from "./test";
+import notificationRouter from "./notification";
 
 const router = Router();
 
@@ -22,9 +24,7 @@ if (isDev) {
     swaggerUi.serve,
     swaggerUi.setup(specs, {
       explorer: true,
-    }),
-  );
-  // router.use("/test", require("./test"));
+    }),  );
 }
 
 //*  --------- Public routes ---------------
@@ -33,6 +33,12 @@ router.use("/auth", authRouter);
 //* ---------- Protected routes ------------
 router.use("/user", user);
 router.use("/payment", payment);
+router.use("/admin/notifications", notificationRouter);
+
+// Test routes (only accessible in development)
+if (isDev) {
+  router.use("/test", testRouter);
+}
 
 router
   .route("/upload")
