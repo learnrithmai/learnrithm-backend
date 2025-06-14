@@ -28,7 +28,8 @@ import {
   VerifyEmailQuery,
 } from "@/validations/authSchema";
 import { ENV } from "@/validations/envSchema";
-import { TokenType, AuthType } from "@prisma/client";
+import { AuthType } from "@prisma/client";
+import { TokenType } from "@/types/prisma";
 import axios from "axios";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
