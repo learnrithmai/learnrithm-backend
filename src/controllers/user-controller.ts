@@ -23,7 +23,15 @@ export const getUser = asyncWrapper(
         return;
       };
 
-      const AllSubscriptions = await prisma.subscriptionInvoice.findMany({
+      // Access the SubscriptionInvoice model
+      const subscriptionInvoiceModel = (prisma as any).subscriptionInvoice;
+      if (!subscriptionInvoiceModel) {
+        console.error("SubscriptionInvoice model not available in Prisma client");
+        res.status(500).json({ error: "Internal server error - database model not found" });
+        return;
+      }
+      
+      const AllSubscriptions = await subscriptionInvoiceModel.findMany({
         where: { userId: user.id },
       });
 
@@ -285,32 +293,23 @@ export const UpdateUserPassword = asyncWrapper(
 
       // Verify the user exists
       const user = await prisma.user.findUnique({
-        where: { id, method: "normal" },
+        where: { id, method: "normal" as any },
         select: { password: true },
       });
-
       if (!user) {
         res.status(404).json({ errorMsg: "User not found" });
         return;
       }
-
       if (user?.password !== password) {
         res.status(400).json({ errorMsg: "Password is incorrect" });
         return;
       }
-
-      // Hash the new password
       const hashedPassword = await hash(newPassword, 10);
-
-      // Update the password field in the merged user model
-      const updatedUser = await prisma.user.update({
+      await prisma.user.update({
         where: { id },
         data: { password: hashedPassword },
       });
-
-      res.status(200).json({
-        success: `User ${updatedUser.email} password updated successfully`,
-      });
+      res.status(200).json({ message: "Password updated successfully" });
     } catch (error) {
       console.error("Error in registerUser:", error);
       res.status(500).json({

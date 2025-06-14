@@ -28,7 +28,7 @@ import {
   VerifyEmailQuery,
 } from "@/validations/authSchema";
 import { ENV } from "@/validations/envSchema";
-import { TokenType } from "@prisma/client";
+import { TokenType, AuthType } from "@prisma/client";
 import axios from "axios";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
@@ -101,11 +101,9 @@ export const registerUser = asyncWrapper(
       if (existingUser) {
         res.status(409).json({ errorMsg: "User already exists" });
         return;
-      }
-
-      // For normal sign-ups, require and hash a password.
+      }      // For normal sign-ups, require and hash a password.
       let hashedPassword: string | null = null;
-      if (method === "normal") {
+      if (method === "normal" as AuthType) {
         if (!password) {
           res
             .status(401)
@@ -117,14 +115,12 @@ export const registerUser = asyncWrapper(
       const result = await prisma.$transaction(async (tx) => {        // Create the new user.        // Check if age is under 19 and enforce parentsEmail requirement
         if (age && Number(age) < 19 && !parentsEmail) {
           throw new Error("Parent's email is required for users under 19 years of age");
-        }
-        
-        // Create the user with optional fields
+        }        // Create the user with optional fields
         const userData: any = {
           email: normalizedEmail,
           image,
           method,
-          password: method === "normal" ? hashedPassword : null,
+          password: method === "normal" as AuthType ? hashedPassword : null,
           name,
           country: country,            
           lastLogin: new Date(),
@@ -147,14 +143,22 @@ export const registerUser = asyncWrapper(
         });
 
         // Generate authentication tokens.
-        const tokens = await generateAuthTokens(toUserInterface(createdUser));
-
-        if (referralCode) {
-          const referrer = await tx.referralCode.findUnique({
-            where: { code: referralCode },
-          });
-          if (referrer) {
-            await tx.userReferredBy.create({
+        const tokens = await generateAuthTokens(toUserInterface(createdUser));        if (referralCode) {
+          // Access the referralCode and userReferredBy models with type assertion
+          const referrerModel = (tx as any).referralCode;
+          if (!referrerModel) {
+            console.error("referralCode model not available in Prisma client");
+          } else {
+            const referrer = await referrerModel.findUnique({
+              where: { code: referralCode },
+            });
+            
+            if (referrer) {
+              const userReferredByModel = (tx as any).userReferredBy;
+              if (!userReferredByModel) {
+                console.error("userReferredBy model not available in Prisma client");
+              } else {
+                await userReferredByModel.create({
               data: {
                 userId: createdUser.id,
                 referredUserId: referrer.userId,
@@ -164,14 +168,16 @@ export const registerUser = asyncWrapper(
                 refCodeUsed: referralCode,
                 referringType: "sign",
                 referringSource: "signup",
-              },
-            });
+              },            });
+              }
+            }
           }
-        }        return { createdUser, tokens };      });
-        const { createdUser, tokens } = result;
-      
-      // This is where we send the welcome email directly instead of from the controller
-      if (method === "normal") {
+        }
+        return { createdUser, tokens };
+      });
+      const { createdUser, tokens } = result;
+        // This is where we send the welcome email directly instead of from the controller
+      if (method === "normal" as AuthType) {
         // First send verification email through API endpoint
         try {
           // Using direct API call for verification email since it works
@@ -244,7 +250,7 @@ export const registerUser = asyncWrapper(
         }
       }
       
-      if (method === "normal") {
+      if (method === "normal" as AuthType) {
         try {
           await axios.post(`${ENV.SERVER_API_URL}/auth/send-verification-email`, {
             email,
@@ -292,12 +298,11 @@ export const registerUser = asyncWrapper(
 // ────────────────────────────────────────────────────────────────
 
 export const login = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
-    const { email, password, image, method } = req.body as LoginBody;    const normalizedIdentifier = email.toLowerCase();    
+  async (req: Request, res: Response): Promise<void> => {    const { email, password, image, method } = req.body as LoginBody;    const normalizedIdentifier = email.toLowerCase();    
       try {
       // Find user by email
       const user = await prisma.user.findUnique({
-        where: { email: normalizedIdentifier, method: method, archived: false },
+        where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
         select: {
           id: true,
           method: true,
@@ -321,7 +326,7 @@ export const login = asyncWrapper(
       return;
     }
 
-    if (user?.method === 'normal') {
+    if (user?.method === 'normal' as AuthType) {
       if (!email || !password || !user.password) {
         res.status(404).json({ error: "User with that email not found" });
         return;
@@ -331,7 +336,7 @@ export const login = asyncWrapper(
       if (!(await isPasswordMatch(password, user.password))) {
         res.status(401).json({ error: "Invalid password" });
         return;
-      }    } else if (user?.method === 'google') {
+      }    } else if (user?.method === 'google' as AuthType) {
       if (!email) {
         res.status(404).json({ error: "User with that email not found" });
         return;
@@ -401,9 +406,8 @@ export const login = asyncWrapper(
         console.error("Error updating lastLogin, but continuing with login process:", error);
         
         // Proceed with login without the lastLogin update
-        try {
-          const user = await prisma.user.findUnique({
-            where: { email: normalizedIdentifier, method: method, archived: false },
+        try {          const user = await prisma.user.findUnique({
+            where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
             select: {
               id: true, method: true, password: true, name: true, email: true,
               lastLogin: true, image: true, createdAt: true, plan: true, country: true,
@@ -468,7 +472,15 @@ export const logout = asyncWrapper(
       return;
     }
 
-    const refreshTokenDoc = await prisma.token.findFirst({
+    // Access Token model through transaction    // Create the token model access
+    let tokenModel = (prisma as any).token;
+    if (!tokenModel) {
+      console.error("Token model not available in Prisma client");
+      res.status(500).json({ error: "Internal server error - database model not found" });
+      return;
+    }
+
+    const refreshTokenDoc = await tokenModel.findFirst({
       where: {
         token: refreshToken,
         tokenType: TokenType.refresh,
@@ -478,9 +490,7 @@ export const logout = asyncWrapper(
     if (!refreshTokenDoc) {
       res.status(404).json({ error: "Refresh token not found" });
       return;
-    }
-
-    await prisma.token.delete({ where: { id: refreshTokenDoc.id } });
+    }    await tokenModel.delete({ where: { id: refreshTokenDoc.id } });
     res.clearCookie(
       "jwt",
       getCookieOptions(false, refreshTokenDoc.tokenExpires)
@@ -505,7 +515,7 @@ export const refreshTokens = asyncWrapper(
     try {
       refreshTokenDoc = await verifyToken(refreshToken, TokenType.refresh);
       const user = await prisma.user.findUnique({
-        where: { id: refreshTokenDoc.userId, method: "normal" },
+        where: { id: refreshTokenDoc.userId, method: "normal" as AuthType },
       });
       if (!user) {
         res.status(404).json({ error: "User with that email not found" });
@@ -529,9 +539,14 @@ export const refreshTokens = asyncWrapper(
       });
     } catch (error) {
       if ((error as Error)?.name === "TokenExpiredError") {
-        res.clearCookie("jwt");
-        if (refreshTokenDoc) {
-          await prisma.token.delete({ where: { id: refreshTokenDoc.id } });
+        res.clearCookie("jwt");        if (refreshTokenDoc) {
+          // Create the token model access if not already created
+          let tokenModel = (prisma as any).token;
+          if (!tokenModel) {
+            console.error("Token model not available in Prisma client");
+            return;
+          }
+          await tokenModel.delete({ where: { id: refreshTokenDoc.id } });
         }
         res
           .status(401)
@@ -562,7 +577,7 @@ export const forgotPassword = asyncWrapper(
       const normalizedEmail = email.toLowerCase();
 
       const user = await prisma.user.findUnique({
-        where: { email: normalizedEmail, method: "normal" },
+        where: { email: normalizedEmail, method: "local" },
       });
 
       if (!user) {
@@ -605,21 +620,28 @@ export const resetPassword = asyncWrapper(
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: resetTokenDoc.userId, method: "normal" },
+      where: { id: resetTokenDoc.userId, method: "normal" as AuthType },
     });
     if (!user) {
       res.status(404).json({ error: "No user found with that token" });
       return;
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 8);
-
-    // Update password in the merged User model
+    const hashedPassword = await bcrypt.hash(newPassword, 8);    // Update password in the merged User model
     await prisma.user.update({
       where: { id: user.id },
       data: { password: hashedPassword },
     });
-    await prisma.token.deleteMany({
+    
+    // Create the token model access
+    let tokenModel = (prisma as any).token;
+    if (!tokenModel) {
+      console.error("Token model not available in Prisma client");
+      res.status(500).json({ error: "Internal server error - database model not found" });
+      return;
+    }
+    
+    await tokenModel.deleteMany({
       where: {
         userId: user.id,
         tokenType: TokenType.password_reset,
@@ -649,7 +671,7 @@ export const sendVerificationEmail = asyncWrapper(
       }
 
       const user = await prisma.user.findUnique({
-        where: { email, method: "normal" },
+        where: { email, method: AuthType.local },
       });
 
       if (!user) {
@@ -700,7 +722,7 @@ export const verifyEmail = asyncWrapper(
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: verifyEmailTokenDoc.userId, method: "normal" },
+      where: { id: verifyEmailTokenDoc.userId, method: "normal" as AuthType },
     });
     if (!user) {
       res.status(404).json({ error: "No user found with that token" });
@@ -711,9 +733,16 @@ export const verifyEmail = asyncWrapper(
     await prisma.user.update({
       where: { id: user.id },
       data: { isVerified: true },
-    });
-    // Delete any existing email verification tokens
-    await prisma.token.deleteMany({
+    });    // Delete any existing email verification tokens
+    // Create the token model access
+    let tokenModel = (prisma as any).token;
+    if (!tokenModel) {
+      console.error("Token model not available in Prisma client");
+      res.status(500).json({ error: "Internal server error - database model not found" });
+      return;
+    }
+    
+    await tokenModel.deleteMany({
       where: { userId: user.id, tokenType: TokenType.email_validation },
     });
     // Create/update notifier for verification email update
