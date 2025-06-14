@@ -28,8 +28,8 @@ model User {
   country                    String?
   lastLogin                  DateTime?
   institution                String?
-  phoneNumber                String?   
-  linkedin                   String?   
+  phoneNumber                String?
+  linkedin                   String?
   instagram                  String?
   facebook                   String?
   x                          String?
@@ -38,189 +38,125 @@ model User {
   createdAt                  DateTime? @default(now())
   archived                   Boolean   @default(false)
   language                   String    @default("english")
-  howDidYouFindUs            String
+  howDidYouFindUs            String?
   whoAreYou                  String?
   age                        Int?
+  parentsEmail               String?
 }
-
 
 //////////////////////////
 //     Course Models    //
 //////////////////////////
 
 model Course {
-  id                  String   @id @map("_id") @default(auto()) @db.ObjectId
-  userId              String? 
-  email               String?  
-  content             String
-  type                String?
-  mainTopic           String?
-  language            String?
-  photo               String?
-  createdAt           DateTime @default(now())
-  endedAt             DateTime?
+  id               String   @id @map("_id") @default(auto()) @db.ObjectId
+  title            String
+  description      String?
+  pdfLink          String?
+  courseType       String?
+  topicType        String?
+  courseSkillType  String?
+  minimumAge       Int?
+  maximumAge       Int?
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
 }
 
-/////////////////////////////
-// Referral Program Models //
-/////////////////////////////
-
-model userReferredBy {
-  id                          String   @id @map("_id") @default(auto()) @db.ObjectId
-  userId                      String   @unique
-  referredUserId              String
-  email                       String   @unique
-  referredUserEmail           String  
-  date                        DateTime
-  refCodeUsed                 String
-  referringType               ReferringType
-  referringSource             String?
-}
-
-model referralCode {
-  id                          String   @id @map("_id") @default(auto()) @db.ObjectId
-  userId                      String
-  email                       String
-  code                        String  @unique
-  referredAmount              Int     @default(0)
+model Game {
+  id               String   @id @map("_id") @default(auto()) @db.ObjectId
+  userId           String?  @db.ObjectId
+  gameType         String?
+  currentLevel     Int      @default(1)
+  currentQuestion  Int?     @default(1)
+  questionAmount   Int?     @default(10)
+  currentScore     Int?     @default(0)
+  correctAnswers   String?
+  givenAnswers     String?
+  isCompleted      Boolean  @default(false)
+  topic            String?
+  difficulty       String?
+  createdAt        DateTime @default(now())
+  expireAt         DateTime?
 }
 
 //////////////////////////
-//     Utils Models     //
+//      User Data      //
 //////////////////////////
 
-model Token {
-  id                      String    @id @map("_id") @default(auto()) @db.ObjectId
-  token                   String
-  email                   String
-  userId                  String
-  tokenExpires            DateTime
-  tokenType               TokenType
-
-  @@unique([userId, tokenType], name: "userId_tokenType")
+model UserCourse {
+  id               String   @id @map("_id") @default(auto()) @db.ObjectId
+  userId           String   @db.ObjectId
+  courseId         String   @db.ObjectId
+  quizzesTaken     Int      @default(0)
+  progress         Int      @default(0)
+  createdAt        DateTime @default(now())
+  completedAt      DateTime?
+  lastAccessed     DateTime?
+  notes            String?
 }
 
-model Streaker {
-  id                      String   @id @map("_id") @default(auto()) @db.ObjectId
-  userId                  String   @unique
-  email                   String   @unique
-  dateSign                DateTime @default(now())
-  courseDo                Boolean  @default(false)
-  quizDo                  Boolean  @default(false)
+model UserQuizScore {
+  id               String   @id @map("_id") @default(auto()) @db.ObjectId
+  userId           String   @db.ObjectId
+  quizId           String   @db.ObjectId
+  score            Int
+  questionAnswers  Json?
+  createdAt        DateTime @default(now())
+}
+
+//////////////////////////
+//  Notification Models //
+//////////////////////////
+
+model Notification {
+  id               String           @id @map("_id") @default(auto()) @db.ObjectId
+  userId           String           @db.ObjectId
+  title            String
+  message          String
+  isRead           Boolean          @default(false)
+  type             String?
+  link             String?
+  createdAt        DateTime         @default(now())
+  expiresAt        DateTime?
 }
 
 model Notifier {
-  id                      String   @id @map("_id") @default(auto()) @db.ObjectId
-  userId                  String   
-  email                   String   
-  notify                  DateTime @default(now())
-  notifyType              NotificationType @default(all_user)
+  id               String           @id @map("_id") @default(auto()) @db.ObjectId
+  userId           String           @db.ObjectId
+  email            String
+  notifyType       NotificationType @default(all_user)
+  notify           DateTime?
 }
 
 //////////////////////////
-//   Payment models     //
+//    Analytics Models  //
 //////////////////////////
 
-model Subscription {
-id                        String       @id @map("_id")
-userId                    String       @unique   
-email                     String       @unique
-
-cardBrand                 String?
-cardLastFour              String?
-
-status                    String
-trialEndsAt               String?
-
-product                   String
-
-subscriptionCreatedAt     String
-subscriptionStartAt       String
-subscriptionRenewsAt      String
+model UserActivity {
+  id               String   @id @map("_id") @default(auto()) @db.ObjectId
+  userId           String   @db.ObjectId
+  action           String
+  details          Json?
+  createdAt        DateTime @default(now())
 }
-
-model SubscriptionInvoice {
-id                        String       @id @map("_id")
-subscriptionId            String
-userId                    String       
-email                     String
-
-status                    String
-product                   String
-billingReason             String
-
-subscriptionStartAt       String
-subscriptionEndAt         String
-}
-
-//////////////////////////
-//   Streak models      //
-//////////////////////////
 
 model Streak {
-  id                String   @id @map("_id") @default(auto()) @db.ObjectId
-  email             String
-  date              DateTime
-  activities        String[]
-  point             Int
-
-  @@unique([email, date])
-}
-
-model Score {
-  id                String   @id @map("_id") @default(auto()) @db.ObjectId
-  email             String   @unique
-  score             Int
-}
-
-//////////////////////////
-//   Quiz Game Models   //
-//////////////////////////
-
-model Game {
-  id          String     @id @map("_id") @default(auto()) @db.ObjectId
-  userId      String     // Reference to User.id
-  timeStarted DateTime
-  topic       String
-  timeEnded   DateTime?
-  gameType    GameType
-  language    String
-  questions   Question[] @relation("GameQuestions")
-}
-
-model Question {
-  id                String   @id @map("_id") @default(auto()) @db.ObjectId
-  question          String
-  answer            String
-  gameId            String
-  options           Json?
-  percentageCorrect Float?
-  questionType      GameType
-  userAnswer        String?
-  isCorrect         Boolean?
-  game              Game     @relation("GameQuestions", fields: [gameId], references: [id])
-}
-
-model TopicCount {
-  id    String @id @map("_id") @default(auto()) @db.ObjectId
-  topic String @unique
-  count Int
+  id               String   @id @map("_id") @default(auto()) @db.ObjectId
+  userId           String   @db.ObjectId
+  type             StreakType
+  date             DateTime @default(now())
+  points           Int      @default(1)
 }
 
 //////////////////////////
 //       Enums          //
 //////////////////////////
 
-enum GameType {
-  mcq
-  open_ended
-}
-
-enum TokenType {
-  email_validation
-  password_reset
-  access
-  refresh
+enum AuthType {
+  local
+  google
+  microsoft
+  apple
 }
 
 enum NotificationType {
@@ -241,6 +177,7 @@ enum NotificationType {
   subscription_updated
   subscription_cancelled
   subscription_expired
+  subscription_followup
 
   subscription_payment_success
   subscription_payment_failed
@@ -268,7 +205,8 @@ enum ReferringType {
   charged_yearly
 }
 
-enum AuthType {
-  google
-  normal
+enum StreakType {
+  sign
+  course
+  quiz
 }

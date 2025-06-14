@@ -1044,3 +1044,120 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
     throw error;
   }
 };
+
+/**
+ * Send a personalized subscription follow-up email to users who haven't subscribed to Pro
+ * after creating their account
+ * @param {User} user User object 
+ * @param {number} daysSinceRegistration Number of days since the user registered
+ * @returns {Promise<void>}
+ */
+export const sendSubscriptionFollowUpEmail = async (user: any, daysSinceRegistration: number): Promise<void> => {
+  // Extract user information for personalization and handle potentially null values
+  const { 
+    name = "there", 
+    email, 
+    whoAreYou = null, 
+    howDidYouFindUs = null, 
+    country = null 
+  } = user || {};
+  
+  // Validate that we have at least an email address
+  if (!email) {
+    logger.error(`Cannot send subscription follow-up email: Missing email address`);
+    throw new Error("Cannot send subscription follow-up email: Missing email address");
+  }
+  
+  // Define personalized greeting based on time of day
+  const hour = new Date().getHours();
+  let timeBasedGreeting = "Hey";
+  if (hour < 12) timeBasedGreeting = "Good morning";
+  else if (hour < 18) timeBasedGreeting = "Good afternoon";
+  else timeBasedGreeting = "Good evening";
+  
+  // Customize message based on user type
+  let userTypeMessage = "";
+  if (whoAreYou) {
+    if (whoAreYou.toLowerCase().includes("student") || whoAreYou.toLowerCase().includes("schooler")) {
+      userTypeMessage = `As someone in education, I know how tight budgets can be. That's why I'm genuinely curious if the pricing is what's holding you back from the Pro plan, or if there's something else I should know about.`;
+    } else if (whoAreYou.toLowerCase().includes("graduate") || whoAreYou.toLowerCase().includes("phd")) {
+      userTypeMessage = `I've been thinking about how Learnrithm AI could better support your post-graduation learning journey. I'd love to know if there are specific features or pricing considerations I should be thinking about to make the Pro version more appealing to you.`;
+    } else {
+      userTypeMessage = `I'm always trying to understand how Learnrithm AI can better serve different learning styles and needs. Your perspective would be incredibly valuable to me.`;
+    }
+  } else {
+    userTypeMessage = `I'm always trying to better understand our users' needs. Your perspective would be immensely helpful to me.`;
+  }
+  
+  // Customize subject line
+  const subject = `${name}, a personal note from Peter (Learnrithm AI founder)`;
+  
+  // Create personalized content
+  const appUrl = `${ENV.CLIENT_URL}/dashboard/pricing?coupon=UNLIMITED`;
+  const content = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+      <h1 style="font-size: 22px; font-weight: normal; margin-bottom: 20px;">Just Checking In</h1>
+      
+      <p>${timeBasedGreeting} ${name},</p>
+      
+      <p>It's Peter here – the founder of Learnrithm AI. I wanted to personally reach out since I noticed you created an account ${daysSinceRegistration} days ago, and I'm genuinely curious about your experience so far.</p>
+      
+      <p>First off, thank you for signing up. Every person who joins our platform means a lot to me. I built Learnrithm AI because I believe everyone deserves powerful AI learning tools that adapt to their unique needs.</p>
+      
+      <p>I noticed you're currently using our free plan, and I wanted to check in about that. This isn't an automated marketing email – I'm truly interested in understanding if there's something specific that's keeping you from trying our Pro features.</p>
+      
+      <p>${userTypeMessage}</p>
+      
+      <p>I'd be grateful to hear your thoughts on any of these:</p>
+      
+      <ul>
+        <li><strong>Is the pricing not right for your needs?</strong> If it's a financial constraint, please let me know. We're a small company, but I believe strongly in accessibility, and I'd love to work something out.</li>
+        
+        <li><strong>Are you missing features that would matter to you?</strong> I'd love to hear what would make the Pro plan more valuable from your perspective.</li>
+        
+        <li><strong>Did you encounter any issues or friction?</strong> Every piece of feedback helps us improve.</li>
+      </ul>
+      
+      <p>You can view our Pro plan features <a href="${appUrl}" style="color: #4A6FFF; text-decoration: underline;">here</a>, but honestly, I'm more interested in starting a conversation about your specific needs.</p>
+      
+      <p>This email comes directly to my inbox – just hit reply and I'll personally read and respond to your message. Even a quick note would be incredibly helpful.</p>
+      
+      <p>Thank you for being part of this journey.</p>
+      
+      <div style="margin-top: 30px;">
+        <p>Warmly,</p>
+        <p style="font-weight: bold; margin-bottom: 0;">Peter</p>
+        <p style="margin-top: 0;">Founder, Learnrithm AI</p>
+        <p style="font-size: 12px; color: #777; margin-top: 20px;">P.S. I really do read and respond to these emails personally. If you're having any issues or questions about the platform, I'm here to help.</p>
+      </div>
+    </div>
+  `;
+  
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    }
+  ];
+    
+  const mailOptions: SendMailOptions = {
+    from: ENV.ZOHO_SMTP_USERNAME
+      ? `Peter from Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+      : "peter@learnrithm.com",
+    to: email,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+    replyTo: "peter@Learnrithm.com", // Direct replies to Peter
+  };
+  
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    logger.info(`Subscription follow-up email sent to ${email} (registered ${daysSinceRegistration} days ago)`);
+    return mailInfo;
+  } catch (error: any) {
+    logger.error(`Failed to send subscription follow-up email to ${email}: ${error?.message}`);
+    throw error;
+  }
+};

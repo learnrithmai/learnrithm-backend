@@ -8,4 +8,5 @@ export interface User {
   whoAreYou?: string;
   age: number | null;
   birthDate: Date | null;
+  parentsEmail?: string | null;
 }

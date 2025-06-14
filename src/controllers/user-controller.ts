@@ -50,7 +50,8 @@ export const getUser = asyncWrapper(
           // Adding required fields with default values
           howDidYouFindUs: user.howDidYouFindUs || "unknown",
           whoAreYou: user.whoAreYou || "unknown",
-          age: user.age || 0
+          age: user.age || 0,
+          parentsEmail: (user as any).parentsEmail || null
         },
         subscriptions,
         currentSubscription,

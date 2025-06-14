@@ -17,7 +17,8 @@ export type profile = {
   userId: string;
   country?: string;
   createdAt?: Date;
-  userDetails: {    name: string;
+  userDetails: {    
+    name: string;
     email: string;
     isVerified: boolean;
     lastLogin?: Date;
@@ -32,6 +33,7 @@ export type profile = {
     howDidYouFindUs: string;
     whoAreYou: string;
     age: number;
+    parentsEmail?: string; // Added parent's email field
   },
   subscriptions?: subscriptionProfile[];
   currentSubscription?: subscriptionProfile;

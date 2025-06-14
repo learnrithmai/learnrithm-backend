@@ -258,4 +258,135 @@ router.post("/inactive-users/start-scheduler", asyncWrapper(async (req: Request,
   }
 }));
 
+/**
+ * Route to test subscription follow-up email count
+ * @route GET /api/v2/test/subscription-followup/count
+ * @access Admin
+ */
+router.get("/subscription-followup/count", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    // Import directly here to avoid circular dependencies
+    const { getNonSubscribedUsers } = require("@/services/scheduler/subscriptionFollowUpService");
+    
+    // Use a higher limit to get a good overview
+    const users = await getNonSubscribedUsers(1000, 0);
+    
+    res.status(200).json({
+      success: true,
+      count: users.length,
+      message: `Found ${users.length} users who are eligible for subscription follow-up emails`
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error counting subscription follow-up users: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+/**
+ * Route to test processing a batch of subscription follow-up emails
+ * @route POST /api/v2/test/subscription-followup/process-batch
+ * @access Admin
+ */
+router.post("/subscription-followup/process-batch", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    // Import directly here to avoid circular dependencies
+    const { processNonSubscribedUsersBatch } = require("@/services/scheduler/subscriptionFollowUpService");
+    
+    const emailsSent = await processNonSubscribedUsersBatch();
+    
+    res.status(200).json({
+      success: true,
+      processed: emailsSent,
+      message: `Processed ${emailsSent} subscription follow-up emails`
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error processing subscription follow-up batch: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+/**
+ * Route to test sending a single subscription follow-up email
+ * @route POST /api/v2/test/email/subscription-followup
+ * @access Admin
+ */
+router.post("/email/subscription-followup", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    const { email, daysSinceRegistration = 2 } = req.body;
+    
+    if (!email) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "Email is required" 
+      });
+    }
+    
+    // Check if the user exists
+    const dbUser = await prisma.user.findFirst({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        createdAt: true,
+        country: true,
+        whoAreYou: true,
+        howDidYouFindUs: true,
+        age: true
+      }
+    });
+    
+    if (!dbUser) {
+      return res.status(404).json({ 
+        success: false, 
+        message: "User not found" 
+      });
+    }
+    
+    // Import directly here to avoid circular dependencies
+    const { sendSubscriptionFollowUpEmail } = require("@/utils/emailUtils");
+    
+    await sendSubscriptionFollowUpEmail(dbUser, daysSinceRegistration);
+    
+    res.status(200).json({
+      success: true,
+      message: `Test subscription follow-up email sent to ${email}`
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error sending test subscription follow-up email: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+/**
+ * Route to force start the subscription follow-up scheduler
+ * @route POST /api/v2/test/subscription-followup/start-scheduler
+ * @access Admin
+ */
+router.post("/subscription-followup/start-scheduler", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    // Import directly here to avoid circular dependencies
+    const { initSubscriptionFollowUpScheduler } = require("@/services/scheduler/subscriptionFollowUpService");
+    
+    // Force start the scheduler
+    initSubscriptionFollowUpScheduler(true);
+    
+    res.status(200).json({
+      success: true,
+      message: "Subscription follow-up email scheduler has been started"
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error starting subscription follow-up scheduler: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
 export default router;

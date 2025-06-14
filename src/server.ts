@@ -27,6 +27,7 @@ import {
   morganSuccessHandler,
 } from "./config/logging/morganConfig";
 import { initInactiveUserEmailScheduler } from "./services/scheduler/inactiveUserEmailService";
+import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscriptionFollowUpService";
 
 dotenv.config();
 
@@ -121,10 +122,9 @@ async function startServer() {
     //   addr: port,
     //   authtoken_from_env: true,
     // });
-    // logger.info(`ngrok tunnel established at: ${publicUrl.url()}`);
-
-    // Initialize the inactive user email scheduler
+    // logger.info(`ngrok tunnel established at: ${publicUrl.url()}`);    // Initialize the email schedulers
     initInactiveUserEmailScheduler();
+    initSubscriptionFollowUpScheduler();
   } catch (error) {
     logger.error("Failed to connect to the database", error as string);
     process.exit(1);
