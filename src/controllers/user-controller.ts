@@ -34,8 +34,7 @@ export const getUser = asyncWrapper(
       const userProfile: profile = {
         userId: user.id,
         country: user.country || undefined,
-        createdAt: user.createdAt ? new Date(user.createdAt) : undefined,
-        userDetails: {
+        createdAt: user.createdAt ? new Date(user.createdAt) : undefined,        userDetails: {
           name: user.name,
           lastLogin: user.lastLogin ? new Date(user.lastLogin) : undefined,
           email: user.email,
@@ -48,6 +47,10 @@ export const getUser = asyncWrapper(
           instagram: user.instagram ?? undefined,
           facebook: user.facebook ?? undefined,
           x: user.x ?? undefined,
+          // Adding required fields with default values
+          howDidYouFindUs: user.howDidYouFindUs || "unknown",
+          whoAreYou: user.whoAreYou || "unknown",
+          age: user.age || 0
         },
         subscriptions,
         currentSubscription,

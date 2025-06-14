@@ -17,13 +17,12 @@ export type profile = {
   userId: string;
   country?: string;
   createdAt?: Date;
-  userDetails: {
-    name: string;
+  userDetails: {    name: string;
     email: string;
     isVerified: boolean;
     lastLogin?: Date;
     image?: string;
-    birthDate: Date;
+    birthDate?: Date;
     phoneNumber?: string;
     institution?: string;
     linkedin?: string;
