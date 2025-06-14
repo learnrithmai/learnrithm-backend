@@ -38,6 +38,24 @@ export const registerUserSchema = {
       (val) => (val === '' ? undefined : val),
       z.string().optional()
     ),
+    /**
+     * @swagger
+     * properties:
+     *   parentsEmail:
+     *     type: string
+     *     format: email
+     *     description: Required for users under 19 years of age. Parent's or guardian's email address.
+     *     example: parent@example.com
+     */    /**
+     * Parent's email field for users under 19 years of age
+     * @swagger
+     * schema:
+     *   parentsEmail:
+     *     type: string
+     *     format: email
+     *     description: Required for users under 19 years of age
+     */
+    parentsEmail: z.string().email({ message: "Parent's email must be a valid email address" }).optional(),
   }),
 };
 

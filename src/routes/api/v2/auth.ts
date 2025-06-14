@@ -11,6 +11,7 @@ import {
   sendVerificationEmail,
   verifyEmail,
 } from "@controllers/auth-controller";
+import { validateParentEmail } from "@/middleware/auth/parentEmailValidator";
 import { Request, Response, NextFunction } from "express";
 import {
   registerUserSchema,

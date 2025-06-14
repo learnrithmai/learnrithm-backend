@@ -38,10 +38,9 @@ import { Request, Response } from "express";
 // ────────────────────────────────────────────────────────────────
 
 export const registerUser = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response): Promise<void | Response> => {
     try {
-      console.log('Registration request body:', JSON.stringify(req.body, null, 2));
-        const {
+      console.log('Registration request body:', JSON.stringify(req.body, null, 2));        const {
         email,
         name,
         image,
@@ -53,15 +52,34 @@ export const registerUser = asyncWrapper(
         whoAreYou,
         age,
         birthday,
-      } = req.body as RegisterUserBody;      // Validate required fields.
+        parentsEmail,
+      } = req.body as RegisterUserBody;// Validate required fields.
       const missingFields = [];
       if (!email) missingFields.push('email');
       if (!name) missingFields.push('name');
-      if (!method) missingFields.push('method');
-      // For howDidYouFindUs, we'll allow it to be processed by the schema validation
+      if (!method) missingFields.push('method');      // For howDidYouFindUs, we'll allow it to be processed by the schema validation
       // which will set a default value if it's empty or null
       
       console.log('howDidYouFindUs value type:', typeof howDidYouFindUs, 'value:', howDidYouFindUs);
+      
+      // Validate parent's email for users under 19
+      if (age && Number(age) < 19) {
+        if (!parentsEmail) {
+          return res.status(400).json({
+            errorMsg: "Parent's email is required for users under 19 years of age",
+            field: "parentsEmail"
+          });
+        }
+        
+        // Basic email format validation
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(parentsEmail)) {
+          return res.status(400).json({
+            errorMsg: "Please provide a valid parent's email address",
+            field: "parentsEmail"
+          });
+        }
+      }
       
       if (missingFields.length > 0) {
         console.log('Registration missing fields:', missingFields);
@@ -96,24 +114,37 @@ export const registerUser = asyncWrapper(
         }
         hashedPassword = await bcrypt.hash(password, 10);
       }      // Use a transaction for atomic operations.
-      const result = await prisma.$transaction(async (tx) => {
-        // Create the new user.
+      const result = await prisma.$transaction(async (tx) => {        // Create the new user.        // Check if age is under 19 and enforce parentsEmail requirement
+        if (age && Number(age) < 19 && !parentsEmail) {
+          throw new Error("Parent's email is required for users under 19 years of age");
+        }
+        
+        // Create the user with optional fields
+        const userData: any = {
+          email: normalizedEmail,
+          image,
+          method,
+          password: method === "normal" ? hashedPassword : null,
+          name,
+          country: country,            
+          lastLogin: new Date(),
+          plan: "free",
+          language: "english",
+          // Schema validation will already handle null/empty values with default
+          howDidYouFindUs: howDidYouFindUs || "Not specified",
+          whoAreYou: whoAreYou || undefined,
+          age: age ? Number(age) : null,
+          birthDate: birthday ? new Date(birthday) : new Date()
+        };
+        
+        // Add parentsEmail only if it's provided
+        if (parentsEmail) {
+          userData.parentsEmail = parentsEmail;
+        }
+        
         const createdUser = await tx.user.create({
-          data: {
-            email: normalizedEmail,
-            image,
-            method,
-            password: method === "normal" ? hashedPassword : null,
-            name,
-            country: country,            lastLogin: new Date(),
-            plan: "free",
-            language: "english",
-            // Schema validation will already handle null/empty values with default
-            howDidYouFindUs: howDidYouFindUs || "Not specified",
-            whoAreYou: whoAreYou || undefined,
-            age: age ? Number(age) : null,
-            birthDate: birthday ? new Date(birthday) : new Date(),
-          },        });
+          data: userData
+        });
 
         // Generate authentication tokens.
         const tokens = await generateAuthTokens(toUserInterface(createdUser));
