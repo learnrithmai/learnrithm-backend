@@ -18,8 +18,13 @@ type SubscriptionProfile = {
 };
 
 export const getUserSubscriptions = async (subscriptions: SubscriptionInvoice[]): Promise<SubscriptionProfile[]> => {
-
-  const subscription = await prisma.subscription.findUnique({ where: { id: subscriptions[0].subscriptionId } });
+  // Check if there are any subscriptions
+  if (!subscriptions.length) return [];
+  
+  // Access the Subscription model with proper casing
+  const subscription = await prisma.$transaction(async (tx) => {
+    return tx.subscription.findUnique({ where: { id: subscriptions[0].subscriptionId } });
+  });
 
   if (!subscription) return []
 
@@ -44,7 +49,13 @@ export const getUserSubscriptions = async (subscriptions: SubscriptionInvoice[])
 export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[]): Promise<SubscriptionProfile | undefined> => {
   const currentSubscription = subscriptions.find((sub) => sub.status === "paid" || sub.status === "on_trial");
 
-  const subscription = await prisma.subscription.findUnique({ where: { id: currentSubscription?.subscriptionId } });
+  // If no current subscription, return undefined
+  if (!currentSubscription) return undefined;
+  
+  // Access the Subscription model with proper casing
+  const subscription = await prisma.$transaction(async (tx) => {
+    return tx.subscription.findUnique({ where: { id: currentSubscription?.subscriptionId } });
+  });
 
   if (!subscription) return undefined
 
