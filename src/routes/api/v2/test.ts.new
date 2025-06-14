@@ -1,0 +1,189 @@
+import { Router } from "express";
+import { asyncWrapper } from "@/middleware/asyncWrapper";
+import { Request, Response } from "express";
+import { checkEmailConfig, sendTestEmail } from "@/controllers/email-test-controller";
+import { processAllInactiveUsers, processInactiveUserBatch, getInactiveUsers } from "@/services/scheduler/inactiveUserEmailService";
+import { sendReengagementEmail } from "@/utils/emailUtils";
+import prisma from "@/config/db/prisma";
+
+const router = Router();
+
+/**
+ * Route to test email configuration
+ * @route GET /api/v2/test/email/config
+ * @access Admin
+ */
+router.get("/email/config", checkEmailConfig);
+
+/**
+ * Route to send a test email
+ * @route POST /api/v2/test/email/send
+ * @access Admin
+ */
+router.post("/email/send", sendTestEmail);
+
+/**
+ * Route to show basic email troubleshooting info
+ * @route GET /api/v2/test/email/help
+ * @access Admin
+ */
+router.get(
+  "/email/help",
+  asyncWrapper(async (req: Request, res: Response) => {
+    res.status(200).json({
+      success: true,
+      message: "Email Troubleshooting Guide",
+      help: {
+        commonIssues: [
+          "SMTP connection errors - check host/port settings",
+          "Authentication failures - verify username/password",
+          "Emails not being received - check spam filters",
+          "Rate limiting by email provider",
+        ],
+        checkList: [
+          "Verify SMTP credentials in environment variables",
+          "Ensure proper encryption settings (TLS/SSL)",
+          "Check for network restrictions or firewall issues",
+          "Verify sender email is authorized for the SMTP account",
+        ],
+        logs: "Check server logs for detailed error messages",
+      },
+    });
+  })
+);
+
+/**
+ * Route to test inactive user count
+ * @route GET /api/v2/test/inactive-users/count
+ * @access Admin
+ */
+router.get("/inactive-users/count", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    const inactiveUsers = await getInactiveUsers(1000, 0);
+    res.status(200).json({
+      success: true,
+      count: inactiveUsers.length,
+      message: `Found ${inactiveUsers.length} users inactive for more than 14 days`
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error getting inactive users: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+/**
+ * Route to test inactive user batch processing
+ * @route POST /api/v2/test/inactive-users/process-batch
+ * @access Admin
+ */
+router.post("/inactive-users/process-batch", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    const emailsSent = await processInactiveUserBatch();
+    res.status(200).json({
+      success: true,
+      processed: emailsSent,
+      message: `Processed ${emailsSent} inactive users`
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error processing inactive users: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+/**
+ * Route to test sending all inactive user emails
+ * @route POST /api/v2/test/inactive-users/process-all
+ * @access Admin
+ */
+router.post("/inactive-users/process-all", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    const emailsSent = await processAllInactiveUsers();
+    res.status(200).json({
+      success: true,
+      processed: emailsSent,
+      message: `Processed all inactive users: ${emailsSent} emails sent`
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error processing all inactive users: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+/**
+ * Route to force start the inactive user email scheduler
+ * @route POST /api/v2/test/inactive-users/start-scheduler
+ * @access Admin
+ */
+router.post("/inactive-users/start-scheduler", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    // Import directly here to avoid circular dependencies
+    const { initInactiveUserEmailScheduler } = require("@/services/scheduler/inactiveUserEmailService");
+    
+    // Force start the scheduler
+    initInactiveUserEmailScheduler(true);
+    
+    res.status(200).json({
+      success: true,
+      message: "Inactive user email scheduler has been started"
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error starting inactive user email scheduler: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+/**
+ * Route to test sending a single re-engagement email
+ * @route POST /api/v2/test/email/reengagement
+ * @access Admin
+ */
+router.post("/email/reengagement", asyncWrapper(async (req: Request, res: Response) => {
+  try {
+    const { email, daysSinceLogin = 21, name = "there" } = req.body;
+    
+    if (!email) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "Email is required" 
+      });
+    }
+    
+    // For testing purposes, we'll create a mock user object
+    // This bypasses any database validation issues
+    const mockUser = {
+      id: "test-user-id",
+      email: email,
+      name: name,
+      lastLogin: new Date(Date.now() - (daysSinceLogin * 24 * 60 * 60 * 1000)),
+      createdAt: new Date(Date.now() - (daysSinceLogin * 2 * 24 * 60 * 60 * 1000)),
+      country: "United States",
+      howDidYouFindUs: "search",
+      userType: "student",
+      archived: false,
+      isVerified: true
+    };
+    
+    // Send email using the mock user
+    await sendReengagementEmail(mockUser as any, daysSinceLogin);
+    
+    res.status(200).json({
+      success: true,
+      message: `Test re-engagement email sent to ${email}`
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: `Error sending test re-engagement email: ${error instanceof Error ? error.message : String(error)}`
+    });
+  }
+}));
+
+export default router;

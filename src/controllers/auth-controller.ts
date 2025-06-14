@@ -4,12 +4,12 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { isPasswordMatch } from "@/utils/authUtils";
 import log from "@/utils/chalkLogger";
 import { Prisma } from "@prisma/client";
-import { Prisma } from "@prisma/client";
 import {
   sendRegisterEmail,
   sendResetPasswordEmail,
   sendSuccessResetPasswordEmail,
   sendVerificationEmail as sendVerificationEmailUtil,
+  sendSocialChannelsInvitationEmail,
 } from "@/utils/emailUtils";
 import {
   generateAccessToken,
@@ -136,19 +136,93 @@ export const registerUser = asyncWrapper(
               },
             });
           }
-        }
-
-        return { createdUser, tokens };
-      });
+        }        return { createdUser, tokens };      });
+        const { createdUser, tokens } = result;
       
-      const { createdUser, tokens } = result;
-      await sendRegisterEmail({ name, email });
-
+      // This is where we send the welcome email directly instead of from the controller
       if (method === "normal") {
-        await axios.post(`${ENV.SERVER_API_URL}/auth/send-verification-email`, {
-          email,
-        });
-      }      // Build the client user object.
+        // First send verification email through API endpoint
+        try {
+          // Using direct API call for verification email since it works
+          await axios.post(`${ENV.SERVER_API_URL}/auth/send-verification-email`, {
+            email,
+          });
+          console.log("Verification email sent successfully");
+          
+          // Now try to send welcome email directly with delay
+          setTimeout(async () => {
+            try {
+              const userObject = {
+                name,
+                email,
+              };
+              await sendRegisterEmail(userObject);
+              console.log("Welcome email sent successfully");
+              
+              // Send social channels email with another delay
+              setTimeout(async () => {
+                try {
+                  const socialUserObject = {
+                    name,
+                    email,
+                    country: country || undefined,
+                    userType: whoAreYou || undefined,
+                    howDidYouFindUs: howDidYouFindUs || undefined
+                  };
+                  await sendSocialChannelsInvitationEmail(socialUserObject);
+                  console.log("Social channels email sent successfully");                } catch (socialError: any) {
+                  console.error("Failed to send social channels email:", socialError?.message || "Unknown error");
+                }
+              }, 3000); // 3 second delay after welcome email
+              
+            } catch (welcomeError: any) {
+              console.error("Failed to send welcome email:", welcomeError?.message || "Unknown error");
+            }
+          }, 2000); // 2 second delay after verification email
+          
+        } catch (verificationError: any) {
+          console.error("Failed to send verification email:", verificationError?.message || "Unknown error");
+        }
+      } else {
+        // For non-normal methods (e.g., Google), still send welcome and social emails
+        try {
+          setTimeout(async () => {
+            try {
+              await sendRegisterEmail({ name, email });
+              console.log("Welcome email sent for non-normal auth method");
+              
+              setTimeout(async () => {
+                try {
+                  await sendSocialChannelsInvitationEmail({
+                    name,
+                    email,
+                    country: country || undefined,
+                    userType: whoAreYou || undefined,
+                    howDidYouFindUs: howDidYouFindUs || undefined
+                  });                } catch (socialError: any) {
+                  console.error("Error sending social email for non-normal auth:", socialError?.message || "Unknown error");
+                }
+              }, 3000);
+              
+            } catch (welcomeError: any) {
+              console.error("Error sending welcome email for non-normal auth:", welcomeError?.message || "Unknown error");
+            }
+          }, 1000);
+        } catch (error) {
+          console.error("Failed to schedule emails for non-normal auth:", error);
+        }
+      }
+      
+      if (method === "normal") {
+        try {
+          await axios.post(`${ENV.SERVER_API_URL}/auth/send-verification-email`, {
+            email,
+          });        } catch (verificationError: any) {
+          console.log("Verification email failed but user was created successfully:", verificationError?.message || "Unknown error");
+        }
+      }
+      
+      // Build the client user object.
       const clientUser = {
         id: createdUser.id,
         name: createdUser.name,
@@ -282,9 +356,8 @@ export const login = asyncWrapper(
               lastLogin: new Date()
             }
           });
-          
-          // Try the login again
-          return login(req, res);
+            // Try the login again
+          return login(req, res, () => {});
         } catch (updateError) {
           console.error("Error fixing user record:", updateError);
           res.status(500).json({
@@ -306,9 +379,9 @@ export const login = asyncWrapper(
               howDidYouFindUs: true, whoAreYou: true, age: true, birthDate: true
             },
           });
-          
-          if (!user) {
-            return res.status(404).json({ error: "User with that email not found" });
+            if (!user) {
+            res.status(404).json({ error: "User with that email not found" });
+            return;
           }
           
           const tokens = await generateAuthTokens(toUserInterface(user));
@@ -328,16 +401,16 @@ export const login = asyncWrapper(
             birthDate: user.birthDate?.toISOString() || null,
             tokens,
           };
-          
-          return res.send({
+            res.send({
             success: `Login successful: ${user.name}!`,
             user: clientUser,
           });
+          return;
         } catch (secondError) {
-          console.error("Error in fallback login process:", secondError);
-          return res.status(500).json({
+          console.error("Error in fallback login process:", secondError);          res.status(500).json({
             error: "An error occurred during login. Please try again later."
           });
+          return;
         }
       } else {
         // For other errors, return a generic message

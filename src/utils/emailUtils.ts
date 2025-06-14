@@ -8,6 +8,14 @@ import { Attachment } from "nodemailer/lib/mailer";
 type User = {
   name: string;
   email: string;
+  country?: string | null;
+  userType?: string | null;
+  whoAreYou?: string | null;
+  howDidYouFindUs?: string | null;
+  image?: string | null;
+  age?: number | null;
+  password?: string | null;
+  method?: string;
 };
 
 
@@ -34,7 +42,16 @@ if (ENV.NODE_ENV !== "test") {
 export const sendEmail = async (
   mailOptions: SendMailOptions,
 ): Promise<void> => {
-  return await transporter.sendMail(mailOptions);
+  try {
+    const result = await transporter.sendMail(mailOptions);
+    console.log(`Email sent successfully to ${mailOptions.to}`);
+    return result;
+  } catch (error: any) {
+    console.error(`Failed to send email to ${mailOptions.to}: ${error.message}`);
+    console.error('Email error details:', error);
+    // Re-throw the error to be handled by the caller
+    throw error;
+  }
 };
 
 // Common email template styles
@@ -164,7 +181,7 @@ const createEmailTemplate = (content: string) => `
         </div>
         <div class="footer">
           <p>© ${new Date().getFullYear()} Learnrithm AI. All rights reserved.</p>
-        </div>
+        </
       </div>
     </body>
   </html>
@@ -390,6 +407,126 @@ export const sendRegisterEmail = async (user: User): Promise<void> => {
   const mailInfo = await sendEmail(mailOptions);
   console.log("Message: %s", JSON.stringify(mailInfo));
   logger.info(`A welcome email has been sent to ${user.email}`);
+};
+
+/**
+ * Send social channels invitation email
+ * @param {User} user
+ * @returns {Promise<void>}
+ */
+export const sendSocialChannelsInvitationEmail = async (user: User): Promise<void> => {
+  // Extract all available user information for personalization
+  const { name, email, country, userType, howDidYouFindUs } = user as any;
+  
+  // Define personalized greeting based on time of day
+  const hour = new Date().getHours();
+  let timeBasedGreeting = "Hey";
+  if (hour < 12) timeBasedGreeting = "Good morning";
+  else if (hour < 18) timeBasedGreeting = "Good afternoon";
+  else timeBasedGreeting = "Good evening";
+  
+  // Personalize content based on country if available
+  let countryMessage = "";
+  if (country) {
+    countryMessage = `It's amazing to have someone from ${country} join our global community! Our learners span across 50+ countries, and your perspective will be valuable.`;
+  }
+  
+  // Personalize content based on user type if available
+  let userTypeMessage = "";
+  if (userType) {
+    if (userType.toLowerCase().includes("student")) {
+      userTypeMessage = "As a student, you'll find our Discord especially helpful for study groups, exam prep resources, and connecting with peers who are learning similar subjects.";
+    } else if (userType.toLowerCase().includes("professional")) {
+      userTypeMessage = "As a professional, our community offers networking opportunities, industry discussions, and ways to apply what you learn to real-world challenges in your field.";
+    } else if (userType.toLowerCase().includes("educator")) {
+      userTypeMessage = "As an educator, you'll discover how others are incorporating AI into their teaching methods and find resources to enhance your curriculum.";
+    } else {
+      userTypeMessage = "Your unique background will bring valuable insights to our diverse community of learners!";
+    }
+  }
+  
+  // Personalize based on how they found us
+  let discoveryMessage = "";
+  if (howDidYouFindUs && howDidYouFindUs !== "Not specified") {
+    discoveryMessage = `I noticed you found us through ${howDidYouFindUs}. Many of our most engaged community members came from there too!`;
+  }
+  
+  // Current date for relevance
+  const currentDate = new Date();
+  const currentYear = currentDate.getFullYear();
+  const isJune = currentDate.getMonth() === 5; // June is month 5 (zero-indexed)
+  
+  // Seasonal message
+  let seasonalMessage = "";
+  if (isJune) {
+    seasonalMessage = "By the way, June is our 'Community Collaboration Month' where we highlight projects and collaborations from our members. Perfect timing to join!";
+  }
+  
+  const subject = "Join Our Learnrithm AI Community!";
+  const content = `
+    <div class="minimalistic">
+      <h1>Let's Connect, ${name}!</h1>
+      
+      <p>${timeBasedGreeting} ${name},</p>
+      
+      <p>Peter here – founder of Learnrithm AI. I personally wanted to invite you to our learning communities!</p>
+      
+      ${countryMessage ? `<p>${countryMessage}</p>` : ''}
+      
+      ${discoveryMessage ? `<p>${discoveryMessage}</p>` : ''}
+      
+      <p>I created these community spaces because I firmly believe that learning together is more effective (and a lot more fun!) than learning alone. Our members are sharing insights, helping each other, and making connections that go beyond just education.</p>
+      
+      ${userTypeMessage ? `<p>${userTypeMessage}</p>` : ''}
+      
+      ${seasonalMessage ? `<p>${seasonalMessage}</p>` : ''}
+      
+      <p>Here's what you'll get when you join:</p>
+      <ul>
+        <li>Learning tips and strategies from other students</li>
+        <li>Exclusive content and resources I only share with community members</li>
+        <li>Early access to new features (our community members test everything first!)</li>
+        <li>Direct support from me and my team when you need help</li>
+        <li>Meaningful connections with like-minded learners around the world</li>
+      </ul>
+      
+      <div style="text-align: center; margin: 30px 0;">
+        <a href="https://discord.gg/mDpdEjGGpJ" class="button" style="background-color: #5865F2; margin-right: 10px;">Join Our Discord</a>
+        <a href="https://whatsapp.com/channel/0029Var9cUOBvvsnbSVAY141" class="button" style="background-color: #25D366;">Join Our WhatsApp</a>
+      </div>
+      
+      <p>I personally check in with both communities daily, and I can't wait to welcome you there! If you have any questions before joining, just hit reply – this email comes straight to me.</p>
+      
+      <div class="signature">
+        <p>Looking forward to seeing you,</p>
+        <p>Peter</p>
+        <p>Founder & CEO, Learnrithm AI</p>
+        <p><small>P.S. The communities are completely optional, but they're where the magic happens! Hope to see you there.</small></p>
+      </div>
+    </div>
+  `;
+
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.ZOHO_SMTP_USERNAME
+      ? `Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+      : "support@learnrithm.com",
+    to: user.email,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+  };
+
+  const mailInfo = await sendEmail(mailOptions);
+  console.log("Social channels invitation email sent: %s", JSON.stringify(mailInfo));
+  logger.info(`A social channels invitation email has been sent to ${user.email}`);
 };
 
 // Define a union type for subscription events
@@ -796,6 +933,114 @@ export const sendDynamicEmail = async (
     );
   } catch (error) {
     logger.error(`Failed to send email to ${user.email}: ${error}`);
+    throw error;
+  }
+};
+
+/**
+ * Send a reengagement email to users who have been inactive for a while
+ * @param {User} user User object
+ * @param {number} daysSinceLogin Number of days since the user's last login
+ * @returns {Promise<void>}
+ */
+export const sendReengagementEmail = async (user: User, daysSinceLogin: number): Promise<void> => {
+  // Extract all available user information for personalization
+  const { name, email, country, userType, howDidYouFindUs } = user as any;
+  
+  // Define personalized greeting based on time of day
+  const hour = new Date().getHours();
+  let timeBasedGreeting = "Hey";
+  if (hour < 12) timeBasedGreeting = "Good morning";
+  else if (hour < 18) timeBasedGreeting = "Good afternoon";
+  else timeBasedGreeting = "Good evening";
+  
+  // Get current month for seasonal messaging
+  const currentDate = new Date();
+  const currentMonth = currentDate.toLocaleString('default', { month: 'long' });
+    // Create personalized message based on user type - focusing on personal wellbeing
+  let userTypeMessage = "";
+  if (userType) {
+    if (userType.toLowerCase().includes("student")) {
+      userTypeMessage = `I know how challenging student life can be - balancing academics, personal life, and trying to stay healthy. I just wanted to make sure you're doing well. This time of year can be especially hectic with exams and assignments piling up.`;
+    } else if (userType.toLowerCase().includes("professional")) {
+      userTypeMessage = `I understand how overwhelming work life can get sometimes. Deadlines, meetings, and trying to maintain work-life balance isn't always easy. I just wanted to check in and see how you're doing with everything.`;
+    } else if (userType.toLowerCase().includes("educator")) {
+      userTypeMessage = `I have tremendous respect for educators like you. Teaching can be both incredibly rewarding and demanding at the same time. I just wanted to check if everything is going well in your world lately.`;
+    } else {
+      userTypeMessage = `Life gets busy for all of us in different ways. Sometimes we're focused on work, sometimes on family, sometimes on personal growth or challenges. I just wanted to reach out and see how things are going for you.`;
+    }
+  } else {
+    userTypeMessage = `We all go through busy periods in life where certain things take a back seat. I just wanted to reach out personally and see how you've been doing lately.`;
+  }
+    // Customize subject based on time inactive - focusing on personal concern
+  let subject = "Just checking in – how are you doing?";
+  if (daysSinceLogin > 30) {
+    subject = "Reaching out – is everything alright?";
+  } else if (daysSinceLogin > 14) {
+    subject = `${name}, I wanted to see how you're doing`;
+  }
+  
+  // Create personalized content with app link
+  const appUrl = `${ENV.CLIENT_URL}/dashboard`;  const content = `
+    <div class="minimalistic">
+      <h1>Just Checking In</h1>
+      
+      <p>${timeBasedGreeting} ${name},</p>
+      
+      <p>It's Peter here, founder of Learnrithm AI. I noticed it's been a while since you've been on the platform, and I wanted to reach out personally to see how you're doing.</p>
+      
+      <p>This isn't an automated marketing email – I'm genuinely wondering how things are going in your life. It's been about ${daysSinceLogin} days since you last visited, which made me think maybe life has gotten busy or perhaps there's something else going on.</p>
+      
+      <p>${userTypeMessage}</p>
+      
+      <p>I'm reaching out primarily because:</p>
+      <ol>
+        <li><strong>I care about our users as people first</strong> – Before being users of our platform, you're a person with a life, challenges, and priorities. I sincerely hope you're doing well.</li>
+        <li><strong>I'm here to listen</strong> – If there's anything on your mind, whether it's related to Learnrithm or not, I'd love to hear from you. Sometimes it helps just to have someone to talk to.</li>
+      </ol>
+      
+      <p>Of course, if you've just been caught up with other priorities, that's completely understandable. Life has seasons, and learning tools like ours are here when you need them.</p>
+      
+      <div style="text-align: center; margin: 30px 0;">
+        <a href="${appUrl}" class="button">Visit Learnrithm AI</a>
+      </div>
+      
+      <p>Most importantly, I want you to know that you can <em>always</em> reply directly to this email. It comes straight to me, and I read and personally respond to every message.</p>
+      
+      <p>Whatever is happening in your life right now, I hope it's bringing you growth and fulfillment. And if it's challenging times you're facing, please know that you're not alone.</p>
+        <div class="signature">
+        <p>With genuine care,</p>
+        <p>Peter</p>
+        <p>Founder & CEO, Learnrithm AI</p>
+        <p><small>P.S. This email comes from my personal address. If you reply, it will reach me directly. I'd truly appreciate hearing from you, even just a quick update on how you're doing.</small></p>
+      </div>
+    </div>
+  `;
+  
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    }
+  ];
+    const mailOptions: SendMailOptions = {
+    from: ENV.ZOHO_SMTP_USERNAME
+      ? `Peter from Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+      : "peter@learnrithm.com",
+    to: user.email,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+    replyTo: "peter@Learnrithm.com", // Ensuring the exact email address as requested
+  };
+  
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    logger.info(`Reengagement email sent to ${user.email} (inactive for ${daysSinceLogin} days)`);
+    return mailInfo;
+  } catch (error: any) {
+    logger.error(`Failed to send reengagement email to ${user.email}: ${error?.message}`);
     throw error;
   }
 };
