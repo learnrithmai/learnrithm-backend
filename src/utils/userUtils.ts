@@ -1,5 +1,5 @@
 import prisma from "@/config/db/prisma";
-import { SubscriptionInvoice } from "@prisma/client";
+import { SubscriptionInvoice } from "@/types/prisma";
 
 type SubscriptionProfile = {
   subscriptionId: string;
@@ -21,26 +21,28 @@ export const getUserSubscriptions = async (subscriptions: SubscriptionInvoice[])
   // Check if there are any subscriptions
   if (!subscriptions.length) return [];
   
-  // Access the Subscription model with proper casing
-  const subscription = await prisma.$transaction(async (tx) => {
-    return tx.subscription.findUnique({ where: { id: subscriptions[0].subscriptionId } });
+  // Access the Subscription model
+  const subscriptionModel = (prisma as any).subscription;
+  if (!subscriptionModel) {
+    console.error("Subscription model not available");
+    return [];
+  }
+
+  const subscription = await subscriptionModel.findUnique({ 
+    where: { id: subscriptions[0].subscriptionId } 
   });
 
-  if (!subscription) return []
+  if (!subscription) return [];
 
   return subscriptions.map((sub) => ({
     subscriptionId: sub.subscriptionId,
     orderId: sub.id,
-
     status: sub.status,
     product: sub.product,
-
     cardBrand: subscription.cardBrand ?? undefined,
     cardLastFour: subscription.cardLastFour ?? undefined,
-
     subscriptionStartAt: new Date(sub.subscriptionStartAt),
     subscriptionEndAt: new Date(sub.subscriptionEndAt),
-
     billingReason: sub.billingReason
   }));
 };
@@ -52,26 +54,30 @@ export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[
   // If no current subscription, return undefined
   if (!currentSubscription) return undefined;
   
-  // Access the Subscription model with proper casing
-  const subscription = await prisma.$transaction(async (tx) => {
-    return tx.subscription.findUnique({ where: { id: currentSubscription?.subscriptionId } });
+  // Access the Subscription model
+  const subscriptionModel = (prisma as any).subscription;
+  if (!subscriptionModel) {
+    console.error("Subscription model not available");
+    return undefined;
+  }
+
+  const subscription = await subscriptionModel.findUnique({ 
+    where: { id: currentSubscription.subscriptionId } 
   });
 
-  if (!subscription) return undefined
+  if (!subscription) return undefined;
 
-  return currentSubscription ? {
+  return {
     subscriptionId: currentSubscription.subscriptionId,
     orderId: currentSubscription.id,
-
     status: currentSubscription.status,
     product: currentSubscription.product,
-
     cardBrand: subscription.cardBrand ?? "visa",
     cardLastFour: subscription.cardLastFour ?? "9999",
-
     subscriptionStartAt: new Date(currentSubscription.subscriptionStartAt),
-    subscriptionEndAt: new Date(currentSubscription.subscriptionEndAt),    billingReason: currentSubscription.billingReason
-  } : undefined;
+    subscriptionEndAt: new Date(currentSubscription.subscriptionEndAt),
+    billingReason: currentSubscription.billingReason
+  };
 }
 
 /**

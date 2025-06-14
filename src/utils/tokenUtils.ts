@@ -1,6 +1,6 @@
 import prisma from "@/config/db/prisma";
 import { ENV } from "@/validations/envSchema";
-import { Token, TokenType } from "@prisma/client";
+import { Token, TokenType } from "@/types/prisma";
 import { addDays, addMinutes, getUnixTime } from "date-fns";
 import createHttpError from "http-errors";
 import jwt, { JwtPayload } from "jsonwebtoken";
@@ -32,7 +32,12 @@ const deleteExistingTokens = async (
   userId: string,
   type: TokenType,
 ): Promise<void> => {
-  await prisma.token.deleteMany({
+  const tokenModel = (prisma as any).token;
+  if (!tokenModel) {
+    console.error("Token model not available in Prisma client");
+    throw new Error("Token model not available");
+  }
+  await tokenModel.deleteMany({
     where: { userId, tokenType: type },
   });
 };
@@ -100,7 +105,12 @@ export const saveToken = async (
   // Remove any previous tokens for this user and token type
   await deleteExistingTokens(userId, type);
   const normalizedEmail = email.toLowerCase();
-  return await prisma.token.create({
+  const tokenModel = (prisma as any).token;
+  if (!tokenModel) {
+    console.error("Token model not available in Prisma client");
+    throw new Error("Token model not available");
+  }
+  return await tokenModel.create({
     data: {
       token,
       email: normalizedEmail,
@@ -141,7 +151,12 @@ export const verifyToken = async (
   type: TokenType,
 ): Promise<Token> => {
   const payload = await verifyTokenHelper(token, ENV.JWT_SECRET);
-  const tokenDoc = await prisma.token.findFirst({
+  const tokenModel = (prisma as any).token;
+  if (!tokenModel) {
+    console.error("Token model not available in Prisma client");
+    throw new Error("Token model not available");
+  }
+  const tokenDoc = await tokenModel.findFirst({
     where: {
       token,
       tokenType: type,
