@@ -9,10 +9,9 @@
   "type": "commonjs",
   "engines": {
     "node": ">=14.16"
-  },
-  "scripts": {
+  },  "scripts": {
     "dev": "tsx watch --env-file \".env.development.local\" src/server.ts",
-    "build": "npm run clean && npx tsup src",
+    "build": "npm run clean && npx tsup --config tsup.config.ts",
     "start": "node dist/server.js",
     "start:watch": "tsx watch --env-file .env dist/server.js",
     "test": "vitest run || true",
@@ -24,7 +23,7 @@
     "type-check": "tsc --noEmit",
     "format": "prettier --write \"src/**/*.{ts,tsx}\"",
     "lint-stages": "npm run lint && npm run type-check && npm run format",
-    "prepare": "husky install",
+    "prepare": "git rev-parse --is-inside-work-tree 2>/dev/null && husky install || echo 'Skipping husky install (not a git repo)'",
     "clean": "rimraf dist",
     "dev:prisma:db": "dotenv -e .env.development.local -- prisma db push",
     "dev:prisma:studio": "dotenv -e .env.development.local -- prisma studio",
