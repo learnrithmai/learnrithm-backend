@@ -37,18 +37,64 @@ if (ENV.NODE_ENV !== "test") {
 /**
  * Send an email using the transporter
  * @param {SendMailOptions} mailOptions
- * @returns {Promise<void>}
+ * @returns {Promise<any>}
  */
 export const sendEmail = async (
   mailOptions: SendMailOptions,
-): Promise<void> => {
+): Promise<any> => {
   try {
+    console.log(`[EMAIL] Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
+    
+    // Add a fallback from address if it's not provided
+    if (!mailOptions.from) {
+      console.log('[EMAIL] No from address specified, using default');
+      mailOptions.from = ENV.ZOHO_SMTP_USERNAME 
+        ? `Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+        : "support@learnrithm.com";
+    }
+    
+    // Check if SMTP is configured
+    if (!ENV.ZOHO_SMTP_USERNAME || !ENV.ZOHO_SMTP_PASSWORD) {
+      console.warn('[EMAIL] ⚠️ SMTP credentials are not configured properly. Email will not be sent.');
+      console.log('[EMAIL] This would have been sent:', {
+        to: mailOptions.to,
+        from: mailOptions.from,
+        subject: mailOptions.subject
+      });
+      
+      // For development environment, just log instead of failing
+      if (ENV.NODE_ENV === 'development') {
+        console.log('[EMAIL] In development mode. Email sending simulated successfully.');
+        return { messageId: 'simulated-dev-mode', accepted: [mailOptions.to] };
+      }
+    }
+    
+    // Attempt to send the email
     const result = await transporter.sendMail(mailOptions);
-    console.log(`Email sent successfully to ${mailOptions.to}`);
+    console.log(`[EMAIL] ✅ Email sent successfully to ${mailOptions.to} (messageId: ${result.messageId})`);
     return result;
   } catch (error: any) {
-    console.error(`Failed to send email to ${mailOptions.to}: ${error.message}`);
-    console.error('Email error details:', error);
+    console.error(`[EMAIL] ❌ Failed to send email to ${mailOptions.to}: ${error.message}`);
+    console.error('[EMAIL] Error details:', {
+      error: error.message,
+      code: error.code,
+      command: error.command,
+      responseCode: error.responseCode,
+      response: error.response
+    });
+    console.error('[EMAIL] Stack trace:', error.stack);
+    
+    // For development, don't fail the application when emails don't send
+    if (ENV.NODE_ENV === 'development') {
+      console.log('[EMAIL] In development mode. Continuing despite email failure.');
+      return { 
+        messageId: 'error-dev-mode-continue', 
+        error: error.message,
+        accepted: [], 
+        rejected: [mailOptions.to] 
+      };
+    }
+    
     // Re-throw the error to be handled by the caller
     throw error;
   }
@@ -296,61 +342,93 @@ export const sendSuccessResetPasswordEmail = async (
  * Send verification email
  * @param {User} user
  * @param {string} token
- * @returns {Promise<void>}
+ * @returns {Promise<any>}
  */
 export const sendVerificationEmail = async (
   user: User,
   token: string,
-): Promise<void> => {
-  const subject = "Verify Your Learnrithm AI Account";
-  const verificationUrl = `${ENV.CLIENT_URL}/verify-email?token=${token}`;
-  const content = `
-    <div class="minimalistic">
-      <h1>Verify Your Email Address</h1>
-      
-      <p>Hey there,</p>
-      
-      <p>Its Peter here, the Founder and CEO of Learnrithm AI. Thanks for signing up for Learnrithm AI! To get started with your learning journey, we need to verify your email address.</p>
-      
-      <p>Please click the button below to verify your account:</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${verificationUrl}" class="button">Verify Email Address</a>
+): Promise<any> => {
+  console.log(`[VERIFICATION] Preparing verification email for ${user.email}`);
+  
+  try {
+    const subject = "Verify Your Learnrithm AI Account";
+    const verificationUrl = `${ENV.CLIENT_URL}/verify-email?token=${token}`;
+    
+    console.log(`[VERIFICATION] Using verification URL: ${verificationUrl}`);
+    
+    const content = `
+      <div class="minimalistic">
+        <h1>Verify Your Email Address</h1>
+        
+        <p>Hey there,</p>
+        
+        <p>Its Peter here, the Founder and CEO of Learnrithm AI. Thanks for signing up for Learnrithm AI! To get started with your learning journey, we need to verify your email address.</p>
+        
+        <p>Please click the button below to verify your account:</p>
+        
+        <div style="text-align: center; margin: 30px 0;">
+          <a href="${verificationUrl}" class="button">Verify Email Address</a>
+        </div>
+        
+        <p>If you didn't create an account with Learnrithm AI, you can safely ignore this email.</p>
+        
+        <div class="signature">
+          <p>Best regards,</p>
+          <p>Peter</p>
+          <p>Founder & CEO, Learnrithm AI</p>
+        </div>
       </div>
-      
-      <p>If you didn't create an account with Learnrithm AI, you can safely ignore this email.</p>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-      </div>
-    </div>
-  `;
+    `;
 
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+    // Check if the image file exists to avoid errors
+    const logoPath = "public/images/Full logo.png";
+    const attachments: Attachment[] = [];
+      try {
+      const fs = require('fs');
+      if (fs.existsSync(logoPath)) {
+        attachments.push({
+          filename: "Full logo.png",
+          path: logoPath,
+          cid: "logo.png",
+        });
+      } else {
+        console.warn(`[VERIFICATION] Logo image not found at ${logoPath}, sending email without logo`);
+      }
+    } catch (err) {
+      const fsError = err as Error;
+      console.warn(`[VERIFICATION] Error checking for logo file: ${fsError.message || 'Unknown error'}`);
+    }
 
-  const mailOptions: SendMailOptions = {
-    from: ENV.ZOHO_SMTP_USERNAME
-      ? `Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
-      : "support@learnrithm.com",
-    to: user.email,
-    subject,
-    html: createEmailTemplate(content),
-    attachments,
-  };
+    const mailOptions: SendMailOptions = {
+      from: ENV.ZOHO_SMTP_USERNAME
+        ? `Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+        : "support@learnrithm.com",
+      to: user.email,
+      subject,
+      html: createEmailTemplate(content),
+      attachments,
+    };
 
-  const mailInfo = await sendEmail(mailOptions);
-  console.log("Message: %s", JSON.stringify(mailInfo));
-  logger.info(
-    `An e-mail has been sent to ${user.email} with further instructions.`,
-  );
+    const mailInfo = await sendEmail(mailOptions);
+    console.log(`[VERIFICATION] ✅ Verification email sent successfully to ${user.email}`);
+    logger.info(`An e-mail has been sent to ${user.email} with verification instructions.`);
+    return mailInfo;
+  } catch (error) {    const err = error as Error;
+    console.error(`[VERIFICATION] ❌ Failed to send verification email to ${user.email}: ${err.message || 'Unknown error'}`);
+    console.error(`[VERIFICATION] Error details:`, err);
+    
+    // For development, don't fail the application when emails don't send
+    if (ENV.NODE_ENV === 'development') {
+      console.log('[VERIFICATION] In development mode. Continuing despite email failure.');
+      return { 
+        messageId: 'error-dev-mode-continue', 
+        error: err.message || 'Unknown error',
+        status: 'failed but continuing'
+      };
+    }
+    
+    throw error;
+  }
 };
 
 /**
@@ -1158,6 +1236,83 @@ export const sendSubscriptionFollowUpEmail = async (user: any, daysSinceRegistra
     return mailInfo;
   } catch (error: any) {
     logger.error(`Failed to send subscription follow-up email to ${email}: ${error?.message}`);
+    throw error;
+  }
+};
+
+/**
+ * Send an email to a parent when their child registers
+ * @param {User} childUser - The child user who registered
+ * @param {string} parentEmail - The parent's email address
+ * @returns {Promise<void>}
+ */
+export const sendParentNotificationEmail = async (childUser: User, parentEmail: string): Promise<void> => {
+  const subject = `Important: ${childUser.name}'s new learning journey with Learnrithm AI`;
+  
+  // Create a more emotional and personalized content
+  const content = `
+    <div class="minimalistic">
+      <h1>${childUser.name} just joined Learnrithm AI</h1>
+      
+      <p>Hello,</p>
+      
+      <p>I'm Peter, the founder of Learnrithm AI, and I wanted to personally reach out about something important - ${childUser.name} has just created an account with our learning platform.</p>
+      
+      <p>As a parent myself, I know firsthand the mix of emotions that come with watching your child navigate their education journey. The pride when they succeed, the concern when they struggle, and that universal wish we all share: for our children to feel confident in their abilities and excited about learning.</p>
+      
+      <p>That's exactly why I created Learnrithm AI. I saw too many bright, capable students like ${childUser.name} feeling overwhelmed, discouraged, or simply lost when trying to master difficult subjects.</p>
+      
+      <p>What makes me especially passionate about our platform is seeing the transformation in students who previously felt defeated by certain topics. I've watched students go from saying "I'm just not good at math" to confidently tackling complex problems, all because they finally had explanations tailored specifically to how <em>they</em> learn.</p>
+      
+      <p>For ${childUser.name}, our platform offers two powerful tools that can make a real difference:</p>
+      
+      <ul>
+        <li><strong>AI Teacher:</strong> When ${childUser.name} doesn't understand something in class, instead of feeling stuck or embarrassed to ask questions, they can now get personalized, patient explanations anytime. Our AI Teacher adapts to ${childUser.name}'s learning style and pace, ensuring concepts really sink in.</li>
+        
+        <li><strong>AI Exam Prep:</strong> This helps ${childUser.name} prepare for tests by creating personalized practice questions based on their specific needs. It identifies knowledge gaps and helps build confidence before exams - something I wish I'd had when I was a student!</li>
+      </ul>
+      
+      <p>One of the most heartwarming things I hear from parents is how Learnrithm AI has reduced household stress around schoolwork. When students like ${childUser.name} have a reliable resource to turn to, it often transforms those frustrated homework sessions into moments of genuine discovery and growth.</p>
+      
+      <p>I believe every child deserves to feel capable and supported in their education. With Learnrithm AI, ${childUser.name} now has a learning companion available 24/7, ready to help whenever a challenging concept appears.</p>
+      
+      <p>I'd love to hear how ${childUser.name}'s experience with our platform unfolds. You can reply directly to this email - I personally read every message from parents and am always here to answer questions or hear your feedback.</p>
+      
+      <div class="signature">
+        <p>With warmth and commitment to ${childUser.name}'s success,</p>
+        <p>Peter</p>
+        <p>Founder & CEO, Learnrithm AI</p>
+        <p><a href="mailto:peter@learnrithm.com">peter@learnrithm.com</a></p>
+        <p><small>P.S. If you'd like to see what ${childUser.name} will be experiencing, I'd be happy to arrange a quick demo so you can understand exactly how our platform supports their learning.</small></p>
+      </div>
+    </div>
+  `;
+
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.ZOHO_SMTP_USERNAME
+      ? `Peter from Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+      : "peter@learnrithm.com",
+    to: parentEmail,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+    replyTo: "peter@learnrithm.com",
+  };
+
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    console.log(`Parent notification email sent successfully to ${parentEmail} for ${childUser.name}`);
+    return mailInfo;
+  } catch (error: any) {
+    console.error(`Failed to send parent notification email to ${parentEmail}:`, error?.message || "Unknown error");
     throw error;
   }
 };
