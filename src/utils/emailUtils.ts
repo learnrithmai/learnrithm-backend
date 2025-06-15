@@ -491,7 +491,7 @@ export const sendParentSubscriptionReminderEmail = async (
       
       <p>Hello,</p>
       
-      <p>It's Peter again, the founder of Learnrithm AI. I noticed that ${user.name} has been exploring our platform since signing up, and I wanted to check in.</p>
+      <p>It's Peter again, the founder of Learnrithm AI. I noticed that ${user.name} has been exploring our platform since signing up, and I wanted to check in to see how you're finding the experience.</p>
       
       <p>As an educator and parent myself, I understand how important it is to provide children with the best learning tools. Our Pro plan gives students unlimited access to AI-powered tutoring, personalized learning paths, and adaptive quizzes that adjust to their skill level.</p>
       
@@ -774,3 +774,277 @@ export const sendReengagementEmail = async (
     html: createEmailTemplate(content),
   });
 };
+
+/**
+ * Send a dynamic email based on payment/subscription events
+ * This is used in payment-controller.ts to send emails for different payment events
+ * @param {User} user - The user receiving the email
+ * @param {Object} data - The payment/subscription details
+ * @param {string} eventType - The type of event that triggered this email
+ * @returns {Promise<void>}
+ */
+export const sendDynamicEmail = async (
+  user: { name: string; email: string },
+  data: {
+    product?: string;
+    id?: string;
+    orderDate?: Date;
+    orderAmount?: string | number;
+    cardBrand?: string;
+    cardLastFour?: string;
+    country?: string;
+    status?: string;
+    trialEndsAt?: string | Date | null;
+    subscriptionRenewsAt?: string | Date | null;
+    [key: string]: any; // Allow additional properties
+  },
+  eventType: string
+): Promise<void> => {
+  // Default subject and content
+  let subject = "Learnrithm AI - Payment Update";
+  let content = "";
+  
+  // Format dates for display
+  const formatDate = (dateString: string | Date | null | undefined): string => {
+    if (!dateString) return "N/A";
+    const date = new Date(dateString);
+    return date.toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+  };
+  
+  // Format amount for display
+  const formatAmount = (amount: string | number | undefined): string => {
+    if (!amount) return "N/A";
+    const numAmount = typeof amount === "string" ? parseFloat(amount) : amount;
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+    }).format(numAmount / 100); // Assuming amount is in cents
+  };
+
+  // Set subject and content based on event type
+  switch (eventType) {
+    case "subscription_created":
+      subject = `Welcome to ${data.product || "Learnrithm AI Pro"}!`;
+      content = `
+        <div class="minimalistic">
+          <h1>Your Subscription is Active!</h1>
+          
+          <p>Hey ${user.name},</p>
+          
+          <p>Great news! Your subscription to ${data.product || "Learnrithm AI Pro"} is now active.</p>
+          
+          <p>Here's your subscription information:</p>
+          <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li>Subscription ID: ${data.id || "N/A"}</li>
+            <li>Start Date: ${formatDate(data.orderDate)}</li>
+            <li>Amount: ${formatAmount(data.orderAmount)}</li>
+            <li>Payment Method: ${data.cardBrand || "Card"} ending in ${data.cardLastFour || "****"}</li>
+            ${data.trialEndsAt ? `<li>Trial End Date: ${formatDate(data.trialEndsAt)}</li>` : ""}
+            ${data.subscriptionRenewsAt ? `<li>Next Renewal: ${formatDate(data.subscriptionRenewsAt)}</li>` : ""}
+          </ul>
+          
+          <p>You now have unlimited access to all our premium features. Here's what you can do now:</p>
+          <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li>Access all courses and learning materials</li>
+            <li>Get personalized AI tutoring without limits</li>
+            <li>Track your progress with detailed analytics</li>
+            <li>Join exclusive live sessions with our educators</li>
+          </ul>
+          
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${ENV.CLIENT_URL}/dashboard" class="button">Explore Your Dashboard</a>
+          </div>
+          
+          <p>If you have any questions about your subscription or need help with anything, please don't hesitate to contact our support team.</p>
+          
+          <div class="signature">
+            <p>Best regards,</p>
+            <p>Peter</p>
+            <p>Founder & CEO, Learnrithm AI</p>
+          </div>
+        </div>
+      `;
+      break;
+    
+    case "subscription_updated":
+      subject = `Your ${data.product || "Learnrithm AI"} Subscription Has Been Updated`;
+      content = `
+        <div class="minimalistic">
+          <h1>Your Subscription Has Been Updated</h1>
+          
+          <p>Hey ${user.name},</p>
+          
+          <p>Your subscription to ${data.product || "Learnrithm AI"} has been updated.</p>
+          
+          <p>Updated subscription details:</p>
+          <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li>Subscription ID: ${data.id || "N/A"}</li>
+            <li>Status: ${data.status || "Active"}</li>
+            <li>Amount: ${formatAmount(data.orderAmount)}</li>
+            ${data.subscriptionRenewsAt ? `<li>Next Renewal: ${formatDate(data.subscriptionRenewsAt)}</li>` : ""}
+          </ul>
+          
+          <p>If you did not request this change or have any questions, please contact our support team immediately.</p>
+          
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${ENV.CLIENT_URL}/account/subscription" class="button">View Subscription Details</a>
+          </div>
+          
+          <div class="signature">
+            <p>Best regards,</p>
+            <p>Peter</p>
+            <p>Founder & CEO, Learnrithm AI</p>
+          </div>
+        </div>
+      `;
+      break;
+    
+    case "subscription_cancelled":
+      subject = `Your ${data.product || "Learnrithm AI"} Subscription Has Been Cancelled`;
+      content = `
+        <div class="minimalistic">
+          <h1>Your Subscription Has Been Cancelled</h1>
+          
+          <p>Hey ${user.name},</p>
+          
+          <p>We're sorry to see you go. Your subscription to ${data.product || "Learnrithm AI"} has been cancelled as requested.</p>
+          
+          <p>Here's a summary of your cancelled subscription:</p>
+          <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li>Subscription ID: ${data.id || "N/A"}</li>
+            <li>Cancellation Date: ${formatDate(data.orderDate)}</li>
+          </ul>
+          
+          <p>You will continue to have access to your premium features until the end of your current billing period. After that, your account will be converted to the free tier.</p>
+          
+          <p>We'd love to know what we could have done better. If you have a moment, please let us know why you decided to cancel:</p>
+          
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${ENV.CLIENT_URL}/feedback" class="button">Share Your Feedback</a>
+          </div>
+          
+          <p>If you change your mind, you can always resubscribe from your account settings.</p>
+          
+          <div class="signature">
+            <p>Best regards,</p>
+            <p>Peter</p>
+            <p>Founder & CEO, Learnrithm AI</p>
+          </div>
+        </div>
+      `;
+      break;
+    
+    case "subscription_payment_success":
+      subject = `Payment Received for Your ${data.product || "Learnrithm AI"} Subscription`;
+      content = `
+        <div class="minimalistic">
+          <h1>Payment Successful</h1>
+          
+          <p>Hey ${user.name},</p>
+          
+          <p>We've successfully processed your payment for ${data.product || "Learnrithm AI"}.</p>
+          
+          <p>Payment details:</p>
+          <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li>Amount: ${formatAmount(data.orderAmount)}</li>
+            <li>Date: ${formatDate(data.orderDate)}</li>
+            <li>Payment Method: ${data.cardBrand || "Card"} ending in ${data.cardLastFour || "****"}</li>
+            ${data.subscriptionRenewsAt ? `<li>Next Renewal: ${formatDate(data.subscriptionRenewsAt)}</li>` : ""}
+          </ul>
+          
+          <p>Thank you for your continued support. Your subscription is active and you have full access to all premium features.</p>
+          
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${ENV.CLIENT_URL}/dashboard" class="button">Go to Dashboard</a>
+          </div>
+          
+          <div class="signature">
+            <p>Best regards,</p>
+            <p>Peter</p>
+            <p>Founder & CEO, Learnrithm AI</p>
+          </div>
+        </div>
+      `;
+      break;
+    
+    case "subscription_payment_failed":
+      subject = `Action Required: Payment Failed for Your ${data.product || "Learnrithm AI"} Subscription`;
+      content = `
+        <div class="minimalistic">
+          <h1>Payment Failed</h1>
+          
+          <p>Hey ${user.name},</p>
+          
+          <p>We weren't able to process your payment for ${data.product || "Learnrithm AI"}.</p>
+          
+          <p>Here are the details:</p>
+          <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li>Amount: ${formatAmount(data.orderAmount)}</li>
+            <li>Date: ${formatDate(data.orderDate)}</li>
+            <li>Payment Method: ${data.cardBrand || "Card"} ending in ${data.cardLastFour || "****"}</li>
+          </ul>
+          
+          <p>To ensure continued access to your premium features, please update your payment information as soon as possible. We'll try to process your payment again in the next few days.</p>
+          
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${ENV.CLIENT_URL}/account/payment" class="button">Update Payment Method</a>
+          </div>
+          
+          <p>If you need any assistance, please contact our support team.</p>
+          
+          <div class="signature">
+            <p>Best regards,</p>
+            <p>Peter</p>
+            <p>Founder & CEO, Learnrithm AI</p>
+          </div>
+        </div>
+      `;
+      break;
+    
+    default:
+      // Generic payment notification
+      subject = `${data.product || "Learnrithm AI"} - Payment Notification`;
+      content = `
+        <div class="minimalistic">
+          <h1>Payment Notification</h1>
+          
+          <p>Hey ${user.name},</p>
+          
+          <p>This is a notification regarding your ${data.product || "Learnrithm AI"} account.</p>
+          
+          <p>Details:</p>
+          <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li>Event: ${eventType}</li>
+            <li>Date: ${formatDate(data.orderDate)}</li>
+            ${data.orderAmount ? `<li>Amount: ${formatAmount(data.orderAmount)}</li>` : ""}
+            ${data.status ? `<li>Status: ${data.status}</li>` : ""}
+          </ul>
+          
+          <p>If you have any questions about this notification, please contact our support team.</p>
+          
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${ENV.CLIENT_URL}/account" class="button">View Your Account</a>
+          </div>
+          
+          <div class="signature">
+            <p>Best regards,</p>
+            <p>Peter</p>
+            <p>Founder & CEO, Learnrithm AI</p>
+          </div>
+        </div>
+      `;
+  }
+
+  // Send the email using our standard sendEmail function
+  await sendEmail({
+    to: user.email,
+    subject,
+    html: createEmailTemplate(content),
+  });
+};
+
+// All functions are already exported with 'export const'
