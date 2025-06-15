@@ -45,6 +45,9 @@ function validationErrorHandler(err: ValidationError, req: Request, res: Respons
 // Apply validation with the custom error handler
 router.post("/register", validate(registerUserSchema), validationErrorHandler, registerUser);
 
+// Send verification email
+router.post("/send-verification-email", sendVerificationEmail);
+
 //test
 router.get("/test", async (req, res) => {
   const ip =
