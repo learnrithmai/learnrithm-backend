@@ -106,13 +106,12 @@ export const processNonSubscribedUsersBatch = async (): Promise<number> => {
     for (const user of users) {
       try {
         // Calculate days since registration
-        const createdAt = user.createdAt || new Date();
-        const daysSinceRegistration = Math.round(
+        const createdAt = user.createdAt || new Date();        const daysSinceRegistration = Math.round(
           (new Date().getTime() - createdAt.getTime()) / (1000 * 60 * 60 * 24)
         );
         
-        // Send personalized follow-up email
-        await sendSubscriptionFollowUpEmail(user, daysSinceRegistration);
+        // Send personalized follow-up email (function only expects user parameter)
+        await sendSubscriptionFollowUpEmail(user);
         
         // Record that we sent this email
         await prisma.notifier.create({

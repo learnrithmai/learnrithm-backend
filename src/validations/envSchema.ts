@@ -89,15 +89,23 @@ export const envSchema = z.object({
   JWT_VERIFY_EMAIL_EXPIRATION_MINUTES: z.preprocess(
     (x) => (x ? Number(x) : undefined),
     numberSchema.min(1).default(10),
-  ),
-  // SMTP Configuration
-  ZOHO_SMTP_HOST: stringNonEmpty().default("smtp.zoho.com"),
-  ZOHO_SMTP_PORT: z.preprocess(
+  ),  // SMTP Configuration (ZeptoMail)
+  EMAIL_SMTP_HOST: stringNonEmpty().default("smtp.zeptomail.com"),
+  EMAIL_SMTP_PORT: z.preprocess(
     (x) => (x ? Number(x) : undefined),
     numberSchema.min(1).max(65536).default(587),
   ),
-  ZOHO_SMTP_USERNAME: stringNonEmpty().email(),
-  ZOHO_SMTP_PASSWORD: stringNonEmpty(),
+  EMAIL_SMTP_USERNAME: stringNonEmpty().default("emailapikey"),
+  EMAIL_SMTP_PASSWORD: stringNonEmpty(),
+  
+  // Legacy SMTP Configuration (Zoho - kept for backward compatibility)
+  ZOHO_SMTP_HOST: stringNonEmpty().default("smtp.zoho.com").optional(),
+  ZOHO_SMTP_PORT: z.preprocess(
+    (x) => (x ? Number(x) : undefined),
+    numberSchema.min(1).max(65536).default(587),
+  ).optional(),
+  ZOHO_SMTP_USERNAME: stringNonEmpty().optional(),
+  ZOHO_SMTP_PASSWORD: stringNonEmpty().optional(),
 
   // Lemon Squeeze Keys
   LEMON_KEY: stringNonEmpty(),

@@ -13,6 +13,7 @@ import user from "./user";
 import payment from "./payment";
 import testRouter from "./test";
 import notificationRouter from "./notification";
+import emailTestRouter from "./email-test";
 
 const router = Router();
 
@@ -38,6 +39,7 @@ router.use("/admin/notifications", notificationRouter);
 // Test routes (only accessible in development)
 if (isDev) {
   router.use("/test", testRouter);
+  router.use("/email-test", emailTestRouter);
 }
 
 router

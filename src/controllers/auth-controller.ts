@@ -203,14 +203,29 @@ export const registerUser = asyncWrapper(
             authPass: ENV.ZOHO_SMTP_PASSWORD ? "Configured" : "Not configured",
             serverApiUrl: ENV.SERVER_API_URL
           });
-          
-          // For normal registration method, send verification email
+            // For normal registration method, send verification email
           if (method === "normal" as AuthType) {
             console.log("Attempting to send verification email to:", email);
             try {
-              // Use a direct approach instead of axios
+              // Generate a verification token
               const verifyEmailToken = await generateVerifyEmailToken(toUserInterface(createdUser));
               
+              // Create/update notifier for verification email
+              try {
+                await prisma.notifier.create({
+                  data: {
+                    userId: createdUser.id,
+                    email: email,
+                    notifyType: "email_validation",
+                    notify: new Date(),
+                  },
+                });
+                console.log("✅ Created verification notifier record");
+              } catch (notifierError: any) {
+                console.warn("⚠️ Could not create notifier record:", notifierError?.message || "Unknown error");
+              }
+              
+              // Send the verification email directly
               try {
                 await sendVerificationEmailUtil(
                   { name, email },

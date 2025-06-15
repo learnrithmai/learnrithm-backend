@@ -17,7 +17,8 @@ import { sendReengagementEmail } from "@/utils/emailUtils";
 import logger from "@/utils/chalkLogger";
 import { ENV } from "@/validations/envSchema";
 import { schedule } from "node-cron";
-import { NotificationType, User } from "@prisma/client";
+import { User } from "@prisma/client";
+import { validateNotificationType } from "@/types/notification.types";
 import { subDays } from "date-fns";
 
 // Configuration for reengagement emails
@@ -109,7 +110,7 @@ export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]>
       method: "normal",             // Required by schema but not needed for emails
       isVerified: true,             // We already filtered for this
       archived: false               // We already filtered for this
-    })) as User[];
+    })) as unknown as User[];
     
     return enhancedUsers;
   } catch (error) {
@@ -135,14 +136,16 @@ export const processInactiveUserBatch = async (): Promise<number> => {
     let emailsSent = 0;
     
     for (const user of inactiveUsers) {
-      try {
-        // Users are already enhanced with required fields in getInactiveUsers
+      try {        // Users are already enhanced with required fields in getInactiveUsers
         // Calculate days since last login or days since registration if never logged in
         const lastActivity = user.lastLogin || user.createdAt || new Date();
         const daysSinceActivity = Math.round(
           (new Date().getTime() - lastActivity.getTime()) / (1000 * 60 * 60 * 24)
-        );          // Send reengagement email
-        await sendReengagementEmail(user, daysSinceActivity);
+        );
+        
+        // The daysSinceActivity is calculated here but sendReengagementEmail calculates it internally too
+        // Send reengagement email (function expects only the user parameter)
+        await sendReengagementEmail(user);
         
         // Record that we sent this email
         await prisma.notifier.create({

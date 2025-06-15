@@ -253,6 +253,7 @@ enum NotificationType {
   subscription_cancelled
   subscription_expired
   subscription_followup
+  parent_subscription_reminder
 
   subscription_payment_success
   subscription_payment_failed
