@@ -1,0 +1,38 @@
+### Register a new user
+POST http://localhost:5000/api/v2/auth/register
+Content-Type: application/json
+
+{
+  "email": "test@example.com",
+  "name": "Test User",
+  "password": "Password123!",
+  "method": "normal",
+  "country": "United States",
+  "howDidYouFindUs": "Google",
+  "whoAreYou": "Student",
+  "age": 16,
+  "parentsEmail": "parent@example.com"
+}
+
+### Register another user without parent email
+POST http://localhost:5000/api/v2/auth/register
+Content-Type: application/json
+
+{
+  "email": "test2@example.com",
+  "name": "Test User 2",
+  "password": "Password123!",
+  "method": "normal",
+  "country": "United States",
+  "howDidYouFindUs": "Google",
+  "whoAreYou": "Student",
+  "age": 22
+}
+
+### Test verification email endpoint directly
+POST http://localhost:5000/api/v2/auth/send-verification-email
+Content-Type: application/json
+
+{
+  "email": "test@example.com"
+}

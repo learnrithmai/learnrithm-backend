@@ -10,6 +10,7 @@ import {
   sendSuccessResetPasswordEmail,
   sendVerificationEmail as sendVerificationEmailUtil,
   sendSocialChannelsInvitationEmail,
+  sendParentNotificationEmail,
 } from "@/utils/emailUtils";
 import {
   generateAccessToken,
@@ -175,90 +176,102 @@ export const registerUser = asyncWrapper(
           }
         }
         return { createdUser, tokens };
-      });
-      const { createdUser, tokens } = result;
-        // This is where we send the welcome email directly instead of from the controller
-      if (method === "normal" as AuthType) {
-        // First send verification email through API endpoint
-        try {
-          // Using direct API call for verification email since it works
-          await axios.post(`${ENV.SERVER_API_URL}/auth/send-verification-email`, {
-            email,
-          });
-          console.log("Verification email sent successfully");
-          
-          // Now try to send welcome email directly with delay
-          setTimeout(async () => {
-            try {
-              const userObject = {
-                name,
-                email,
-              };
-              await sendRegisterEmail(userObject);
-              console.log("Welcome email sent successfully");
-              
-              // Send social channels email with another delay
-              setTimeout(async () => {
-                try {
-                  const socialUserObject = {
-                    name,
-                    email,
-                    country: country || undefined,
-                    userType: whoAreYou || undefined,
-                    howDidYouFindUs: howDidYouFindUs || undefined
-                  };
-                  await sendSocialChannelsInvitationEmail(socialUserObject);
-                  console.log("Social channels email sent successfully");                } catch (socialError: any) {
-                  console.error("Failed to send social channels email:", socialError?.message || "Unknown error");
-                }
-              }, 3000); // 3 second delay after welcome email
-              
-            } catch (welcomeError: any) {
-              console.error("Failed to send welcome email:", welcomeError?.message || "Unknown error");
-            }
-          }, 2000); // 2 second delay after verification email
-          
-        } catch (verificationError: any) {
-          console.error("Failed to send verification email:", verificationError?.message || "Unknown error");
-        }
-      } else {
-        // For non-normal methods (e.g., Google), still send welcome and social emails
-        try {
-          setTimeout(async () => {
-            try {
-              await sendRegisterEmail({ name, email });
-              console.log("Welcome email sent for non-normal auth method");
-              
-              setTimeout(async () => {
-                try {
-                  await sendSocialChannelsInvitationEmail({
-                    name,
-                    email,
-                    country: country || undefined,
-                    userType: whoAreYou || undefined,
-                    howDidYouFindUs: howDidYouFindUs || undefined
-                  });                } catch (socialError: any) {
-                  console.error("Error sending social email for non-normal auth:", socialError?.message || "Unknown error");
-                }
-              }, 3000);
-              
-            } catch (welcomeError: any) {
-              console.error("Error sending welcome email for non-normal auth:", welcomeError?.message || "Unknown error");
-            }
-          }, 1000);
-        } catch (error) {
-          console.error("Failed to schedule emails for non-normal auth:", error);
-        }
-      }
+      });      const { createdUser, tokens } = result;      // Schedule emails to be sent asynchronously after response is sent
+      // This prevents the registration process from hanging
+      // We'll use a non-blocking approach to send all emails
       
-      if (method === "normal" as AuthType) {
+      // Create a function to send emails asynchronously after the response is sent
+      const sendEmailsAsynchronously = async () => {
         try {
-          await axios.post(`${ENV.SERVER_API_URL}/auth/send-verification-email`, {
+          console.log("Starting asynchronous email sending process");
+          
+          // Prepare user object for emails
+          const userObject = {
+            name,
             email,
-          });        } catch (verificationError: any) {
-          console.log("Verification email failed but user was created successfully:", verificationError?.message || "Unknown error");
+            country: country || undefined,
+            userType: whoAreYou || undefined,
+            howDidYouFindUs: howDidYouFindUs || undefined,
+            age: age ? Number(age) : null,
+          };
+          
+          console.log("Email server config:", {
+            host: ENV.ZOHO_SMTP_HOST,
+            port: ENV.ZOHO_SMTP_PORT,
+            secure: ENV.ZOHO_SMTP_PORT === 465,
+            authUser: ENV.ZOHO_SMTP_USERNAME ? "Configured" : "Not configured",
+            authPass: ENV.ZOHO_SMTP_PASSWORD ? "Configured" : "Not configured",
+            serverApiUrl: ENV.SERVER_API_URL
+          });
+          
+          // For normal registration method, send verification email
+          if (method === "normal" as AuthType) {
+            console.log("Attempting to send verification email to:", email);
+            try {
+              // Use a direct approach instead of axios
+              const verifyEmailToken = await generateVerifyEmailToken(toUserInterface(createdUser));
+              
+              try {
+                await sendVerificationEmailUtil(
+                  { name, email },
+                  verifyEmailToken
+                );
+                console.log("✅ Verification email sent successfully via direct method");
+              } catch (directVerificationError: any) {
+                console.error("❌ Failed to send verification email directly:", directVerificationError);
+                console.error("Error details:", directVerificationError?.stack || "No stack trace available");
+              }
+            } catch (verificationError: any) {
+              console.error("❌ Error generating verification token:", verificationError?.message);
+              console.error("Stack trace:", verificationError?.stack || "No stack trace available");
+              // Continue with other emails even if verification email fails
+            }
+          }
+          
+          // Send welcome email
+          console.log("Attempting to send welcome email to:", email);
+          try {
+            await sendRegisterEmail(userObject);
+            console.log("✅ Welcome email sent successfully");
+          } catch (welcomeError: any) {
+            console.error("❌ Failed to send welcome email:", welcomeError?.message);
+            console.error("Error details:", welcomeError?.stack || "No stack trace available");
+          }
+          
+          // Send parent notification email if parentsEmail exists
+          if (parentsEmail) {
+            console.log("Attempting to send parent notification email to:", parentsEmail);
+            try {
+              await sendParentNotificationEmail(userObject, parentsEmail);
+              console.log("✅ Parent notification email sent successfully to", parentsEmail);
+            } catch (parentEmailError: any) {
+              console.error("❌ Failed to send parent notification email:", parentEmailError?.message);
+              console.error("Error details:", parentEmailError?.stack || "No stack trace available");
+            }
+          }
+          
+          // Send social channels email after a short delay
+          console.log("Scheduling social channels email to be sent after delay");
+          setTimeout(async () => {
+            console.log("Attempting to send social channels email to:", email);
+            try {
+              await sendSocialChannelsInvitationEmail(userObject);
+              console.log("✅ Social channels email sent successfully");
+            } catch (socialError: any) {
+              console.error("❌ Failed to send social channels email:", socialError?.message);
+              console.error("Error details:", socialError?.stack || "No stack trace available");
+            }
+          }, 3000);
+          
+        } catch (error: any) {
+          console.error("❌ Error in asynchronous email sending process:", error?.message);
+          console.error("Error stack:", error?.stack || "No stack trace available");
         }
-      }
+      };
+      
+      // Start the asynchronous email sending process without blocking the response
+      // Using process.nextTick ensures this runs in the next event loop iteration after the response is sent
+      process.nextTick(sendEmailsAsynchronously);
       
       // Build the client user object.
       const clientUser = {
@@ -671,13 +684,15 @@ export const sendVerificationEmail = asyncWrapper(
         return;
       }
 
+      // Look for the user with 'normal' authtype
       const user = await prisma.user.findUnique({
-        where: { email, method: AuthType.local },
+        where: { email, method: "normal" as AuthType },
       });
 
       if (!user) {
         res.status(404).json({ error: "User with that email not found" });
-        return;      }
+        return;
+      }
 
       const verifyEmailToken = await generateVerifyEmailToken(toUserInterface(user));
 
