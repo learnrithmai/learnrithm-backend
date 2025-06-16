@@ -194,13 +194,12 @@ export const registerUser = asyncWrapper(
             howDidYouFindUs: howDidYouFindUs || undefined,
             age: age ? Number(age) : null,
           };
-          
-          console.log("Email server config:", {
-            host: ENV.ZOHO_SMTP_HOST,
-            port: ENV.ZOHO_SMTP_PORT,
-            secure: ENV.ZOHO_SMTP_PORT === 465,
-            authUser: ENV.ZOHO_SMTP_USERNAME ? "Configured" : "Not configured",
-            authPass: ENV.ZOHO_SMTP_PASSWORD ? "Configured" : "Not configured",
+            console.log("Email server config:", {
+            host: ENV.EMAIL_SMTP_HOST,
+            port: ENV.EMAIL_SMTP_PORT,
+            secure: ENV.EMAIL_SMTP_PORT === 465,
+            authUser: ENV.EMAIL_SMTP_USERNAME ? "Configured" : "Not configured",
+            authPass: ENV.EMAIL_SMTP_PASSWORD ? "Configured" : "Not configured",
             serverApiUrl: ENV.SERVER_API_URL
           });
             // For normal registration method, send verification email

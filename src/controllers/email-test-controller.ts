@@ -12,17 +12,16 @@ export const checkEmailConfig = asyncWrapper(async (req: Request, res: Response)
   try {
     // Check email connection
     await transporter.verify();
-    
-    // Get email configuration (hide sensitive parts)
+      // Get email configuration (hide sensitive parts)
     const emailConfig = {
-      host: ENV.ZOHO_SMTP_HOST,
-      port: ENV.ZOHO_SMTP_PORT,
-      secure: ENV.ZOHO_SMTP_PORT === 465,
-      username: ENV.ZOHO_SMTP_USERNAME ? 
-        `${ENV.ZOHO_SMTP_USERNAME.slice(0, 3)}...${ENV.ZOHO_SMTP_USERNAME.slice(ENV.ZOHO_SMTP_USERNAME.indexOf('@'))}` : 
+      host: ENV.EMAIL_SMTP_HOST,
+      port: ENV.EMAIL_SMTP_PORT,
+      secure: ENV.EMAIL_SMTP_PORT === 465,
+      username: ENV.EMAIL_SMTP_USERNAME ? 
+        `${ENV.EMAIL_SMTP_USERNAME.slice(0, 3)}...${ENV.EMAIL_SMTP_USERNAME.slice(ENV.EMAIL_SMTP_USERNAME.indexOf('@'))}` : 
         'not configured',
-      passwordConfigured: ENV.ZOHO_SMTP_PASSWORD ? true : false,
-      passwordLength: ENV.ZOHO_SMTP_PASSWORD?.length || 0
+      passwordConfigured: ENV.EMAIL_SMTP_PASSWORD ? true : false,
+      passwordLength: ENV.EMAIL_SMTP_PASSWORD?.length || 0
     };
     
     return res.status(200).json({
@@ -40,15 +39,14 @@ export const checkEmailConfig = asyncWrapper(async (req: Request, res: Response)
       error: error.message,
       errorCode: error.code,
       errorCommand: error.command,
-      errorResponse: error.response,
-      config: {
-        host: ENV.ZOHO_SMTP_HOST,
-        port: ENV.ZOHO_SMTP_PORT,
-        secure: ENV.ZOHO_SMTP_PORT === 465,
-        username: ENV.ZOHO_SMTP_USERNAME ? 
-          `${ENV.ZOHO_SMTP_USERNAME.slice(0, 3)}...${ENV.ZOHO_SMTP_USERNAME.slice(ENV.ZOHO_SMTP_USERNAME.indexOf('@'))}` : 
+      errorResponse: error.response,      config: {
+        host: ENV.EMAIL_SMTP_HOST,
+        port: ENV.EMAIL_SMTP_PORT,
+        secure: ENV.EMAIL_SMTP_PORT === 465,
+        username: ENV.EMAIL_SMTP_USERNAME ? 
+          `${ENV.EMAIL_SMTP_USERNAME.slice(0, 3)}...${ENV.EMAIL_SMTP_USERNAME.slice(ENV.EMAIL_SMTP_USERNAME.indexOf('@'))}` : 
           'not configured',
-        passwordConfigured: ENV.ZOHO_SMTP_PASSWORD ? true : false
+        passwordConfigured: ENV.EMAIL_SMTP_PASSWORD ? true : false
       },
       tips: [
         "Check your email provider's app password requirements",
@@ -76,10 +74,9 @@ export const sendTestEmail = asyncWrapper(async (req: Request, res: Response) =>
         message: "Recipient email address is required"
       });
     }
-    
-    const result = await transporter.sendMail({
-      from: ENV.ZOHO_SMTP_USERNAME
-        ? `Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+      const result = await transporter.sendMail({
+      from: ENV.EMAIL_SMTP_USERNAME
+        ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
         : "support@learnrithm.com",
       to: recipient,
       subject,
