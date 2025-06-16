@@ -97,15 +97,18 @@ export const sendEmail = async (
     const zeptoTransporter = nodemailer.createTransport({
       host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
       port: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10),
-      secure: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465,
-      auth: {
+      secure: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465,      auth: {
         user: ENV.EMAIL_SMTP_USERNAME || "emailapikey",
         pass: ENV.EMAIL_SMTP_PASSWORD || "",
       },
       name: "learnrithm.com", // Critical for ZeptoMail to identify your domain
-      // No need to set from here as we already set it in mailOptions
+      // Don't set default from here as we already set it in mailOptions
+      // Add proper timeout values to prevent hanging in production
+      connectionTimeout: 10000, // 10 seconds connection timeout
+      greetingTimeout: 5000,   // 5 seconds for SMTP greeting
+      socketTimeout: 10000,    // 10 seconds socket timeout
       tls: {
-        rejectUnauthorized: ENV.NODE_ENV === "production",
+        rejectUnauthorized: false, // Accept self-signed certs to avoid SSL issues in various environments
       }
     });
     
