@@ -176,12 +176,36 @@ export const registerUser = asyncWrapper(
           }
         }
         return { createdUser, tokens };
-      });      const { createdUser, tokens } = result;      // Schedule emails to be sent asynchronously after response is sent
-      // This prevents the registration process from hanging
-      // We'll use a non-blocking approach to send all emails
+      });      const { createdUser, tokens } = result;      // Build the client user object first, before any email sending
+      // This ensures the client doesn't hang waiting for emails to be sent
+      const clientUser = {
+        id: createdUser.id,
+        name: createdUser.name,
+        email: createdUser.email,
+        method: createdUser.method,
+        lastLogin: createdUser?.lastLogin
+          ? new Date(createdUser.lastLogin).toISOString()
+          : null,
+        image: createdUser.image,
+        plan: createdUser.plan,
+        country: createdUser.country,
+        howDidYouFindUs: createdUser.howDidYouFindUs,
+        whoAreYou: createdUser.whoAreYou || undefined,
+        age: createdUser.age || null,
+        birthDate: createdUser.birthDate ? createdUser.birthDate.toISOString() : null,
+        tokens,
+      };
       
-      // Create a function to send emails asynchronously after the response is sent
-      const sendEmailsAsynchronously = async () => {
+      // IMPORTANT: Send the response FIRST, before attempting any email sending
+      // This ensures the client doesn't hang waiting for emails to be sent
+      res.status(201).json({
+        success: `User ${createdUser.email} created successfully!`,
+        user: clientUser,
+      });
+      
+      // AFTER sending the response, handle the email sending asynchronously
+      // Use setImmediate instead of process.nextTick for true asynchronous behavior
+      setImmediate(async () => {
         try {
           console.log("Starting asynchronous email sending process");
           
@@ -194,7 +218,8 @@ export const registerUser = asyncWrapper(
             howDidYouFindUs: howDidYouFindUs || undefined,
             age: age ? Number(age) : null,
           };
-            console.log("Email server config:", {
+          
+          console.log("Email server config:", {
             host: ENV.EMAIL_SMTP_HOST,
             port: ENV.EMAIL_SMTP_PORT,
             secure: ENV.EMAIL_SMTP_PORT === 465,
@@ -202,7 +227,8 @@ export const registerUser = asyncWrapper(
             authPass: ENV.EMAIL_SMTP_PASSWORD ? "Configured" : "Not configured",
             serverApiUrl: ENV.SERVER_API_URL
           });
-            // For normal registration method, send verification email
+            
+          // For normal registration method, send verification email
           if (method === "normal" as AuthType) {
             console.log("Attempting to send verification email to:", email);
             try {
@@ -281,34 +307,8 @@ export const registerUser = asyncWrapper(
           console.error("❌ Error in asynchronous email sending process:", error?.message);
           console.error("Error stack:", error?.stack || "No stack trace available");
         }
-      };
-      
-      // Start the asynchronous email sending process without blocking the response
-      // Using process.nextTick ensures this runs in the next event loop iteration after the response is sent
-      process.nextTick(sendEmailsAsynchronously);
-      
-      // Build the client user object.
-      const clientUser = {
-        id: createdUser.id,
-        name: createdUser.name,
-        email: createdUser.email,
-        method: createdUser.method,
-        lastLogin: createdUser?.lastLogin
-          ? new Date(createdUser.lastLogin).toISOString()
-          : null,
-        image: createdUser.image,        plan: createdUser.plan,
-        country: createdUser.country,
-        howDidYouFindUs: createdUser.howDidYouFindUs,
-        whoAreYou: createdUser.whoAreYou || undefined,
-        age: createdUser.age || null,
-        birthDate: createdUser.birthDate ? createdUser.birthDate.toISOString() : null,
-        tokens,
-      };
-
-      res.status(201).json({
-        success: `User ${createdUser.email} created successfully!`,
-        user: clientUser,
-      });    } catch (error) {
+      });
+    } catch (error) {
       console.error("Error in registerUser:", error);
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error("Registration error details:", errorMessage);
