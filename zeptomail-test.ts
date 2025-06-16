@@ -25,7 +25,24 @@ const createTransporter = () => {
       user: (ENV.EMAIL_SMTP_USERNAME as string) || "emailapikey",
       pass: (ENV.EMAIL_SMTP_PASSWORD as string) || "",
     },
+    // Critical settings to fix the "Relaying disallowed" error
+    name: "learnrithm.com", // Identifies your domain to ZeptoMail
+    // The 'from' option tells nodemailer to use this address in the MAIL FROM command
+    from: '"Learnrithm AI" <noreply@learnrithm.com>',
+    // Adding additional TLS options to ensure proper connection
+    tls: {
+      // Do not fail on invalid certificates - useful in development
+      rejectUnauthorized: ENV.NODE_ENV === "production",
+    }
   };
+
+  console.log("\n🔐 SMTP Configuration:");
+  console.log(`- Host: ${ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com"}`);
+  console.log(`- Port: ${ENV.EMAIL_SMTP_PORT || "587"}`);
+  console.log(`- Secure: ${parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465}`);
+  console.log(`- Username: ${ENV.EMAIL_SMTP_USERNAME || "emailapikey"}`);
+  console.log(`- Password: ${ENV.EMAIL_SMTP_PASSWORD ? "****" : "NOT SET!"}`);
+  console.log(`- Sender Domain: learnrithm.com\n`);
 
   return nodemailer.createTransport(smtpConfig);
 };

@@ -136,16 +136,14 @@ export const processInactiveUserBatch = async (): Promise<number> => {
     let emailsSent = 0;
     
     for (const user of inactiveUsers) {
-      try {        // Users are already enhanced with required fields in getInactiveUsers
-        // Calculate days since last login or days since registration if never logged in
+      try {        // Users are already enhanced with required fields in getInactiveUsers        // Calculate days since last login or days since registration if never logged in
         const lastActivity = user.lastLogin || user.createdAt || new Date();
         const daysSinceActivity = Math.round(
           (new Date().getTime() - lastActivity.getTime()) / (1000 * 60 * 60 * 24)
         );
         
-        // The daysSinceActivity is calculated here but sendReengagementEmail calculates it internally too
-        // Send reengagement email (function expects only the user parameter)
-        await sendReengagementEmail(user);
+        // Send reengagement email with daysSinceActivity
+        await sendReengagementEmail(user, daysSinceActivity);
         
         // Record that we sent this email
         await prisma.notifier.create({

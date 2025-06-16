@@ -13,13 +13,12 @@ export const testEmailConfig = async (): Promise<boolean> => {  try {
     return true;
   } catch (error: any) {
     logger.error("EMAIL CONFIG", `Email configuration error: ${error?.message || 'Unknown error'}`);
-    
-    // Log more detailed diagnostics
+      // Log more detailed diagnostics
     logger.warning("EMAIL CONFIG", "Current email settings:");
-    logger.warning("EMAIL CONFIG", `Host: ${ENV.ZOHO_SMTP_HOST || 'Not set'}`);
-    logger.warning("EMAIL CONFIG", `Port: ${ENV.ZOHO_SMTP_PORT || 'Not set'}`);
-    logger.warning("EMAIL CONFIG", `Username: ${ENV.ZOHO_SMTP_USERNAME ? '****' + ENV.ZOHO_SMTP_USERNAME.substring(ENV.ZOHO_SMTP_USERNAME.indexOf('@')) : 'Not set'}`);
-    logger.warning("EMAIL CONFIG", `Password: ${'*'.repeat(ENV.ZOHO_SMTP_PASSWORD?.length || 0) || 'Not set'}`);
+    logger.warning("EMAIL CONFIG", `Host: ${ENV.EMAIL_SMTP_HOST || 'Not set'}`);
+    logger.warning("EMAIL CONFIG", `Port: ${ENV.EMAIL_SMTP_PORT || 'Not set'}`);
+    logger.warning("EMAIL CONFIG", `Username: ${ENV.EMAIL_SMTP_USERNAME ? '****' + ENV.EMAIL_SMTP_USERNAME.substring(ENV.EMAIL_SMTP_USERNAME.indexOf('@')) : 'Not set'}`);
+    logger.warning("EMAIL CONFIG", `Password: ${'*'.repeat(ENV.EMAIL_SMTP_PASSWORD?.length || 0) || 'Not set'}`);
     
     return false;
   }
@@ -30,10 +29,9 @@ export const testEmailConfig = async (): Promise<boolean> => {  try {
  * @param {string} testEmailAddress The email address to send the test to
  * @returns {Promise<boolean>} True if email was sent successfully, false otherwise
  */
-export const sendTestEmail = async (testEmailAddress: string): Promise<boolean> => {  try {
-    const result = await transporter.sendMail({
-      from: ENV.ZOHO_SMTP_USERNAME
-        ? `Learnrithm AI <${ENV.ZOHO_SMTP_USERNAME}>`
+export const sendTestEmail = async (testEmailAddress: string): Promise<boolean> => {  try {    const result = await transporter.sendMail({
+      from: ENV.EMAIL_SMTP_USERNAME
+        ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
         : "support@learnrithm.com",
       to: testEmailAddress,
       subject: "Email Configuration Test",

@@ -2,7 +2,8 @@ import { transporter } from "@/config/email/nodemailConfig";
 import logger from "@/utils/chalkLogger";
 import { ENV } from "@/validations/envSchema";
 import { format } from "date-fns";
-import { SendMailOptions } from "nodemailer";
+import nodemailer, { SendMailOptions } from "nodemailer";
+import { Attachment } from "nodemailer/lib/mailer";
 
 type User = {
   name: string;
@@ -17,17 +18,34 @@ type User = {
   method?: string;
 };
 
+// Verify email connectivity on startup
 // @ts-expect-error : test is not defined in process.env
 if (ENV.NODE_ENV !== "test") {
+  // Log ZeptoMail configuration on startup
+  const formattedDate = format(new Date(), "yyyy-MM-dd HH:mm:ss");
+  logger.info("EMAIL", `ZeptoMail SMTP Configuration:`);
+  logger.info("EMAIL", `- Host: ${ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com"}`);
+  logger.info("EMAIL", `- Port: ${ENV.EMAIL_SMTP_PORT || "587"}`);
+  logger.info("EMAIL", `- Username: ${ENV.EMAIL_SMTP_USERNAME || "emailapikey"}`);
+  logger.info("EMAIL", `- Password: ${ENV.EMAIL_SMTP_PASSWORD ? "Configured" : "MISSING"}`);
+  logger.info("EMAIL", `- Domain: learnrithm.com`);
+  
   try {
-    // await transporter.verify();
-    const formattedDate = format(new Date(), "yyyy-MM-dd HH:mm:ss");
-    logger.info("NODEMAILER", `Connected to email server at ${formattedDate}`);
-  } catch {
-    const formattedDate = format(new Date(), "yyyy-MM-dd HH:mm:ss");
+    // Verify connectivity but don't actually attempt to send anything
+    transporter.verify()
+      .then(() => {
+        logger.info("EMAIL", `✅ Connected to email server at ${formattedDate}`);
+      })
+      .catch((err: Error) => {
+        logger.warning(
+          "EMAIL",
+          `⚠️ Unable to connect to email server at ${formattedDate}: ${err.message}`,
+        );
+      });
+  } catch (err: any) {
     logger.warning(
-      "NODEMAILER",
-      `Unable to connect to email server at ${formattedDate}. Make sure you have configured the SMTP options in .env`,
+      "EMAIL",
+      `⚠️ Unable to verify email server at ${formattedDate}: ${err.message}`,
     );
   }
 }
@@ -39,19 +57,20 @@ if (ENV.NODE_ENV !== "test") {
  */
 export const sendEmail = async (
   mailOptions: SendMailOptions,
-): Promise<any> => {
-  try {
+): Promise<any> => {  try {
     console.log(`[EMAIL] Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
     
-    // Add a fallback from address if it's not provided
-    if (!mailOptions.from) {
-      console.log('[EMAIL] No from address specified, using default');
-      mailOptions.from = `Learnrithm AI <noreply@learnrithm.com>`;
+    // IMPORTANT: Always enforce the proper "from" address for ZeptoMail
+    // ZeptoMail requires the email to come from your authorized domain
+    const originalFrom = mailOptions.from;
+    mailOptions.from = '"Learnrithm AI" <noreply@learnrithm.com>';
+    if (originalFrom && originalFrom !== mailOptions.from) {
+      console.log(`[EMAIL] Overriding from address ${originalFrom} to ${mailOptions.from} to avoid relay issues`);
     }
     
     // Check if SMTP is configured
-    if (!ENV.EMAIL_SMTP_PASSWORD) {
-      console.warn('[EMAIL] ⚠️ ZeptoMail SMTP credentials are not configured properly. Email will not be sent.');
+    if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
+      console.warn('[EMAIL] ⚠️ SMTP credentials are not configured properly. Email will not be sent.');
       console.log('[EMAIL] This would have been sent:', {
         to: mailOptions.to,
         from: mailOptions.from,
@@ -65,8 +84,33 @@ export const sendEmail = async (
       }
     }
     
-    // Attempt to send the email
-    const result = await transporter.sendMail(mailOptions);
+    // Log current SMTP configuration (without password)
+    console.log('[EMAIL] SMTP Configuration:');
+    console.log(`- Host: ${ENV.EMAIL_SMTP_HOST}`);
+    console.log(`- Port: ${ENV.EMAIL_SMTP_PORT}`);
+    console.log(`- Username: ${ENV.EMAIL_SMTP_USERNAME}`);
+    console.log(`- Secure: ${parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465}`);
+    console.log(`- Domain: learnrithm.com`);
+    console.log(`- From: ${mailOptions.from}`);
+    
+    // Create a new transporter with the correct settings to ensure ZeptoMail functions properly
+    const zeptoTransporter = nodemailer.createTransport({
+      host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
+      port: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10),
+      secure: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465,
+      auth: {
+        user: ENV.EMAIL_SMTP_USERNAME || "emailapikey",
+        pass: ENV.EMAIL_SMTP_PASSWORD || "",
+      },
+      name: "learnrithm.com", // Critical for ZeptoMail to identify your domain
+      // No need to set from here as we already set it in mailOptions
+      tls: {
+        rejectUnauthorized: ENV.NODE_ENV === "production",
+      }
+    });
+    
+    // Attempt to send the email using our custom configured transporter
+    const result = await zeptoTransporter.sendMail(mailOptions);
     console.log(`[EMAIL] ✅ Email sent successfully to ${mailOptions.to} (messageId: ${result.messageId})`);
     return result;
   } catch (error: any) {
@@ -96,93 +140,106 @@ export const sendEmail = async (
   }
 };
 
-// Reusable HTML styles for all emails
+// Common email template styles
 const emailStyles = `
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    @media only screen and (max-width: 620px) {
+      .container {
+        width: 100% !important;
+        padding: 0 !important;
+      }
+      .content {
+        padding: 0 !important;
+      }
     }
     body {
+      margin: 0;
+      padding: 0;
       background-color: #f9fafb;
-      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #374151;
+      line-height: 1.5;
     }
     .container {
       max-width: 600px;
       margin: 0 auto;
-      background-color: #ffffff;
-      border-radius: 8px;
-      overflow: hidden;
-      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+      padding: 20px;
     }
     .header {
-      background-color: #f0f4f8;
-      padding: 20px;
       text-align: center;
-      border-bottom: 1px solid #e5e7eb;
+      padding: 20px 0;
     }
     .logo {
-      max-width: 150px;
+      max-width: 180px;
       height: auto;
     }
     .content {
+      background-color: #ffffff;
       padding: 30px;
-      color: #1f2937;
+      border-radius: 4px;
     }
-    .footer {
-      background-color: #f0f4f8;
-      padding: 15px;
-      text-align: center;
-      font-size: 12px;
-      color: #6b7280;
-      border-top: 1px solid #e5e7eb;
-    }
-    h1 {
+    .title {
       color: #111827;
-      margin-bottom: 20px;
       font-size: 24px;
+      font-weight: 600;
+      margin-bottom: 20px;
     }
-    p {
-      margin-bottom: 16px;
-      line-height: 1.6;
+    .text {
+      color: #374151;
       font-size: 16px;
+      line-height: 1.6;
+      margin-bottom: 20px;
     }
     .button {
       display: inline-block;
-      background-color: #3b82f6;
-      color: white !important;
-      text-decoration: none;
+      background-color: #4f46e5;
+      color: #ffffff;
       padding: 12px 24px;
       border-radius: 4px;
+      text-decoration: none;
       font-weight: 500;
-      transition: background-color 0.2s;
+      margin: 20px 0;
     }
-    .button:hover {
-      background-color: #2563eb;
+    .footer {
+      text-align: center;
+      padding: 20px;
+      color: #6b7280;
+      font-size: 14px;
+      margin-top: 20px;
     }
-    .signature {
-      margin-top: 30px;
-      border-top: 1px solid #e5e7eb;
-      padding-top: 20px;
-      font-style: italic;
-      color: #4b5563;
+    .details {
+      background-color: #f3f4f6;
+      padding: 15px;
+      border-radius: 4px;
+      margin: 15px 0;
     }
-    
-    /* Theme variations */
+    .details p {
+      margin: 8px 0;
+    }
+    /* Minimalistic styles */
     .minimalistic {
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      line-height: 1.7;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: #374151;
+      line-height: 1.6;
     }
     .minimalistic h1 {
       font-size: 24px;
+      font-weight: 600;
       margin-bottom: 24px;
       color: #111827;
     }
     .minimalistic p {
       margin-bottom: 16px;
-      color: #374151;
+    }
+    .minimalistic ul {
+      margin-bottom: 16px;
+      padding-left: 20px;
+    }
+    .minimalistic li {
+      margin-bottom: 8px;
+    }
+    .minimalistic .signature {
+      margin-top: 24px;
     }
     .minimalistic .signature p {
       margin-bottom: 4px;
@@ -190,111 +247,15 @@ const emailStyles = `
   </style>
 `;
 
-// Email template interface for advanced templating
-export interface EmailTemplateOptions {
-  subject: string;
-  heading: string;
-  previewText?: string;
-  paragraphs: string[];
-  ctaButton?: {
-    text: string;
-    url: string;
-  };
-  footerText?: string;
-}
-
-/**
- * Create an HTML email from structured content
- * @param options Email template options
- * @returns Formatted HTML email
- */
-export const createStructuredEmail = (options: EmailTemplateOptions): string => {
-  const { heading, paragraphs, ctaButton, footerText, previewText } = options;
-  
-  // Create paragraphs from array
-  const paragraphsHtml = paragraphs.map(p => `<p>${p}</p>`).join('\n      ');
-  
-  // Add CTA button if provided
-  const ctaButtonHtml = ctaButton ? `
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${ctaButton.url}" class="button">${ctaButton.text}</a>
-      </div>
-  ` : '';
-
-  // Add footer text if provided
-  const footerTextHtml = footerText ? `<p style="font-size: 14px; color: #6b7280; margin-top: 20px;">${footerText}</p>` : '';
-  
-  // Create content
-  return `
-    <div class="minimalistic">
-      ${previewText ? `<span class="preheader">${previewText}</span>` : ''}
-      <h1>${heading}</h1>
-      ${paragraphsHtml}
-      ${ctaButtonHtml}
-      ${footerTextHtml}
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-      </div>
-    </div>
-  `;
-};
-
 // Helper function to create email template
-export const createEmailTemplate = (content: string | EmailTemplateOptions): string => {
-  // If content is an object, format it using createStructuredEmail
-  const formattedContent = typeof content === 'object' 
-    ? createStructuredEmail(content)
-    : content;
-
-  return `<!DOCTYPE html>
+const createEmailTemplate = (content: string) => `
+  <!DOCTYPE html>
   <html>
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>Learnrithm AI</title>
       ${emailStyles}
-      <style>
-        .community-links {
-          text-align: center;
-          margin-top: 20px;
-          margin-bottom: 20px;
-          padding: 15px;
-          background-color: #f9fafb;
-          border-radius: 4px;
-        }
-        .community-links p {
-          margin-bottom: 15px;
-          font-weight: 500;
-          color: #374151;
-        }
-        .community-button {
-          display: inline-block;
-          margin: 0 10px;
-          padding: 10px 20px;
-          border-radius: 4px;
-          color: white;
-          font-weight: 500;
-          text-decoration: none;
-        }
-        .discord {
-          background-color: #5865F2;
-        }
-        .whatsapp {
-          background-color: #25D366;
-        }
-        .preheader {
-          display: none;
-          max-height: 0;
-          max-width: 0;
-          opacity: 0;
-          overflow: hidden;
-          mso-hide: all;
-          visibility: hidden;
-          width: 0;
-        }
-      </style>
     </head>
     <body>
       <div class="container">
@@ -302,20 +263,14 @@ export const createEmailTemplate = (content: string | EmailTemplateOptions): str
           <img src="cid:logo.png" alt="Learnrithm AI Logo" class="logo">
         </div>
         <div class="content">
-          ${formattedContent}
-        </div>
-        <div class="community-links">
-          <p>Join our learning communities to connect with other students!</p>
-          <a href="https://discord.gg/mDpdEjGGpJ" class="community-button discord">Join Discord</a>
-          <a href="https://whatsapp.com/channel/0029Var9cUOBvvsnbSVAY141" class="community-button whatsapp">Join WhatsApp</a>
-        </div>
-        <div class="footer">
+          ${content}
+        </div>        <div class="footer">
           <p>© ${new Date().getFullYear()} Learnrithm AI. All rights reserved.</p>
         </div>
       </div>
     </body>
-  </html>`;
-};
+  </html>
+`;
 
 /**
  * Send reset password email
@@ -356,695 +311,1119 @@ export const sendResetPasswordEmail = async (
     </div>
   `;
 
-  await sendEmail({
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "support@learnrithm.com",
     to: user.email,
     subject,
     html: createEmailTemplate(content),
-  });
+    attachments,
+  };
+
+  const mailInfo = await sendEmail(mailOptions);
+  console.log("Message: %s", JSON.stringify(mailInfo));
+  logger.info(
+    `An e-mail has been sent to ${user.email} with further instructions.`,
+  );
 };
 
 /**
- * Send email verification email
- * @param {User} user
- * @param {string} token
- * @returns {Promise<void>}
- */
-export const sendVerificationEmail = async (
-  user: User,
-  token: string,
-): Promise<void> => {
-  const subject = "Verify Your Learnrithm AI Email";
-  const verifyEmailUrl = `${ENV.CLIENT_URL}/verify-email?token=${token}`;
-  
-  const content = `
-    <div class="minimalistic">
-      <h1>Welcome to Learnrithm AI!</h1>
-      
-      <p>Hey ${user.name},</p>
-      
-      <p>I'm Peter, the founder of Learnrithm AI, and I'm thrilled to have you join our community of learners!</p>
-      
-      <p>To get started, please verify your email address by clicking the button below:</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${verifyEmailUrl}" class="button">Verify My Email</a>
-      </div>
-      
-      <p>This link will expire in 60 minutes. If you need a new verification link after that, you can request one by logging in to your account.</p>
-      
-      <p>If you're having trouble with the button above, you can also copy and paste this link into your browser:</p>
-      <p style="word-break: break-all; font-size: 14px; color: #6b7280;">${verifyEmailUrl}</p>
-      
-      <p>I'm excited to see what you'll achieve with Learnrithm AI. Our platform is designed to help you learn in a personalized, engaging way that fits your unique style.</p>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-      </div>
-    </div>
-  `;
-
-  await sendEmail({
-    to: user.email,
-    subject,
-    html: createEmailTemplate(content),
-  });
-};
-
-/**
- * Send email to notify parent that their child registered for Learnrithm
- * @param {User} user - The child user
- * @param {string} parentEmail - Parent's email address
- * @returns {Promise<void>}
- */
-export const sendParentNotificationEmail = async (
-  user: User,
-  parentEmail: string,
-): Promise<void> => {
-  const subject = `Your child ${user.name} has started learning with Learnrithm AI`;
-  
-  // Adjust content based on child's age
-  const isYounger = user.age && user.age < 13;
-  const pricing = isYounger 
-    ? "In less than $1 per day, your child will have unlimited access to our full learning platform."
-    : "For less than a daily cup of coffee, your child will have unlimited access to our full learning platform.";
-
-  const content = `
-    <div class="minimalistic">
-      <h1>Your child is exploring AI-powered learning</h1>
-      
-      <p>Hello!</p>
-      
-      <p>I'm Peter, the founder of Learnrithm AI. I wanted to personally let you know that your child, ${user.name}, has just created an account on our educational platform.</p>
-      
-      <p>Learnrithm AI is an education platform that uses cutting-edge AI to personalize the learning experience for each student. We help students master everything from math and science to language skills through interactive lessons, adaptive quizzes, and fun learning games.</p>
-      
-      <p>Your child has started with our free plan, which gives them limited access to our platform. To unlock the full learning experience with unlimited quizzes, personalized learning paths, and AI-powered tutoring, you might want to consider upgrading to our Pro plan.</p>
-      
-      <p>${pricing}</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${ENV.CLIENT_URL}/upgrade?email=${encodeURIComponent(user.email)}" class="button">Upgrade to Pro</a>
-      </div>
-      
-      <p>If you have any questions about our platform or how it works, please don't hesitate to reach out. Your child's educational journey is important to us.</p>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-        <p><a href="mailto:peter@learnrithm.com">peter@learnrithm.com</a></p>
-      </div>
-    </div>
-  `;
-
-  await sendEmail({
-    to: parentEmail,
-    subject,
-    html: createEmailTemplate(content),
-  });
-};
-
-/**
- * Send email to remind parent about subscription after 2 days
- * @param {User} user - The child user
- * @param {string} parentEmail - Parent's email address
- * @returns {Promise<void>}
- */
-export const sendParentSubscriptionReminderEmail = async (
-  user: any,
-  parentEmail: string,
-): Promise<void> => {
-  const subject = `Special limited-time offer for ${user.name}'s Learnrithm AI account`;
-  
-  // Personalize content based on child's age
-  const childAge = user.age || 16;
-  const isYounger = childAge < 13;
-  const pricing = isYounger 
-    ? "For a limited time, I'd like to offer you a special 20% discount on our Pro plan to help your child unlock their full learning potential."
-    : "I'm reaching out with a special offer: 20% off our Pro plan for the first 3 months to help your child maximize their learning experience.";
-
-  const content = `
-    <div class="minimalistic">
-      <h1>Give your child the gift of better learning</h1>
-      
-      <p>Hello,</p>
-      
-      <p>It's Peter again, the founder of Learnrithm AI. I noticed that ${user.name} has been exploring our platform since signing up, and I wanted to check in to see how you're finding the experience.</p>
-      
-      <p>As an educator and parent myself, I understand how important it is to provide children with the best learning tools. Our Pro plan gives students unlimited access to AI-powered tutoring, personalized learning paths, and adaptive quizzes that adjust to their skill level.</p>
-      
-      <p>${pricing}</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${ENV.CLIENT_URL}/special-offer?email=${encodeURIComponent(user.email)}&discount=20" class="button">Get 20% Off Pro Plan</a>
-      </div>
-      
-      <p>This offer is valid for the next 48 hours only. If you have any questions about how our platform can benefit ${user.name}'s education, please feel free to email me directly.</p>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-        <p><a href="mailto:peter@learnrithm.com">peter@learnrithm.com</a></p>
-      </div>
-    </div>
-  `;
-
-  await sendEmail({
-    to: parentEmail,
-    subject,
-    html: createEmailTemplate(content),
-  });
-};
-
-/**
- * Send successful password reset notification email
+ * Send successful reset password email
  * @param {User} user
  * @returns {Promise<void>}
  */
 export const sendSuccessResetPasswordEmail = async (
   user: User,
 ): Promise<void> => {
-  const subject = "Your Password Was Successfully Reset";
-  
+  const subject = "Password Reset Successfully";
   const content = `
-    <div class="minimalistic">
-      <h1>Password Reset Successful</h1>
-      
-      <p>Hey ${user.name},</p>
-      
-      <p>This is a confirmation that the password for your Learnrithm AI account has been successfully reset.</p>
-      
-      <p>If you made this change, you can disregard this email.</p>
-      
-      <p>If you didn't request this password change, please contact our support team immediately at <a href="mailto:support@learnrithm.com">support@learnrithm.com</a> as your account may be compromised.</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${ENV.CLIENT_URL}/login" class="button">Log In to Your Account</a>
-      </div>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-      </div>
-    </div>
+    <h1 class="title">Password Reset Successful</h1>
+    <p class="text">Hey ${user.name}!</p>
+    <p class="text">This is a confirmation that the password for your account ${user.email} has been successfully reset.</p>
+    <p class="text">If you did not request this, please contact us immediately.</p>
   `;
 
-  await sendEmail({
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "support@learnrithm.com",
     to: user.email,
     subject,
     html: createEmailTemplate(content),
-  });
+    attachments,
+  };
+
+  const mailInfo = await sendEmail(mailOptions);
+  console.log("Message: %s", JSON.stringify(mailInfo));
+  logger.info(
+    `An e-mail has been sent to ${user.email} with further instructions.`,
+  );
 };
 
 /**
- * Send registration confirmation email
+ * Send verification email
+ * @param {User} user
+ * @param {string} token
+ * @returns {Promise<any>}
+ */
+export const sendVerificationEmail = async (
+  user: User,
+  token: string,
+): Promise<any> => {
+  console.log(`[VERIFICATION] Preparing verification email for ${user.email}`);
+  
+  try {
+    const subject = "Verify Your Learnrithm AI Account";
+    const verificationUrl = `${ENV.CLIENT_URL}/verify-email?token=${token}`;
+    
+    console.log(`[VERIFICATION] Using verification URL: ${verificationUrl}`);
+    
+    const content = `
+      <div class="minimalistic">
+        <h1>Verify Your Email Address</h1>
+        
+        <p>Hey there,</p>
+        
+        <p>Its Peter here, the Founder and CEO of Learnrithm AI. Thanks for signing up for Learnrithm AI! To get started with your learning journey, we need to verify your email address.</p>
+        
+        <p>Please click the button below to verify your account:</p>
+        
+        <div style="text-align: center; margin: 30px 0;">
+          <a href="${verificationUrl}" class="button">Verify Email Address</a>
+        </div>
+        
+        <p>If you didn't create an account with Learnrithm AI, you can safely ignore this email.</p>
+        
+        <div class="signature">
+          <p>Best regards,</p>
+          <p>Peter</p>
+          <p>Founder & CEO, Learnrithm AI</p>
+        </div>
+      </div>
+    `;
+
+    // Check if the image file exists to avoid errors
+    const logoPath = "public/images/Full logo.png";
+    const attachments: Attachment[] = [];
+      try {
+      const fs = require('fs');
+      if (fs.existsSync(logoPath)) {
+        attachments.push({
+          filename: "Full logo.png",
+          path: logoPath,
+          cid: "logo.png",
+        });
+      } else {
+        console.warn(`[VERIFICATION] Logo image not found at ${logoPath}, sending email without logo`);
+      }
+    } catch (err) {
+      const fsError = err as Error;
+      console.warn(`[VERIFICATION] Error checking for logo file: ${fsError.message || 'Unknown error'}`);
+    }
+
+    const mailOptions: SendMailOptions = {
+      from: ENV.EMAIL_SMTP_USERNAME
+        ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+        : "support@learnrithm.com",
+      to: user.email,
+      subject,
+      html: createEmailTemplate(content),
+      attachments,
+    };
+
+    const mailInfo = await sendEmail(mailOptions);
+    console.log(`[VERIFICATION] ✅ Verification email sent successfully to ${user.email}`);
+    logger.info(`An e-mail has been sent to ${user.email} with verification instructions.`);
+    return mailInfo;
+  } catch (error) {    const err = error as Error;
+    console.error(`[VERIFICATION] ❌ Failed to send verification email to ${user.email}: ${err.message || 'Unknown error'}`);
+    console.error(`[VERIFICATION] Error details:`, err);
+    
+    // For development, don't fail the application when emails don't send
+    if (ENV.NODE_ENV === 'development') {
+      console.log('[VERIFICATION] In development mode. Continuing despite email failure.');
+      return { 
+        messageId: 'error-dev-mode-continue', 
+        error: err.message || 'Unknown error',
+        status: 'failed but continuing'
+      };
+    }
+    
+    throw error;
+  }
+};
+
+/**
+ * Send welcome email upon user registration
  * @param {User} user
  * @returns {Promise<void>}
  */
-export const sendRegisterEmail = async (
-  user: User,
-): Promise<void> => {
-  const subject = "Welcome to Learnrithm AI!";
-  
-  // Personalize based on user age
-  const isYouth = user.age && user.age < 18;
-  const welcomeText = isYouth 
-    ? `Welcome to Learnrithm AI, ${user.name}! I'm excited to have you join our community of young learners.`
-    : `Welcome to Learnrithm AI, ${user.name}! I'm thrilled to welcome you to our platform.`;
-  
+export const sendRegisterEmail = async (user: User): Promise<void> => {
+  const subject = "Welcome to Learnrithm AI";
   const content = `
     <div class="minimalistic">
       <h1>Welcome to Learnrithm AI!</h1>
       
-      <p>Hi ${user.name},</p>
+      <p>Hey there,</p>
       
-      <p>${welcomeText}</p>
+      <p>I'm Peter, the founder of Learnrithm AI, and I just wanted to say a big welcome!</p>
       
-      <p>I'm Peter, the founder of Learnrithm, and I wanted to personally thank you for creating an account. Our mission is to make learning more engaging, personalized, and effective through AI technology.</p>
+      <p>We built Learnrithm to make learning easier, faster, and more enjoyable. Whether you're struggling with a subject or just looking to pick up something new, our AI Teacher and Quiz tools are here to support you every step of the way.</p>
       
-      <p>Here's what you can do with your new account:</p>
-      <ul style="margin-left: 20px; margin-bottom: 20px;">
-        <li>Take interactive quizzes that adapt to your knowledge level</li>
-        <li>Explore courses across various subjects</li>
-        <li>Track your progress and identify areas for improvement</li>
-        <li>Use our AI-powered tutoring for personalized assistance</li>
+      <p>You're now part of a growing community of learners who are using AI to study smarter. We're constantly improving the platform based on your feedback, so feel free to reply to this email and let me know:</p>
+      <ul>
+        <li>What subject are you currently focused on?</li>
+        <li>What would make Learnrithm even better for you?</li>
       </ul>
       
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${ENV.CLIENT_URL}/dashboard" class="button">Explore Your Dashboard</a>
-      </div>
-      
-      <p>If you have any questions or need assistance, please don't hesitate to reach out. I'm here to ensure you have the best possible learning experience.</p>
+      <p>I'm really excited to have you with us—and I can't wait to see what you'll learn!</p>
       
       <div class="signature">
-        <p>Best regards,</p>
+        <p>Talk soon,</p>
         <p>Peter</p>
         <p>Founder & CEO, Learnrithm AI</p>
       </div>
     </div>
   `;
 
-  await sendEmail({
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "support@learnrithm.com",
     to: user.email,
     subject,
     html: createEmailTemplate(content),
-  });
+    attachments,
+  };
+
+  const mailInfo = await sendEmail(mailOptions);
+  console.log("Message: %s", JSON.stringify(mailInfo));
+  logger.info(`A welcome email has been sent to ${user.email}`);
 };
 
 /**
- * Send invitation email to join social channels
+ * Send social channels invitation email
  * @param {User} user
  * @returns {Promise<void>}
  */
-export const sendSocialChannelsInvitationEmail = async (
-  user: User,
-): Promise<void> => {
-  const subject = "Join Our Learning Community!";
+export const sendSocialChannelsInvitationEmail = async (user: User): Promise<void> => {
+  // Extract all available user information for personalization
+  const { name, email, country, userType, howDidYouFindUs } = user as any;
   
-  const content = `
-    <div class="minimalistic">
-      <h1>Connect with Fellow Learners</h1>
-      
-      <p>Hi ${user.name},</p>
-      
-      <p>I hope you're enjoying your experience with Learnrithm AI so far! I wanted to personally invite you to join our community platforms where you can connect with other students, share your learning journey, and get exclusive tips and updates.</p>
-      
-      <p>Our community platforms are great places to:</p>
-      <ul style="margin-left: 20px; margin-bottom: 20px;">
-        <li>Connect with other learners</li>
-        <li>Get study tips and learning strategies</li>
-        <li>Participate in challenges and competitions</li>
-        <li>Be the first to know about new features and updates</li>
-        <li>Get direct support from our team</li>
-      </ul>
-      
-      <p>Click the buttons below to join our communities today:</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="https://discord.gg/mDpdEjGGpJ" style="background-color: #5865F2; margin-right: 15px;" class="button">Join Discord</a>
-        <a href="https://whatsapp.com/channel/0029Var9cUOBvvsnbSVAY141" style="background-color: #25D366;" class="button">Join WhatsApp</a>
-      </div>
-      
-      <p>I look forward to seeing you there!</p>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-      </div>
-    </div>
-  `;
-
-  await sendEmail({
-    to: user.email,
-    subject,
-    html: createEmailTemplate(content),
-  });
-};
-
-/**
- * Send subscription follow-up email to users who haven't upgraded after 2 days
- * @param {User} user
- * @returns {Promise<void>}
- */
-export const sendSubscriptionFollowUpEmail = async (
-  user: any,
-): Promise<void> => {
-  const subject = "Unlock Your Full Learning Potential";
-  const userName = user.name?.split(' ')[0] || "there"; // Get first name or fallback
-
-  const content = `
-    <div class="minimalistic">
-      <h1>Ready to Take Your Learning to the Next Level?</h1>
-      
-      <p>Hey ${userName},</p>
-      
-      <p>It's Peter from Learnrithm AI. I noticed you've been using our platform for a couple of days now, and I wanted to check in to see how you're finding the experience.</p>
-      
-      <p>I'm writing personally to let you know that you're still on the free plan, which means you're only accessing a limited set of our learning tools. To really accelerate your learning and unlock the full potential of our AI-powered platform, I'd like to offer you a special discount to upgrade to Learnrithm Pro.</p>
-      
-      <p>For the next 48 hours, you can get <strong>15% off</strong> your first month of Learnrithm Pro by using the button below.</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${ENV.CLIENT_URL}/upgrade?discount=15&email=${encodeURIComponent(user.email)}" class="button">Get 15% Off Pro</a>
-      </div>
-      
-      <p>With Learnrithm Pro, you'll get:</p>
-      <ul style="margin-left: 20px; margin-bottom: 20px;">
-        <li>Unlimited access to all courses and quizzes</li>
-        <li>Personalized learning paths tailored to your goals</li>
-        <li>Advanced AI tutoring for complex topics</li>
-        <li>Detailed progress tracking and analytics</li>
-        <li>Premium study materials and resources</li>
-      </ul>
-      
-      <p>If you have any questions or need help deciding if Pro is right for you, just reply to this email. I'd be happy to chat about your learning goals and how we can help you achieve them.</p>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-      </div>
-    </div>
-  `;
-
-  await sendEmail({
-    to: user.email,
-    subject,
-    html: createEmailTemplate(content),
-  });
-};
-
-/**
- * Send re-engagement email to inactive users
- * @param {Object} user - User data with minimal fields required
- * @returns {Promise<void>}
- */
-export const sendReengagementEmail = async (
-  user: any
-): Promise<void> => {
-  // Personalize the subject line
-  const firstName = user.name?.split(' ')[0] || "there";
-  const subject = `${firstName}, we miss you at Learnrithm AI!`;
+  // Define personalized greeting based on time of day
+  const hour = new Date().getHours();
+  let timeBasedGreeting = "Hey";
+  if (hour < 12) timeBasedGreeting = "Good morning";
+  else if (hour < 18) timeBasedGreeting = "Good afternoon";
+  else timeBasedGreeting = "Good evening";
   
-  // Calculate days since last login if available
-  const lastActivity = user.lastLogin || user.createdAt;
-  const daysSince = Math.floor((Date.now() - new Date(lastActivity).getTime()) / (1000 * 3600 * 24));
-  
-  // Personalize the message based on country if available
-  const countrySpecificMessage = user.country 
-    ? `We have many students from ${user.country} who are improving their skills every day.` 
-    : `We have students from all over the world improving their skills daily.`;
-  
-  const content = `
-    <div class="minimalistic">
-      <h1>We Miss You at Learnrithm!</h1>
-      
-      <p>Hey ${firstName},</p>
-      
-      <p>It's been ${daysSince} days since you've logged into Learnrithm AI, and we wanted to check in. Learning is a journey, and sometimes we all need a little encouragement to keep going.</p>
-      
-      <p>${countrySpecificMessage} We've also added several new features and courses that we think you might enjoy.</p>
-      
-      <p>To welcome you back, we're offering you a special discount: <strong>30% off</strong> if you upgrade to Learnrithm Pro within the next 7 days.</p>
-      
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${ENV.CLIENT_URL}/welcome-back?discount=30&email=${encodeURIComponent(user.email)}" class="button">Return to Learning</a>
-      </div>
-      
-      <p>We've designed Learnrithm AI to adapt to your unique learning style and pace. Whether you want to brush up on existing skills or learn something completely new, our AI-powered platform is here to support you every step of the way.</p>
-      
-      <p>If there's anything we can do to improve your experience or if you have any questions, please don't hesitate to reach out.</p>
-      
-      <div class="signature">
-        <p>Best regards,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-      </div>
-    </div>
-  `;
-
-  await sendEmail({
-    to: user.email,
-    subject,
-    html: createEmailTemplate(content),
-  });
-};
-
-/**
- * Send a dynamic email based on payment/subscription events
- * This is used in payment-controller.ts to send emails for different payment events
- * @param {User} user - The user receiving the email
- * @param {Object} data - The payment/subscription details
- * @param {string} eventType - The type of event that triggered this email
- * @returns {Promise<void>}
- */
-export const sendDynamicEmail = async (
-  user: { name: string; email: string },
-  data: {
-    product?: string;
-    id?: string;
-    orderDate?: Date;
-    orderAmount?: string | number;
-    cardBrand?: string;
-    cardLastFour?: string;
-    country?: string;
-    status?: string;
-    trialEndsAt?: string | Date | null;
-    subscriptionRenewsAt?: string | Date | null;
-    [key: string]: any; // Allow additional properties
-  },
-  eventType: string
-): Promise<void> => {
-  // Default subject and content
-  let subject = "Learnrithm AI - Payment Update";
-  let content = "";
-  
-  // Format dates for display
-  const formatDate = (dateString: string | Date | null | undefined): string => {
-    if (!dateString) return "N/A";
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-  };
-  
-  // Format amount for display
-  const formatAmount = (amount: string | number | undefined): string => {
-    if (!amount) return "N/A";
-    const numAmount = typeof amount === "string" ? parseFloat(amount) : amount;
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
-    }).format(numAmount / 100); // Assuming amount is in cents
-  };
-
-  // Set subject and content based on event type
-  switch (eventType) {
-    case "subscription_created":
-      subject = `Welcome to ${data.product || "Learnrithm AI Pro"}!`;
-      content = `
-        <div class="minimalistic">
-          <h1>Your Subscription is Active!</h1>
-          
-          <p>Hey ${user.name},</p>
-          
-          <p>Great news! Your subscription to ${data.product || "Learnrithm AI Pro"} is now active.</p>
-          
-          <p>Here's your subscription information:</p>
-          <ul style="margin-left: 20px; margin-bottom: 20px;">
-            <li>Subscription ID: ${data.id || "N/A"}</li>
-            <li>Start Date: ${formatDate(data.orderDate)}</li>
-            <li>Amount: ${formatAmount(data.orderAmount)}</li>
-            <li>Payment Method: ${data.cardBrand || "Card"} ending in ${data.cardLastFour || "****"}</li>
-            ${data.trialEndsAt ? `<li>Trial End Date: ${formatDate(data.trialEndsAt)}</li>` : ""}
-            ${data.subscriptionRenewsAt ? `<li>Next Renewal: ${formatDate(data.subscriptionRenewsAt)}</li>` : ""}
-          </ul>
-          
-          <p>You now have unlimited access to all our premium features. Here's what you can do now:</p>
-          <ul style="margin-left: 20px; margin-bottom: 20px;">
-            <li>Access all courses and learning materials</li>
-            <li>Get personalized AI tutoring without limits</li>
-            <li>Track your progress with detailed analytics</li>
-            <li>Join exclusive live sessions with our educators</li>
-          </ul>
-          
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${ENV.CLIENT_URL}/dashboard" class="button">Explore Your Dashboard</a>
-          </div>
-          
-          <p>If you have any questions about your subscription or need help with anything, please don't hesitate to contact our support team.</p>
-          
-          <div class="signature">
-            <p>Best regards,</p>
-            <p>Peter</p>
-            <p>Founder & CEO, Learnrithm AI</p>
-          </div>
-        </div>
-      `;
-      break;
-    
-    case "subscription_updated":
-      subject = `Your ${data.product || "Learnrithm AI"} Subscription Has Been Updated`;
-      content = `
-        <div class="minimalistic">
-          <h1>Your Subscription Has Been Updated</h1>
-          
-          <p>Hey ${user.name},</p>
-          
-          <p>Your subscription to ${data.product || "Learnrithm AI"} has been updated.</p>
-          
-          <p>Updated subscription details:</p>
-          <ul style="margin-left: 20px; margin-bottom: 20px;">
-            <li>Subscription ID: ${data.id || "N/A"}</li>
-            <li>Status: ${data.status || "Active"}</li>
-            <li>Amount: ${formatAmount(data.orderAmount)}</li>
-            ${data.subscriptionRenewsAt ? `<li>Next Renewal: ${formatDate(data.subscriptionRenewsAt)}</li>` : ""}
-          </ul>
-          
-          <p>If you did not request this change or have any questions, please contact our support team immediately.</p>
-          
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${ENV.CLIENT_URL}/account/subscription" class="button">View Subscription Details</a>
-          </div>
-          
-          <div class="signature">
-            <p>Best regards,</p>
-            <p>Peter</p>
-            <p>Founder & CEO, Learnrithm AI</p>
-          </div>
-        </div>
-      `;
-      break;
-    
-    case "subscription_cancelled":
-      subject = `Your ${data.product || "Learnrithm AI"} Subscription Has Been Cancelled`;
-      content = `
-        <div class="minimalistic">
-          <h1>Your Subscription Has Been Cancelled</h1>
-          
-          <p>Hey ${user.name},</p>
-          
-          <p>We're sorry to see you go. Your subscription to ${data.product || "Learnrithm AI"} has been cancelled as requested.</p>
-          
-          <p>Here's a summary of your cancelled subscription:</p>
-          <ul style="margin-left: 20px; margin-bottom: 20px;">
-            <li>Subscription ID: ${data.id || "N/A"}</li>
-            <li>Cancellation Date: ${formatDate(data.orderDate)}</li>
-          </ul>
-          
-          <p>You will continue to have access to your premium features until the end of your current billing period. After that, your account will be converted to the free tier.</p>
-          
-          <p>We'd love to know what we could have done better. If you have a moment, please let us know why you decided to cancel:</p>
-          
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${ENV.CLIENT_URL}/feedback" class="button">Share Your Feedback</a>
-          </div>
-          
-          <p>If you change your mind, you can always resubscribe from your account settings.</p>
-          
-          <div class="signature">
-            <p>Best regards,</p>
-            <p>Peter</p>
-            <p>Founder & CEO, Learnrithm AI</p>
-          </div>
-        </div>
-      `;
-      break;
-    
-    case "subscription_payment_success":
-      subject = `Payment Received for Your ${data.product || "Learnrithm AI"} Subscription`;
-      content = `
-        <div class="minimalistic">
-          <h1>Payment Successful</h1>
-          
-          <p>Hey ${user.name},</p>
-          
-          <p>We've successfully processed your payment for ${data.product || "Learnrithm AI"}.</p>
-          
-          <p>Payment details:</p>
-          <ul style="margin-left: 20px; margin-bottom: 20px;">
-            <li>Amount: ${formatAmount(data.orderAmount)}</li>
-            <li>Date: ${formatDate(data.orderDate)}</li>
-            <li>Payment Method: ${data.cardBrand || "Card"} ending in ${data.cardLastFour || "****"}</li>
-            ${data.subscriptionRenewsAt ? `<li>Next Renewal: ${formatDate(data.subscriptionRenewsAt)}</li>` : ""}
-          </ul>
-          
-          <p>Thank you for your continued support. Your subscription is active and you have full access to all premium features.</p>
-          
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${ENV.CLIENT_URL}/dashboard" class="button">Go to Dashboard</a>
-          </div>
-          
-          <div class="signature">
-            <p>Best regards,</p>
-            <p>Peter</p>
-            <p>Founder & CEO, Learnrithm AI</p>
-          </div>
-        </div>
-      `;
-      break;
-    
-    case "subscription_payment_failed":
-      subject = `Action Required: Payment Failed for Your ${data.product || "Learnrithm AI"} Subscription`;
-      content = `
-        <div class="minimalistic">
-          <h1>Payment Failed</h1>
-          
-          <p>Hey ${user.name},</p>
-          
-          <p>We weren't able to process your payment for ${data.product || "Learnrithm AI"}.</p>
-          
-          <p>Here are the details:</p>
-          <ul style="margin-left: 20px; margin-bottom: 20px;">
-            <li>Amount: ${formatAmount(data.orderAmount)}</li>
-            <li>Date: ${formatDate(data.orderDate)}</li>
-            <li>Payment Method: ${data.cardBrand || "Card"} ending in ${data.cardLastFour || "****"}</li>
-          </ul>
-          
-          <p>To ensure continued access to your premium features, please update your payment information as soon as possible. We'll try to process your payment again in the next few days.</p>
-          
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${ENV.CLIENT_URL}/account/payment" class="button">Update Payment Method</a>
-          </div>
-          
-          <p>If you need any assistance, please contact our support team.</p>
-          
-          <div class="signature">
-            <p>Best regards,</p>
-            <p>Peter</p>
-            <p>Founder & CEO, Learnrithm AI</p>
-          </div>
-        </div>
-      `;
-      break;
-    
-    default:
-      // Generic payment notification
-      subject = `${data.product || "Learnrithm AI"} - Payment Notification`;
-      content = `
-        <div class="minimalistic">
-          <h1>Payment Notification</h1>
-          
-          <p>Hey ${user.name},</p>
-          
-          <p>This is a notification regarding your ${data.product || "Learnrithm AI"} account.</p>
-          
-          <p>Details:</p>
-          <ul style="margin-left: 20px; margin-bottom: 20px;">
-            <li>Event: ${eventType}</li>
-            <li>Date: ${formatDate(data.orderDate)}</li>
-            ${data.orderAmount ? `<li>Amount: ${formatAmount(data.orderAmount)}</li>` : ""}
-            ${data.status ? `<li>Status: ${data.status}</li>` : ""}
-          </ul>
-          
-          <p>If you have any questions about this notification, please contact our support team.</p>
-          
-          <div style="text-align: center; margin: 30px 0;">
-            <a href="${ENV.CLIENT_URL}/account" class="button">View Your Account</a>
-          </div>
-          
-          <div class="signature">
-            <p>Best regards,</p>
-            <p>Peter</p>
-            <p>Founder & CEO, Learnrithm AI</p>
-          </div>
-        </div>
-      `;
+  // Personalize content based on country if available
+  let countryMessage = "";
+  if (country) {
+    countryMessage = `It's amazing to have someone from ${country} join our global community! Our learners span across 50+ countries, and your perspective will be valuable.`;
   }
+  
+  // Personalize content based on user type if available
+  let userTypeMessage = "";
+  if (userType) {
+    if (userType.toLowerCase().includes("student")) {
+      userTypeMessage = "As a student, you'll find our Discord especially helpful for study groups, exam prep resources, and connecting with peers who are learning similar subjects.";
+    } else if (userType.toLowerCase().includes("professional")) {
+      userTypeMessage = "As a professional, our community offers networking opportunities, industry discussions, and ways to apply what you learn to real-world challenges in your field.";
+    } else if (userType.toLowerCase().includes("educator")) {
+      userTypeMessage = "As an educator, you'll discover how others are incorporating AI into their teaching methods and find resources to enhance your curriculum.";
+    } else {
+      userTypeMessage = "Your unique background will bring valuable insights to our diverse community of learners!";
+    }
+  }
+  
+  // Personalize based on how they found us
+  let discoveryMessage = "";
+  if (howDidYouFindUs && howDidYouFindUs !== "Not specified") {
+    discoveryMessage = `I noticed you found us through ${howDidYouFindUs}. Many of our most engaged community members came from there too!`;
+  }
+  
+  // Current date for relevance
+  const currentDate = new Date();
+  const currentYear = currentDate.getFullYear();
+  const isJune = currentDate.getMonth() === 5; // June is month 5 (zero-indexed)
+  
+  // Seasonal message
+  let seasonalMessage = "";
+  if (isJune) {
+    seasonalMessage = "By the way, June is our 'Community Collaboration Month' where we highlight projects and collaborations from our members. Perfect timing to join!";
+  }
+  
+  const subject = "Join Our Learnrithm AI Community!";
+  const content = `
+    <div class="minimalistic">
+      <h1>Let's Connect, ${name}!</h1>
+      
+      <p>${timeBasedGreeting} ${name},</p>
+      
+      <p>Peter here – founder of Learnrithm AI. I personally wanted to invite you to our learning communities!</p>
+      
+      ${countryMessage ? `<p>${countryMessage}</p>` : ''}
+      
+      ${discoveryMessage ? `<p>${discoveryMessage}</p>` : ''}
+      
+      <p>I created these community spaces because I firmly believe that learning together is more effective (and a lot more fun!) than learning alone. Our members are sharing insights, helping each other, and making connections that go beyond just education.</p>
+      
+      ${userTypeMessage ? `<p>${userTypeMessage}</p>` : ''}
+      
+      ${seasonalMessage ? `<p>${seasonalMessage}</p>` : ''}
+      
+      <p>Here's what you'll get when you join:</p>
+      <ul>
+        <li>Learning tips and strategies from other students</li>
+        <li>Exclusive content and resources I only share with community members</li>
+        <li>Early access to new features (our community members test everything first!)</li>
+        <li>Direct support from me and my team when you need help</li>
+        <li>Meaningful connections with like-minded learners around the world</li>
+      </ul>
+      
+      <div style="text-align: center; margin: 30px 0;">
+        <a href="https://discord.gg/mDpdEjGGpJ" class="button" style="background-color: #5865F2; margin-right: 10px;">Join Our Discord</a>
+        <a href="https://whatsapp.com/channel/0029Var9cUOBvvsnbSVAY141" class="button" style="background-color: #25D366;">Join Our WhatsApp</a>
+      </div>
+      
+      <p>I personally check in with both communities daily, and I can't wait to welcome you there! If you have any questions before joining, just hit reply – this email comes straight to me.</p>
+      
+      <div class="signature">
+        <p>Looking forward to seeing you,</p>
+        <p>Peter</p>
+        <p>Founder & CEO, Learnrithm AI</p>
+        <p><small>P.S. The communities are completely optional, but they're where the magic happens! Hope to see you there.</small></p>
+      </div>
+    </div>
+  `;
 
-  // Send the email using our standard sendEmail function
-  await sendEmail({
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "support@learnrithm.com",
     to: user.email,
     subject,
     html: createEmailTemplate(content),
-  });
+    attachments,
+  };
+
+  const mailInfo = await sendEmail(mailOptions);
+  console.log("Social channels invitation email sent: %s", JSON.stringify(mailInfo));
+  logger.info(`A social channels invitation email has been sent to ${user.email}`);
 };
 
-// All functions are already exported with 'export const'
+// Define a union type for subscription events
+export type SubscriptionEvent =
+  | "subscription_created"
+  | "subscription_updated"
+  | "subscription_cancelled"
+  | "subscription_expired"
+  | "subscription_payment_success"
+  | "subscription_payment_failed"
+  | "subscription_payment_refunded";
+
+export interface PaymentDetails {
+  product: string;
+  id: string;
+  orderAmount?: number;
+  orderDate?: string | Date;
+  cardBrand?: string;
+  cardLastFour?: string;
+  country?: string;
+  trialEndsAt?: string | Date;
+  subscriptionRenewsAt?: string | Date;
+  status?: string;
+}
+
+// This interface holds the email content
+export interface EmailContent {
+  subject: string;
+  body: string;
+}
+
+// Helper to dynamically generate email content based on the event
+const getEmailContent = (
+  event: SubscriptionEvent,
+  user: User,
+  details: PaymentDetails
+): EmailContent => {
+  const formatDate = (date?: string | Date) =>
+    date ? format(new Date(date), "yyyy-MM-dd") : "N/A";
+
+  switch (event) {
+    case "subscription_created":
+      return {
+        subject: `Thank You For Your Payment!!!!`,
+        body: `
+          <div class="minimalistic">
+            <h1>Its Time To Learn</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>I'm Peter, the Founder and CEO of Learnrithm AI, and I'm so excited to welcome you to our application! Your decision to join ${details.product} means a lot to us, and I wanted to personally reach out to say thank you.</p>
+            
+            <p>I started Learnrithm AI with a simple mission: to make learning easier, more fun, and more effective for everyone. Your subscription helps us continue this mission and improve our platform every day.</p>
+            
+            <p>Here's what you can expect from your subscription:</p>
+            <ul>
+              <li>Ability To Learn Any Subject You Want</li>
+              <li>Access to all our Study Modes</li>
+              <li>Direct Support from our team</li>
+              <li>New features and updates</li>
+            </ul>
+            
+            <p>Your subscription details:</p>
+            <div class="details">
+              <p><strong>Order ID:</strong> ${details.id}</p>
+              <p><strong>Order Date:</strong> ${formatDate(details.orderDate)}</p>
+              <p><strong>Order Amount:</strong> ${details.orderAmount || "N/A"}</p>
+              <p><strong>Card Brand:</strong> ${details.cardBrand || "N/A"}</p>
+              <p><strong>Card Last Four:</strong> ${details.cardLastFour || "N/A"}</p>
+              <p><strong>Trial Ends:</strong> ${formatDate(details.trialEndsAt)}</p>
+              <p><strong>Renewal Date:</strong> ${formatDate(details.subscriptionRenewsAt)}</p>
+              <p><strong>Order Status:</strong> ${details.status || "N/A"}</p>
+            </div>
+            
+            <p>I'd love to hear about your learning goals! What are you most excited to learn? Feel free to reach out to me directly on X (Twitter) - I read and respond to every message personally. I'm always here to help and would love to connect with you!</p>
+            
+            <p>Welcome aboard!</p>
+            
+            <div class="signature">
+              <p>Warmly,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,
+      };
+
+    case "subscription_updated":
+      return {
+        subject: `Your ${details.product} Journey Continues!`,
+        body: `
+          <div class="minimalistic">
+            <h1>Your Learning Journey Continues!</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>It's Peter here! I wanted to personally let you know that we've updated your ${details.product} subscription. Your continued trust in Learnrithm AI means the world to us!</p>
+            
+            <p>Here are the details of your updated subscription:</p>
+            <div class="details">
+              <p><strong>Order ID:</strong> ${details.id}</p>
+              <p><strong>Status:</strong> ${details.status || "N/A"}</p>
+              <p><strong>New Renewal Date:</strong> ${formatDate(details.subscriptionRenewsAt)}</p>
+            </div>
+            
+            <p>How's your learning journey going? I'd love to hear about your progress and any feedback you might have. Your success is our success! Feel free to reach out to me directly on X (Twitter) - I read and respond to every message personally.</p>
+            
+            <div class="signature">
+              <p>Warmly,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,
+      };
+
+    case "subscription_cancelled":
+      return {
+        subject: `We'll Miss You at Learnrithm AI`,
+        body: `
+          <div class="minimalistic">
+            <h1>We'll Miss You!</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>It's Peter here, and I wanted to personally reach out regarding your ${details.product} subscription cancellation. While I'm sad to see you go, I completely understand that everyone's journey is different.</p>
+            
+            <p>Before you leave, I'd love to hear your thoughts. I personally read and respond to every message on X (Twitter), so please reach out to me directly there. Your feedback is incredibly valuable to us and helps us become better.</p>
+            
+            <p>I'd love to know:</p>
+            <ul>
+              <li>Was there something specific that didn't meet your expectations?</li>
+              <li>How can we improve our platform for future learners?</li>
+              <li>Would you consider returning if we made certain changes?</li>
+            </ul>
+            
+            <p>Remember, you can reactivate your subscription anytime by logging into your account. We'll be here if you decide to continue your learning journey with us!</p>
+            
+            <p>Thank you for being part of our community, even if just for a while.</p>
+            
+            <div class="signature">
+              <p>With gratitude,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,
+      };
+
+    case "subscription_expired":
+      return {
+        subject: `We Are Too Sad to See You Go!`,
+        body: `
+          <div class="minimalistic">
+            <h1>Let's Continue Your Learning Journey!</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>It's Peter here! I noticed your ${details.product} subscription has expired, and I wanted to personally reach out. I hope you've been enjoying your learning experience with us so far!</p>
+            
+            <p>We miss having you as an active learner in our App. Your journey with Learnrithm AI doesn't have to end here! By renewing your subscription, you'll continue to have access to:</p>
+            <ul>
+              <li>All your favorite courses and materials</li>
+              <li>New features and improvements we're constantly adding</li>
+              <li>Our supportive learning community</li>
+              <li>Personalized learning recommendations</li>
+            </ul>
+            
+            <p>Ready to continue your learning journey? Simply log into your account to renew your subscription and use discount code <strong>RENEWAL</strong> and you'll get 20% off your subscription. If you need any help or have questions, just reach out to me directly on X (Twitter) - I'm here to help!</p>
+            
+            <p>Remember, every day is a new opportunity to learn and grow. Let's continue this journey together!</p>
+            
+            <div class="signature">
+              <p>Warmly,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,
+      };
+
+    case "subscription_payment_success":
+      return {
+        subject: `Thank You for Your Support!`,
+        body: `
+          <div class="minimalistic">
+            <h1>Thank You for Your Support!</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>It's Peter here! I wanted to personally thank you for your payment for ${details.product}. Your continued support means the world to us and helps us keep improving our platform for learners like you.</p>
+            
+            <p>Your payment details:</p>
+            <div class="details">
+              <p><strong>Order ID:</strong> ${details.id}</p>
+              <p><strong>Order Date:</strong> ${formatDate(details.orderDate)}</p>
+              <p><strong>Amount:</strong> ${details.orderAmount || "N/A"}</p>
+            </div>
+            
+            <p>Your support helps us:</p>
+            <ul>
+              <li>Develop new features and improvements</li>
+              <li>Create more engaging learning content</li>
+              <li>Support our growing community of learners</li>
+              <li>Make learning more accessible to everyone</li>
+            </ul>
+            
+            <p>How's your learning journey going? I'd love to hear about your progress and any feedback you might have! Feel free to reach out to me directly on X (Twitter) - I read and respond to every message personally.</p>
+            
+            <div class="signature">
+              <p>With gratitude,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,
+      };
+
+    case "subscription_payment_failed":
+      return {
+        subject: `Let's Get Your Learning Journey Back on Track!`,
+        body: `
+          <div class="minimalistic">
+            <h1>Let's Get Your Learning Journey Back on Track!</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>It's Peter here! I noticed there was an issue with your payment for ${details.product}. Don't worry - these things happen to all of us! Let's get this sorted out so you can continue your learning journey without interruption.</p>
+            
+            <p>To ensure uninterrupted access to your subscription, please update your payment details in your account settings. This could be due to:</p>
+            <ul>
+              <li>An expired card</li>
+              <li>Insufficient funds</li>
+              <li>Outdated billing information</li>
+            </ul>
+            
+            <p>Need help updating your payment information? Just reach out to me directly on X (Twitter), and I'll make sure our team assists you right away. I read and respond to every message personally, and we're here to help you succeed!</p>
+            
+            <p>Remember, your learning journey is important to us, and we want to make sure nothing stands in your way!</p>
+            
+            <div class="signature">
+              <p>Warmly,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,
+      };
+
+    case "subscription_payment_refunded":
+      return {
+        subject: `Your Refund Has Been Processed`,
+        body: `
+          <div class="minimalistic">
+            <h1>Your Refund Has Been Processed</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>It's Peter here! I wanted to personally confirm that your refund for ${details.product} has been processed. We understand that circumstances change, and we want to make sure you're taken care of.</p>
+            
+            <p>While we're processing your refund, I wanted to take a moment to thank you for being part of our community. Your experience with Learnrithm AI matters to us, and if you'd be willing to share your feedback, it would help us improve our platform for future learners.</p>
+            
+            <p>If there's anything else we can help you with, or if you'd like to discuss your experience, please don't hesitate to reach out to me directly on X (Twitter). I read and respond to every message personally and would love to hear from you.</p>
+            
+            <p>Wishing you all the best in your learning journey, wherever it may take you!</p>
+            
+            <div class="signature">
+              <p>With gratitude,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,
+      };    default:
+      return {
+        subject: `A Quick Note from Learnrithm AI`,
+        body: `
+          <div class="minimalistic">
+            <h1>A Quick Note</h1>
+            
+            <p>Hey ${user.name},</p>
+            
+            <p>It's Peter here! I wanted to reach out regarding your subscription with Learnrithm AI. Your journey with us is important, and I want to make sure you're getting the most out of your learning experience.</p>
+            
+            <p>How's everything going? I'd love to hear about your progress and any feedback you might have. Your success is our success! Feel free to reach out to me directly on X (Twitter) - I read and respond to every message personally.</p>
+            
+            <div class="signature">
+              <p>Warmly,</p>
+              <p>Peter</p>
+              <p>Founder & CEO, Learnrithm AI</p>
+            </div>
+            
+            <div class="social-links">
+              <p>Connect with me personally:</p>
+              <p>X (Twitter): <a href="https://x.com/peterlovescode">@peterlovescode</a> - I respond to every message!</p>
+              <p>LinkedIn: <a href="https://www.linkedin.com/in/peterokafor">Peter Okafor</a></p>
+              <p>Follow Learnrithm AI:</p>
+              <p>Instagram: <a href="https://instagram.com/learnrithm">@learnrithm</a></p>
+              <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
+            </div>
+          </div>
+        `,      };
+  }
+};
+
+// The refactored, dynamic email sending function
+export const sendDynamicEmail = async (
+  user: User,
+  paymentDetails: PaymentDetails,
+  event: SubscriptionEvent
+): Promise<void> => {
+  const { subject, body } = getEmailContent(event, user, paymentDetails);
+
+  const attachments = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "support@learnrithm.com",
+    to: user.email,
+    subject,
+    html: createEmailTemplate(body),
+    attachments,
+  };
+
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    logger.info(
+      `Email sent to ${user.email} for event ${event} with info: ${JSON.stringify(
+        mailInfo
+      )}`
+    );
+  } catch (error) {
+    logger.error(`Failed to send email to ${user.email}: ${error}`);
+    throw error;
+  }
+};
+
+/**
+ * Send a reengagement email to users who have been inactive for a while
+ * @param {User} user User object
+ * @param {number} daysSinceLogin Number of days since the user's last login
+ * @returns {Promise<void>}
+ */
+export const sendReengagementEmail = async (user: User, daysSinceLogin: number): Promise<void> => {
+  // Extract all available user information for personalization
+  const { name, email, country, userType, howDidYouFindUs } = user as any;
+  
+  // Define personalized greeting based on time of day
+  const hour = new Date().getHours();
+  let timeBasedGreeting = "Hey";
+  if (hour < 12) timeBasedGreeting = "Good morning";
+  else if (hour < 18) timeBasedGreeting = "Good afternoon";
+  else timeBasedGreeting = "Good evening";
+  
+  // Get current month for seasonal messaging
+  const currentDate = new Date();
+  const currentMonth = currentDate.toLocaleString('default', { month: 'long' });
+    // Create personalized message based on user type - focusing on personal wellbeing
+  let userTypeMessage = "";
+  if (userType) {
+    if (userType.toLowerCase().includes("student")) {
+      userTypeMessage = `I know how challenging student life can be - balancing academics, personal life, and trying to stay healthy. I just wanted to make sure you're doing well. This time of year can be especially hectic with exams and assignments piling up.`;
+    } else if (userType.toLowerCase().includes("professional")) {
+      userTypeMessage = `I understand how overwhelming work life can get sometimes. Deadlines, meetings, and trying to maintain work-life balance isn't always easy. I just wanted to check in and see how you're doing with everything.`;
+    } else if (userType.toLowerCase().includes("educator")) {
+      userTypeMessage = `I have tremendous respect for educators like you. Teaching can be both incredibly rewarding and demanding at the same time. I just wanted to check if everything is going well in your world lately.`;
+    } else {
+      userTypeMessage = `Life gets busy for all of us in different ways. Sometimes we're focused on work, sometimes on family, sometimes on personal growth or challenges. I just wanted to reach out and see how things are going for you.`;
+    }
+  } else {
+    userTypeMessage = `We all go through busy periods in life where certain things take a back seat. I just wanted to reach out personally and see how you've been doing lately.`;
+  }
+    // Customize subject based on time inactive - focusing on personal concern
+  let subject = "Just checking in – how are you doing?";
+  if (daysSinceLogin > 30) {
+    subject = "Reaching out – is everything alright?";
+  } else if (daysSinceLogin > 14) {
+    subject = `${name}, I wanted to see how you're doing`;
+  }
+  
+  // Create personalized content with app link
+  const appUrl = `${ENV.CLIENT_URL}/dashboard`;  const content = `
+    <div class="minimalistic">
+      <h1>Just Checking In</h1>
+      
+      <p>${timeBasedGreeting} ${name},</p>
+      
+      <p>It's Peter here, founder of Learnrithm AI. I noticed it's been a while since you've been on the platform, and I wanted to reach out personally to see how you're doing.</p>
+      
+      <p>This isn't an automated marketing email – I'm genuinely wondering how things are going in your life. It's been about ${daysSinceLogin} days since you last visited, which made me think maybe life has gotten busy or perhaps there's something else going on.</p>
+      
+      <p>${userTypeMessage}</p>
+      
+      <p>I'm reaching out primarily because:</p>
+      <ol>
+        <li><strong>I care about our users as people first</strong> – Before being users of our platform, you're a person with a life, challenges, and priorities. I sincerely hope you're doing well.</li>
+        <li><strong>I'm here to listen</strong> – If there's anything on your mind, whether it's related to Learnrithm or not, I'd love to hear from you. Sometimes it helps just to have someone to talk to.</li>
+      </ol>
+      
+      <p>Of course, if you've just been caught up with other priorities, that's completely understandable. Life has seasons, and learning tools like ours are here when you need them.</p>
+      
+      <div style="text-align: center; margin: 30px 0;">
+        <a href="${appUrl}" class="button">Visit Learnrithm AI</a>
+      </div>
+      
+      <p>Most importantly, I want you to know that you can <em>always</em> reply directly to this email. It comes straight to me, and I read and personally respond to every message.</p>
+      
+      <p>Whatever is happening in your life right now, I hope it's bringing you growth and fulfillment. And if it's challenging times you're facing, please know that you're not alone.</p>
+        <div class="signature">
+        <p>With genuine care,</p>
+        <p>Peter</p>
+        <p>Founder & CEO, Learnrithm AI</p>
+        <p><small>P.S. This email comes from my personal address. If you reply, it will reach me directly. I'd truly appreciate hearing from you, even just a quick update on how you're doing.</small></p>
+      </div>
+    </div>
+  `;
+  
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    }
+  ];
+    const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "peter@learnrithm.com",
+    to: user.email,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+    replyTo: "peter@Learnrithm.com", // Ensuring the exact email address as requested
+  };
+  
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    logger.info(`Reengagement email sent to ${user.email} (inactive for ${daysSinceLogin} days)`);
+    return mailInfo;
+  } catch (error: any) {
+    logger.error(`Failed to send reengagement email to ${user.email}: ${error?.message}`);
+    throw error;
+  }
+};
+
+/**
+ * Send a personalized subscription follow-up email to users who haven't subscribed to Pro
+ * after creating their account
+ * @param {User} user User object 
+ * @param {number} daysSinceRegistration Number of days since the user registered
+ * @returns {Promise<void>}
+ */
+export const sendSubscriptionFollowUpEmail = async (user: any, daysSinceRegistration: number): Promise<void> => {
+  // Extract user information for personalization and handle potentially null values
+  const { 
+    name = "there", 
+    email, 
+    whoAreYou = null, 
+    howDidYouFindUs = null, 
+    country = null 
+  } = user || {};
+  
+  // Validate that we have at least an email address
+  if (!email) {
+    logger.error(`Cannot send subscription follow-up email: Missing email address`);
+    throw new Error("Cannot send subscription follow-up email: Missing email address");
+  }
+  
+  // Define personalized greeting based on time of day
+  const hour = new Date().getHours();
+  let timeBasedGreeting = "Hey";
+  if (hour < 12) timeBasedGreeting = "Good morning";
+  else if (hour < 18) timeBasedGreeting = "Good afternoon";
+  else timeBasedGreeting = "Good evening";
+  
+  // Customize message based on user type
+  let userTypeMessage = "";
+  if (whoAreYou) {
+    if (whoAreYou.toLowerCase().includes("student") || whoAreYou.toLowerCase().includes("schooler")) {
+      userTypeMessage = `As someone in education, I know how tight budgets can be. That's why I'm genuinely curious if the pricing is what's holding you back from the Pro plan, or if there's something else I should know about.`;
+    } else if (whoAreYou.toLowerCase().includes("graduate") || whoAreYou.toLowerCase().includes("phd")) {
+      userTypeMessage = `I've been thinking about how Learnrithm AI could better support your post-graduation learning journey. I'd love to know if there are specific features or pricing considerations I should be thinking about to make the Pro version more appealing to you.`;
+    } else {
+      userTypeMessage = `I'm always trying to understand how Learnrithm AI can better serve different learning styles and needs. Your perspective would be incredibly valuable to me.`;
+    }
+  } else {
+    userTypeMessage = `I'm always trying to better understand our users' needs. Your perspective would be immensely helpful to me.`;
+  }
+  
+  // Customize subject line
+  const subject = `${name}, a personal note from Peter (Learnrithm AI founder)`;
+  
+  // Create personalized content
+  const appUrl = `${ENV.CLIENT_URL}/dashboard/pricing?coupon=UNLIMITED`;
+  const content = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+      <h1 style="font-size: 22px; font-weight: normal; margin-bottom: 20px;">Just Checking In</h1>
+      
+      <p>${timeBasedGreeting} ${name},</p>
+      
+      <p>It's Peter here – the founder of Learnrithm AI. I wanted to personally reach out since I noticed you created an account ${daysSinceRegistration} days ago, and I'm genuinely curious about your experience so far.</p>
+      
+      <p>First off, thank you for signing up. Every person who joins our platform means a lot to me. I built Learnrithm AI because I believe everyone deserves powerful AI learning tools that adapt to their unique needs.</p>
+      
+      <p>I noticed you're currently using our free plan, and I wanted to check in about that. This isn't an automated marketing email – I'm truly interested in understanding if there's something specific that's keeping you from trying our Pro features.</p>
+      
+      <p>${userTypeMessage}</p>
+      
+      <p>I'd be grateful to hear your thoughts on any of these:</p>
+      
+      <ul>
+        <li><strong>Is the pricing not right for your needs?</strong> If it's a financial constraint, please let me know. We're a small company, but I believe strongly in accessibility, and I'd love to work something out.</li>
+        
+        <li><strong>Are you missing features that would matter to you?</strong> I'd love to hear what would make the Pro plan more valuable from your perspective.</li>
+        
+        <li><strong>Did you encounter any issues or friction?</strong> Every piece of feedback helps us improve.</li>
+      </ul>
+      
+      <p>You can view our Pro plan features <a href="${appUrl}" style="color: #4A6FFF; text-decoration: underline;">here</a>, but honestly, I'm more interested in starting a conversation about your specific needs.</p>
+      
+      <p>This email comes directly to my inbox – just hit reply and I'll personally read and respond to your message. Even a quick note would be incredibly helpful.</p>
+      
+      <p>Thank you for being part of this journey.</p>
+      
+      <div style="margin-top: 30px;">
+        <p>Warmly,</p>
+        <p style="font-weight: bold; margin-bottom: 0;">Peter</p>
+        <p style="margin-top: 0;">Founder, Learnrithm AI</p>
+        <p style="font-size: 12px; color: #777; margin-top: 20px;">P.S. I really do read and respond to these emails personally. If you're having any issues or questions about the platform, I'm here to help.</p>
+      </div>
+    </div>
+  `;
+  
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    }
+  ];
+    
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "peter@learnrithm.com",
+    to: email,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+    replyTo: "peter@Learnrithm.com", // Direct replies to Peter
+  };
+  
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    logger.info(`Subscription follow-up email sent to ${email} (registered ${daysSinceRegistration} days ago)`);
+    return mailInfo;
+  } catch (error: any) {
+    logger.error(`Failed to send subscription follow-up email to ${email}: ${error?.message}`);
+    throw error;
+  }
+};
+
+/**
+ * Send an email to a parent when their child registers
+ * @param {User} childUser - The child user who registered
+ * @param {string} parentEmail - The parent's email address
+ * @returns {Promise<void>}
+ */
+export const sendParentNotificationEmail = async (childUser: User, parentEmail: string): Promise<void> => {
+  const subject = `Important: ${childUser.name}'s new learning journey with Learnrithm AI`;
+  
+  // Create a more emotional and personalized content
+  const content = `
+    <div class="minimalistic">
+      <h1>${childUser.name} just joined Learnrithm AI</h1>
+      
+      <p>Hello,</p>
+      
+      <p>I'm Peter, the founder of Learnrithm AI, and I wanted to personally reach out about something important - ${childUser.name} has just created an account with our learning platform.</p>
+      
+      <p>As a parent myself, I know firsthand the mix of emotions that come with watching your child navigate their education journey. The pride when they succeed, the concern when they struggle, and that universal wish we all share: for our children to feel confident in their abilities and excited about learning.</p>
+      
+      <p>That's exactly why I created Learnrithm AI. I saw too many bright, capable students like ${childUser.name} feeling overwhelmed, discouraged, or simply lost when trying to master difficult subjects.</p>
+      
+      <p>What makes me especially passionate about our platform is seeing the transformation in students who previously felt defeated by certain topics. I've watched students go from saying "I'm just not good at math" to confidently tackling complex problems, all because they finally had explanations tailored specifically to how <em>they</em> learn.</p>
+      
+      <p>For ${childUser.name}, our platform offers two powerful tools that can make a real difference:</p>
+      
+      <ul>
+        <li><strong>AI Teacher:</strong> When ${childUser.name} doesn't understand something in class, instead of feeling stuck or embarrassed to ask questions, they can now get personalized, patient explanations anytime. Our AI Teacher adapts to ${childUser.name}'s learning style and pace, ensuring concepts really sink in.</li>
+        
+        <li><strong>AI Exam Prep:</strong> This helps ${childUser.name} prepare for tests by creating personalized practice questions based on their specific needs. It identifies knowledge gaps and helps build confidence before exams - something I wish I'd had when I was a student!</li>
+      </ul>
+      
+      <p>One of the most heartwarming things I hear from parents is how Learnrithm AI has reduced household stress around schoolwork. When students like ${childUser.name} have a reliable resource to turn to, it often transforms those frustrated homework sessions into moments of genuine discovery and growth.</p>
+      
+      <p>I believe every child deserves to feel capable and supported in their education. With Learnrithm AI, ${childUser.name} now has a learning companion available 24/7, ready to help whenever a challenging concept appears.</p>
+      
+      <p>I'd love to hear how ${childUser.name}'s experience with our platform unfolds. You can reply directly to this email - I personally read every message from parents and am always here to answer questions or hear your feedback.</p>
+      
+      <div class="signature">
+        <p>With warmth and commitment to ${childUser.name}'s success,</p>
+        <p>Peter</p>
+        <p>Founder & CEO, Learnrithm AI</p>
+        <p><a href="mailto:peter@learnrithm.com">peter@learnrithm.com</a></p>
+        <p><small>P.S. If you'd like to see what ${childUser.name} will be experiencing, I'd be happy to arrange a quick demo so you can understand exactly how our platform supports their learning.</small></p>
+      </div>
+    </div>
+  `;
+
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "peter@learnrithm.com",
+    to: parentEmail,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+    replyTo: "peter@learnrithm.com",
+  };
+
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    console.log(`Parent notification email sent successfully to ${parentEmail} for ${childUser.name}`);
+    return mailInfo;
+  } catch (error: any) {
+    console.error(`Failed to send parent notification email to ${parentEmail}:`, error?.message || "Unknown error");
+    throw error;
+  }
+};
+
+/**
+ * Send an email to a parent reminding them about subscription opportunities for their child
+ * @param {User} childUser - The child user 
+ * @param {string} parentEmail - The parent's email address
+ * @returns {Promise<any>}
+ */
+export const sendParentSubscriptionReminderEmail = async (childUser: User, parentEmail: string): Promise<any> => {
+  const subject = `Special opportunity for ${childUser.name}'s learning journey`;
+  
+  // Create personalized content with subscription link
+  const subscriptionUrl = `${ENV.CLIENT_URL}/subscription`;
+  
+  const content = `
+    <div class="minimalistic">
+      <h1>Unlock ${childUser.name}'s Full Learning Potential</h1>
+      
+      <p>Hello,</p>
+      
+      <p>I'm Peter, the founder of Learnrithm AI. I noticed that ${childUser.name} has been using our platform, and I wanted to reach out personally about a special opportunity to enhance their learning experience.</p>
+      
+      <p>Our premium features offer significant advantages that could make a real difference in ${childUser.name}'s educational journey:</p>
+      
+      <ul>
+        <li><strong>Unlimited AI Teaching Sessions:</strong> Personalized explanations for any topic, available 24/7</li>
+        <li><strong>Advanced Quiz Generation:</strong> Custom practice materials tailored to ${childUser.name}'s specific needs</li>
+        <li><strong>Progress Tracking:</strong> Detailed insights into learning patterns and improvements</li>
+        <li><strong>Priority Support:</strong> Direct access to our education specialists</li>
+      </ul>
+      
+      <p>As a parent who's invested in your child's education, I believe you'll appreciate the value these tools can bring to ${childUser.name}'s learning process.</p>
+      
+      <div style="text-align: center; margin: 30px 0;">
+        <a href="${subscriptionUrl}" class="button">Explore Subscription Options</a>
+      </div>
+      
+      <p>If you have any questions or would like to discuss how our premium features could benefit ${childUser.name} specifically, please don't hesitate to reply directly to this email. I'm personally committed to supporting every learner on our platform.</p>
+      
+      <div class="signature">
+        <p>With appreciation for your support of ${childUser.name}'s education,</p>
+        <p>Peter</p>
+        <p>Founder & CEO, Learnrithm AI</p>
+        <p><a href="mailto:peter@learnrithm.com">peter@learnrithm.com</a></p>
+      </div>
+    </div>
+  `;
+
+  const attachments: Attachment[] = [
+    {
+      filename: "Full logo.png",
+      path: "public/images/Full logo.png",
+      cid: "logo.png",
+    },
+  ];
+
+  const mailOptions: SendMailOptions = {
+    from: ENV.EMAIL_SMTP_USERNAME
+      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
+      : "peter@learnrithm.com",
+    to: parentEmail,
+    subject,
+    html: createEmailTemplate(content),
+    attachments,
+    replyTo: "peter@learnrithm.com",
+  };
+
+  try {
+    const mailInfo = await sendEmail(mailOptions);
+    console.log(`Parent subscription reminder sent successfully to ${parentEmail} for ${childUser.name}`);
+    return mailInfo;
+  } catch (error: any) {
+    console.error(`Failed to send parent subscription reminder to ${parentEmail}:`, error?.message || "Unknown error");
+    throw error;
+  }
+};
