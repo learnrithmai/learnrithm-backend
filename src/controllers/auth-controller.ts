@@ -3,7 +3,7 @@ import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { isPasswordMatch } from "@/utils/authUtils";
 import log from "@/utils/chalkLogger";
-import { Prisma } from "@prisma/client";
+import { AuthType, Prisma } from "@prisma/client";
 import {
   sendRegisterEmail,
   sendResetPasswordEmail,
@@ -29,9 +29,7 @@ import {
   VerifyEmailQuery,
 } from "@/validations/authSchema";
 import { ENV } from "@/validations/envSchema";
-import { AuthType } from "@prisma/client";
 import { TokenType } from "@/types/prisma";
-import axios from "axios";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
 
@@ -42,7 +40,7 @@ import { Request, Response } from "express";
 export const registerUser = asyncWrapper(
   async (req: Request, res: Response): Promise<void | Response> => {
     try {
-      console.log('Registration request body:', JSON.stringify(req.body, null, 2));        const {
+      console.log('Registration request body:', JSON.stringify(req.body, null, 2)); const {
         email,
         name,
         image,
@@ -55,15 +53,16 @@ export const registerUser = asyncWrapper(
         age,
         birthday,
         parentsEmail,
+        referringSource,
       } = req.body as RegisterUserBody;// Validate required fields.
       const missingFields = [];
       if (!email) missingFields.push('email');
       if (!name) missingFields.push('name');
       if (!method) missingFields.push('method');      // For howDidYouFindUs, we'll allow it to be processed by the schema validation
       // which will set a default value if it's empty or null
-      
+
       console.log('howDidYouFindUs value type:', typeof howDidYouFindUs, 'value:', howDidYouFindUs);
-      
+
       // Validate parent's email for users under 19
       if (age && Number(age) < 19) {
         if (!parentsEmail) {
@@ -72,7 +71,7 @@ export const registerUser = asyncWrapper(
             field: "parentsEmail"
           });
         }
-        
+
         // Basic email format validation
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
         if (!emailRegex.test(parentsEmail)) {
@@ -82,14 +81,14 @@ export const registerUser = asyncWrapper(
           });
         }
       }
-      
+
       if (missingFields.length > 0) {
         console.log('Registration missing fields:', missingFields);
         res
           .status(400)
-          .json({ 
-            errorMsg: "All required fields must be provided", 
-            missingFields 
+          .json({
+            errorMsg: "All required fields must be provided",
+            missingFields
           });
         return;
       }
@@ -114,17 +113,17 @@ export const registerUser = asyncWrapper(
         }
         hashedPassword = await bcrypt.hash(password, 10);
       }      // Use a transaction for atomic operations.
-      const result = await prisma.$transaction(async (tx) => {        // Create the new user.        // Check if age is under 19 and enforce parentsEmail requirement
+      const result = await prisma.$transaction(async (tx) => {        // Create the new user        // Check if age is under 19 and enforce parentsEmail requirement
         if (age && Number(age) < 19 && !parentsEmail) {
           throw new Error("Parent's email is required for users under 19 years of age");
         }        // Create the user with optional fields
-        const userData: any = {
+        const userData: Prisma.UserCreateInput = {
           email: normalizedEmail,
           image,
           method,
           password: method === "normal" as AuthType ? hashedPassword : null,
           name,
-          country: country,            
+          country: country,
           lastLogin: new Date(),
           plan: "free",
           language: "english",
@@ -132,51 +131,39 @@ export const registerUser = asyncWrapper(
           howDidYouFindUs: howDidYouFindUs || "Not specified",
           whoAreYou: whoAreYou || undefined,
           age: age ? Number(age) : null,
-          birthDate: birthday ? new Date(birthday) : new Date()
+          birthDate: birthday ? new Date(birthday) : new Date(),
+          parentsEmail: parentsEmail || undefined,
         };
-        
-        // Add parentsEmail only if it's provided
-        if (parentsEmail) {
-          userData.parentsEmail = parentsEmail;
-        }
-        
+
         const createdUser = await tx.user.create({
-          data: userData
+          data: userData,
         });
 
-        // Generate authentication tokens.
-        const tokens = await generateAuthTokens(toUserInterface(createdUser));        if (referralCode) {
-          // Access the referralCode and userReferredBy models with type assertion
-          const referrerModel = (tx as any).referralCode;
-          if (!referrerModel) {
-            console.error("referralCode model not available in Prisma client");
-          } else {
-            const referrer = await referrerModel.findUnique({
-              where: { code: referralCode },
-            });
-            
-            if (referrer) {
-              const userReferredByModel = (tx as any).userReferredBy;
-              if (!userReferredByModel) {
-                console.error("userReferredBy model not available in Prisma client");
-              } else {
-                await userReferredByModel.create({
+        // Handle referral code
+        if (referralCode) {
+          const referrer = await tx.referralCode.findUnique({
+            where: { code: referralCode },
+          });
+
+          if (referrer) {
+            await tx.userReferred.create({
               data: {
                 userId: createdUser.id,
-                referredUserId: referrer.userId,
                 email: normalizedEmail,
-                referredUserEmail: referrer.email,
-                date: new Date(),
+                partnerId: referrer.partnerId,
+                partnerEmail: referrer.partnerEmail,
                 refCodeUsed: referralCode,
                 referringType: "sign",
-                referringSource: "signup",
-              },            });
-              }
-            }
+                referringSource,
+                date: new Date(),
+              },
+            });
           }
         }
+
+        const tokens = await generateAuthTokens(toUserInterface(createdUser));
         return { createdUser, tokens };
-      });      const { createdUser, tokens } = result;      // Build the client user object first, before any email sending
+      }); const { createdUser, tokens } = result;      // Build the client user object first, before any email sending
       // This ensures the client doesn't hang waiting for emails to be sent
       const clientUser = {
         id: createdUser.id,
@@ -195,20 +182,20 @@ export const registerUser = asyncWrapper(
         birthDate: createdUser.birthDate ? createdUser.birthDate.toISOString() : null,
         tokens,
       };
-      
+
       // IMPORTANT: Send the response FIRST, before attempting any email sending
       // This ensures the client doesn't hang waiting for emails to be sent
       res.status(201).json({
         success: `User ${createdUser.email} created successfully!`,
         user: clientUser,
       });
-      
+
       // AFTER sending the response, handle the email sending asynchronously
       // Use setImmediate instead of process.nextTick for true asynchronous behavior
       setImmediate(async () => {
         try {
           console.log("Starting asynchronous email sending process");
-          
+
           // Prepare user object for emails
           const userObject = {
             name,
@@ -218,7 +205,7 @@ export const registerUser = asyncWrapper(
             howDidYouFindUs: howDidYouFindUs || undefined,
             age: age ? Number(age) : null,
           };
-          
+
           console.log("Email server config:", {
             host: ENV.EMAIL_SMTP_HOST,
             port: ENV.EMAIL_SMTP_PORT,
@@ -227,14 +214,14 @@ export const registerUser = asyncWrapper(
             authPass: ENV.EMAIL_SMTP_PASSWORD ? "Configured" : "Not configured",
             serverApiUrl: ENV.SERVER_API_URL
           });
-            
+
           // For normal registration method, send verification email
           if (method === "normal" as AuthType) {
             console.log("Attempting to send verification email to:", email);
             try {
               // Generate a verification token
               const verifyEmailToken = await generateVerifyEmailToken(toUserInterface(createdUser));
-              
+
               // Create/update notifier for verification email
               try {
                 await prisma.notifier.create({
@@ -246,10 +233,12 @@ export const registerUser = asyncWrapper(
                   },
                 });
                 console.log("✅ Created verification notifier record");
-              } catch (notifierError: any) {
-                console.warn("⚠️ Could not create notifier record:", notifierError?.message || "Unknown error");
+              } catch (notifierError) {
+                if (notifierError instanceof Error) {
+                  console.warn("⚠️ Could not create notifier record:", notifierError.message || "Unknown error");
+                }
               }
-              
+
               // Send the verification email directly
               try {
                 await sendVerificationEmailUtil(
@@ -257,39 +246,47 @@ export const registerUser = asyncWrapper(
                   verifyEmailToken
                 );
                 console.log("✅ Verification email sent successfully via direct method");
-              } catch (directVerificationError: any) {
+              } catch (directVerificationError) {
                 console.error("❌ Failed to send verification email directly:", directVerificationError);
-                console.error("Error details:", directVerificationError?.stack || "No stack trace available");
+                if (directVerificationError instanceof Error) {
+                  console.error("Error details:", directVerificationError.stack || "No stack trace available");
+                }
               }
-            } catch (verificationError: any) {
-              console.error("❌ Error generating verification token:", verificationError?.message);
-              console.error("Stack trace:", verificationError?.stack || "No stack trace available");
+            } catch (verificationError) {
+              if (verificationError instanceof Error) {
+                console.error("❌ Error generating verification token:", verificationError.message);
+                console.error("Stack trace:", verificationError.stack || "No stack trace available");
+              }
               // Continue with other emails even if verification email fails
             }
           }
-          
+
           // Send welcome email
           console.log("Attempting to send welcome email to:", email);
           try {
             await sendRegisterEmail(userObject);
             console.log("✅ Welcome email sent successfully");
-          } catch (welcomeError: any) {
-            console.error("❌ Failed to send welcome email:", welcomeError?.message);
-            console.error("Error details:", welcomeError?.stack || "No stack trace available");
+          } catch (welcomeError) {
+            if (welcomeError instanceof Error) {
+              console.error("❌ Failed to send welcome email:", welcomeError.message);
+              console.error("Error details:", welcomeError.stack || "No stack trace available");
+            }
           }
-          
+
           // Send parent notification email if parentsEmail exists
           if (parentsEmail) {
             console.log("Attempting to send parent notification email to:", parentsEmail);
             try {
               await sendParentNotificationEmail(userObject, parentsEmail);
               console.log("✅ Parent notification email sent successfully to", parentsEmail);
-            } catch (parentEmailError: any) {
-              console.error("❌ Failed to send parent notification email:", parentEmailError?.message);
-              console.error("Error details:", parentEmailError?.stack || "No stack trace available");
+            } catch (parentEmailError) {
+              if (parentEmailError instanceof Error) {
+                console.error("❌ Failed to send parent notification email:", parentEmailError.message);
+                console.error("Error details:", parentEmailError.stack || "No stack trace available");
+              }
             }
           }
-          
+
           // Send social channels email after a short delay
           console.log("Scheduling social channels email to be sent after delay");
           setTimeout(async () => {
@@ -297,22 +294,26 @@ export const registerUser = asyncWrapper(
             try {
               await sendSocialChannelsInvitationEmail(userObject);
               console.log("✅ Social channels email sent successfully");
-            } catch (socialError: any) {
-              console.error("❌ Failed to send social channels email:", socialError?.message);
-              console.error("Error details:", socialError?.stack || "No stack trace available");
+            } catch (socialError) {
+              if (socialError instanceof Error) {
+                console.error("❌ Failed to send social channels email:", socialError.message);
+                console.error("Error details:", socialError.stack || "No stack trace available");
+              }
             }
           }, 3000);
-          
-        } catch (error: any) {
-          console.error("❌ Error in asynchronous email sending process:", error?.message);
-          console.error("Error stack:", error?.stack || "No stack trace available");
+
+        } catch (error) {
+          if (error instanceof Error) {
+            console.error("❌ Error in asynchronous email sending process:", error.message);
+            console.error("Error stack:", error.stack || "No stack trace available");
+          }
         }
       });
     } catch (error) {
       console.error("Error in registerUser:", error);
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error("Registration error details:", errorMessage);
-      
+
       res.status(500).json({
         errorMsg: "User creation failed",
         details: errorMessage,
@@ -321,13 +322,14 @@ export const registerUser = asyncWrapper(
   }
 );
 
-// ────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────I────────────────────
 // LOGIN
 // ────────────────────────────────────────────────────────────────
 
 export const login = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {    const { email, password, image, method } = req.body as LoginBody;    const normalizedIdentifier = email.toLowerCase();    
-      try {
+  async (req: Request, res: Response): Promise<void> => {
+    const { email, password, image, method } = req.body as LoginBody; const normalizedIdentifier = email.toLowerCase();
+    try {
       // Find user by email
       const user = await prisma.user.findUnique({
         where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
@@ -349,92 +351,95 @@ export const login = asyncWrapper(
         },
       });
 
-    if (!user) {
-      res.status(404).json({ error: "User with that email not found" });
-      return;
-    }
-
-    if (user?.method === 'normal' as AuthType) {
-      if (!email || !password || !user.password) {
+      if (!user) {
         res.status(404).json({ error: "User with that email not found" });
         return;
       }
 
-      // Verify password match
-      if (!(await isPasswordMatch(password, user.password))) {
-        res.status(401).json({ error: "Invalid password" });
-        return;
-      }    } else if (user?.method === 'google' as AuthType) {
-      if (!email) {
-        res.status(404).json({ error: "User with that email not found" });
-        return;
+      if (user?.method === 'normal' as AuthType) {
+        if (!email || !password || !user.password) {
+          res.status(404).json({ error: "User with that email not found" });
+          return;
+        }
+
+        // Verify password match
+        if (!(await isPasswordMatch(password, user.password))) {
+          res.status(401).json({ error: "Invalid password" });
+          return;
+        }
+      } else if (user?.method === 'google' as AuthType) {
+        if (!email) {
+          res.status(404).json({ error: "User with that email not found" });
+          return;
+        }
+        if (image) {
+          await prisma.user.update({ where: { email }, data: { image } });
+        }
       }
-      if (image) {
-        await prisma.user.update({ where: { email }, data: { image } });
-      }
-    }
       // Update the lastLogin timestamp to the current date and time
-    const currentLoginTime = new Date();
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLogin: currentLoginTime }
-    });
-    
-    // Generate authentication tokens
-    const tokens = await generateAuthTokens(toUserInterface({
-      ...user,
-      lastLogin: currentLoginTime // Use the updated login time for token generation
-    }));
-    
-    const clientUser = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      method: user.method,
-      lastLogin: currentLoginTime.toISOString(), // Use the current login time
-      image: user.image,
-      plan: user.plan,
-      country: user.country,      howDidYouFindUs: user.howDidYouFindUs || null,
-      whoAreYou: user.whoAreYou,
-      age: user.age || null,
-      birthDate: user.birthDate?.toISOString() || null,
-      tokens,
-    };    res.send({
-      success: `Login successful: ${user.name}!`,
-      user: clientUser,
-    });    } catch (error) {
+      const currentLoginTime = new Date();
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { lastLogin: currentLoginTime }
+      });
+
+      // Generate authentication tokens
+      const tokens = await generateAuthTokens(toUserInterface({
+        ...user,
+        lastLogin: currentLoginTime // Use the updated login time for token generation
+      }));
+
+      const clientUser = {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        method: user.method,
+        lastLogin: currentLoginTime.toISOString(), // Use the current login time
+        image: user.image,
+        plan: user.plan,
+        country: user.country, howDidYouFindUs: user.howDidYouFindUs || null,
+        whoAreYou: user.whoAreYou,
+        age: user.age || null,
+        birthDate: user.birthDate?.toISOString() || null,
+        tokens,
+      }; res.send({
+        success: `Login successful: ${user.name}!`,
+        user: clientUser,
+      });
+    } catch (error) {
       console.error("Error in login:", error);
-      
+
       // Check if this is the specific Prisma error for null howDidYouFindUs
-      if (error instanceof Prisma.PrismaClientKnownRequestError && 
-          error.message.includes('howDidYouFindUs') && 
-          error.message.includes('null')) {
-        
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.message.includes('howDidYouFindUs') &&
+        error.message.includes('null')) {
+
         // Fix the user record with the null howDidYouFindUs value
         try {
           await prisma.user.update({
             where: { email: normalizedIdentifier },
-            data: { 
+            data: {
               howDidYouFindUs: "Not specified",
               // Also update lastLogin while fixing the record
               lastLogin: new Date()
             }
           });
-            // Try the login again
-          return login(req, res, () => {});
+          // Try the login again
+          return login(req, res, () => { });
         } catch (updateError) {
           console.error("Error fixing user record:", updateError);
           res.status(500).json({
             error: "An error occurred during login. Please try again later."
           });
         }
-      } else if (error instanceof Prisma.PrismaClientKnownRequestError && 
-                error.message.includes('lastLogin')) {
+      } else if (error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.message.includes('lastLogin')) {
         // If there's an issue updating lastLogin, log it but still allow login
         console.error("Error updating lastLogin, but continuing with login process:", error);
-        
+
         // Proceed with login without the lastLogin update
-        try {          const user = await prisma.user.findUnique({
+        try {
+          const user = await prisma.user.findUnique({
             where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
             select: {
               id: true, method: true, password: true, name: true, email: true,
@@ -442,13 +447,13 @@ export const login = asyncWrapper(
               howDidYouFindUs: true, whoAreYou: true, age: true, birthDate: true
             },
           });
-            if (!user) {
+          if (!user) {
             res.status(404).json({ error: "User with that email not found" });
             return;
           }
-          
+
           const tokens = await generateAuthTokens(toUserInterface(user));
-          
+
           const clientUser = {
             id: user.id,
             name: user.name,
@@ -464,13 +469,13 @@ export const login = asyncWrapper(
             birthDate: user.birthDate?.toISOString() || null,
             tokens,
           };
-            res.send({
+          res.send({
             success: `Login successful: ${user.name}!`,
             user: clientUser,
           });
           return;
         } catch (secondError) {
-          console.error("Error in fallback login process:", secondError);          res.status(500).json({
+          console.error("Error in fallback login process:", secondError); res.status(500).json({
             error: "An error occurred during login. Please try again later."
           });
           return;
@@ -501,7 +506,7 @@ export const logout = asyncWrapper(
     }
 
     // Access Token model through transaction    // Create the token model access
-    let tokenModel = (prisma as any).token;
+    const tokenModel = prisma.token;
     if (!tokenModel) {
       console.error("Token model not available in Prisma client");
       res.status(500).json({ error: "Internal server error - database model not found" });
@@ -518,7 +523,7 @@ export const logout = asyncWrapper(
     if (!refreshTokenDoc) {
       res.status(404).json({ error: "Refresh token not found" });
       return;
-    }    await tokenModel.delete({ where: { id: refreshTokenDoc.id } });
+    } await tokenModel.delete({ where: { id: refreshTokenDoc.id } });
     res.clearCookie(
       "jwt",
       getCookieOptions(false, refreshTokenDoc.tokenExpires)
@@ -567,9 +572,9 @@ export const refreshTokens = asyncWrapper(
       });
     } catch (error) {
       if ((error as Error)?.name === "TokenExpiredError") {
-        res.clearCookie("jwt");        if (refreshTokenDoc) {
+        res.clearCookie("jwt"); if (refreshTokenDoc) {
           // Create the token model access if not already created
-          let tokenModel = (prisma as any).token;
+          const tokenModel = prisma.token;
           if (!tokenModel) {
             console.error("Token model not available in Prisma client");
             return;
@@ -610,7 +615,8 @@ export const forgotPassword = asyncWrapper(
 
       if (!user) {
         res.status(404).json({ error: "User with that email not found" });
-        return;      }
+        return;
+      }
 
       // Generate reset token and send email using the merged user model
       const resetPasswordToken = await generateResetPasswordToken(toUserInterface(user));
@@ -660,15 +666,15 @@ export const resetPassword = asyncWrapper(
       where: { id: user.id },
       data: { password: hashedPassword },
     });
-    
+
     // Create the token model access
-    let tokenModel = (prisma as any).token;
+    const tokenModel = prisma.token;
     if (!tokenModel) {
       console.error("Token model not available in Prisma client");
       res.status(500).json({ error: "Internal server error - database model not found" });
       return;
     }
-    
+
     await tokenModel.deleteMany({
       where: {
         userId: user.id,
@@ -765,13 +771,13 @@ export const verifyEmail = asyncWrapper(
       data: { isVerified: true },
     });    // Delete any existing email verification tokens
     // Create the token model access
-    let tokenModel = (prisma as any).token;
+    const tokenModel = prisma.token;
     if (!tokenModel) {
       console.error("Token model not available in Prisma client");
       res.status(500).json({ error: "Internal server error - database model not found" });
       return;
     }
-    
+
     await tokenModel.deleteMany({
       where: { userId: user.id, tokenType: TokenType.email_validation },
     });
