@@ -37,6 +37,7 @@ export const registerUserSchema = {
       (val) => (val === '' ? undefined : val),
       z.string().optional()
     ),
+    referringSource: z.string().optional(),
     /**
      * @swagger
      * properties:

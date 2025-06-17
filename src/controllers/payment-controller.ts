@@ -319,6 +319,37 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             notify: new Date(),
           },
         });
+
+        // Referral system logic
+        const userReferral = await prisma.userReferred.findFirst({
+          where: { userId: subscription.userId },
+        });
+
+        if (userReferral) {
+          const referrer = await prisma.partner.findUnique({
+            where: { id: userReferral.partnerId },
+          });
+
+          if (referrer) {
+            const referralAmount = attributes.total * 0.6; // 60% of the subscription price
+
+            await prisma.partner.update({
+              where: { id: referrer.id },
+              data: {
+                totalCashEarned: referrer.totalCashEarned + referralAmount,
+                totalReferredUsers: referrer.totalReferredUsers + 1,
+              },
+            });
+
+            await prisma.referralCode.update({
+              where: { code: userReferral.refCodeUsed },
+              data: {
+                referredAmount: referralAmount,
+              },
+            });
+          }
+        }
+
         break;
       }
       case "subscription_payment_failed": {

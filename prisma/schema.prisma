@@ -1,3 +1,7 @@
+// !!! IMPORTANT !!! Learnrithm AI exclusive database schema 
+// This schema synchronizes from the frontend app with backend and referral system
+// !!! DO NOT MODIFY WITHOUT APPROVAL !!!
+
 datasource db {
   provider = "mongodb"
   url      = env("DATABASE_URL")
@@ -6,6 +10,7 @@ datasource db {
 generator client {
   provider = "prisma-client-js"
 }
+
 
 //////////////////////////
 // Shared Helper Models //
@@ -19,29 +24,43 @@ generator client {
 
 model User {
   id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Basic User Details
   email           String    @unique
   password        String?
   method          AuthType
   isVerified      Boolean   @default(false)
   name            String
   birthDate       DateTime?
+  age             Int?
+  language        String    @default("english")
+  
+  // Contact & Location Information
   country         String?
-  lastLogin       DateTime?
-  institution     String?
   phoneNumber     String?
+  parentsEmail    String?
+  
+  // Social Media Links
   linkedin        String?
   instagram       String?
   facebook        String?
   x               String?
+  tiktok          String?
+  youtube         String?
+  
+  // Profile & Account Details
   image           String?
+  institution     String?
   plan            planType? @default(free)
-  createdAt       DateTime? @default(now())
-  archived        Boolean   @default(false)
-  language        String    @default("english")
+  
+  // User Acquisition Data
   howDidYouFindUs String?
   whoAreYou       String?
-  age             Int?
-  parentsEmail    String?
+  
+  // Account Status
+  lastLogin       DateTime?
+  createdAt       DateTime? @default(now())
+  archived        Boolean   @default(false)
 }
 
 //////////////////////////
@@ -49,32 +68,67 @@ model User {
 //////////////////////////
 
 model Course {
-  id              String   @id @default(auto()) @map("_id") @db.ObjectId
-  title           String
-  description     String?
-  pdfLink         String?
-  courseType      String?
-  topicType       String?
-  courseSkillType String?
-  minimumAge      Int?
-  maximumAge      Int?
-  active          Boolean  @default(true)
-  createdAt       DateTime @default(now())
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Course Metadata
+  title             String
+  description       String?
+  pdfLink           String?
+  courseIdentifier  String?
+  originalCourseName String?
+  
+  // Course Categorization
+  courseType        String?
+  topicType         String?
+  courseSkillType   String?
+  mainTopic         String?
+  subtopic          String?
+  difficulty        String?
+  selectedSubtopics String?
+  
+  // Course Demographics
+  minimumAge        Int?
+  maximumAge        Int?
+  
+  // Course Content
+  content           String?
+  contentType       String?
+  
+  // Course Status
+  active            Boolean  @default(true)
+  completed         Boolean  @default(false)
+  progress          Int      @default(0)
+  
+  // User Association
+  userId            String?  @db.ObjectId
+  userEmail         String?
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 }
 
 model Game {
   id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Game Owner
   userId          String?   @db.ObjectId
+  
+  // Game Configuration
   gameType        String?
+  questionAmount  Int?      @default(10)
+  topic           String?
+  difficulty      String?
+  
+  // Game Progress
   currentLevel    Int       @default(1)
   currentQuestion Int?      @default(1)
-  questionAmount  Int?      @default(10)
   currentScore    Int?      @default(0)
   correctAnswers  String?
   givenAnswers    String?
   isCompleted     Boolean   @default(false)
-  topic           String?
-  difficulty      String?
+  
+  // Timestamps
   createdAt       DateTime  @default(now())
   expireAt        DateTime?
 }
@@ -85,22 +139,34 @@ model Game {
 
 model UserCourse {
   id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Relationships
   userId       String    @db.ObjectId
   courseId     String    @db.ObjectId
+  
+  // Progress Tracking
   quizzesTaken Int       @default(0)
   progress     Int       @default(0)
+  notes        String?
+  
+  // Timestamps
   createdAt    DateTime  @default(now())
   completedAt  DateTime?
   lastAccessed DateTime?
-  notes        String?
 }
 
 model UserQuizScore {
   id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Relationships
   userId          String   @db.ObjectId
   quizId          String   @db.ObjectId
+  
+  // Score Data
   score           Int
   questionAnswers Json?
+  
+  // Timestamps
   createdAt       DateTime @default(now())
 }
 
@@ -110,20 +176,32 @@ model UserQuizScore {
 
 model Notification {
   id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Recipient
   userId    String    @db.ObjectId
+  
+  // Notification Content
   title     String
   message   String
-  isRead    Boolean   @default(false)
   type      String?
   link      String?
+  
+  // Status
+  isRead    Boolean   @default(false)
+  
+  // Timestamps
   createdAt DateTime  @default(now())
   expiresAt DateTime?
 }
 
 model Notifier {
   id         String           @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // User Information
   userId     String           @db.ObjectId
   email      String
+  
+  // Notification Preferences
   notifyType NotificationType @default(all_user)
   notify     DateTime?
 }
@@ -134,18 +212,26 @@ model Notifier {
 
 model UserActivity {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Activity Details
   userId    String   @db.ObjectId
   action    String
   details   Json?
+  
+  // Timestamps
   createdAt DateTime @default(now())
 }
 
 model Streak {
   id     String     @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Streak Details
   userId String     @db.ObjectId
   type   StreakType
-  date   DateTime   @default(now())
   points Int        @default(1)
+  
+  // Timestamps
+  date   DateTime   @default(now())
 }
 
 //////////////////////////
@@ -154,35 +240,81 @@ model Streak {
 
 model Token {
   id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Token Details
   token        String
-  email        String
-  userId       String
-  tokenExpires DateTime
   tokenType    TokenType
+  
+  // User Association
+  userId       String
+  email        String
+  
+  // Expiration
+  tokenExpires DateTime
 
   @@unique([userId, tokenType], name: "userId_tokenType")
 }
 
 //////////////////////////
-// Referral Program Models //
+// Referral Program     //
 //////////////////////////
 
-model userReferredBy {
-  id                String        @id @default(auto()) @map("_id") @db.ObjectId
-  userId            String        @unique
-  referredUserId    String
-  email             String        @unique
-  referredUserEmail String
-  date              DateTime
+model partner {
+  id                  String        @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Partner Information
+  name                String?        
+  email               String
+  emailVerified       Boolean       @default(false)        
+  occupation          String
+  image               String?  
+  
+  // Performance Metrics
+  totalReferredUsers  Int           @default(0)
+  totalCashEarned     Int           @default(0)
+  
+  // Period
+  startDate           DateTime
+  endDate             DateTime?
+
+  // Social Links
+  verified            Boolean       @default(false)     
+  linkedin            String?
+  instagram           String?
+  facebook            String?
+  x                   String?
+  tiktok              String?
+  youtube             String?
+}
+
+model userReferred {
+  id                String          @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // User Identification
+  userId            String          @unique
+  email             String          @unique
+  
+  // Referrer Information
+  partnerId          String
+  partnerEmail       String
+  
+  // Referral Details
   refCodeUsed       String
   referringType     ReferringType
   referringSource   String?
+  
+  // Timestamps
+  date              DateTime
 }
 
 model referralCode {
   id             String @id @default(auto()) @map("_id") @db.ObjectId
-  userId         String
-  email          String
+  
+  // Owner Information
+  partnerId         String
+  partnerEmail             String
+  
+  // Code Details
   code           String @unique
   referredAmount Int    @default(0)
 }
@@ -192,36 +324,325 @@ model referralCode {
 //////////////////////////
 
 model Subscription {
-  id     String @id @default(auto()) @map("_id") @db.ObjectId
-  userId String @unique
-  email  String @unique
-
-  cardBrand    String?
-  cardLastFour String?
-
-  status      String
-  trialEndsAt String?
-
-  product String
-
-  subscriptionCreatedAt String
-  subscriptionStartAt   String
-  subscriptionRenewsAt  String
+  id                     String @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // User Information
+  userId                 String @unique
+  email                  String @unique
+  
+  // Payment Method
+  cardBrand              String?
+  cardLastFour           String?
+  
+  // Subscription Details
+  status                 String
+  product                String
+  trialEndsAt            String?
+  
+  // Dates
+  subscriptionCreatedAt  String
+  subscriptionStartAt    String
+  subscriptionRenewsAt   String
 }
 
 model SubscriptionInvoice {
-  id             String @id @default(auto()) @map("_id") @db.ObjectId
-  subscriptionId String
-  userId         String
-  email          String
-
-  status        String
-  product       String
-  billingReason String
-
-  subscriptionStartAt String
-  subscriptionEndAt   String
+  id                   String @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Relationships
+  subscriptionId       String
+  userId               String
+  email                String
+  
+  // Invoice Details
+  status               String
+  product              String
+  billingReason        String
+  
+  // Period
+  subscriptionStartAt  String
+  subscriptionEndAt    String
 }
+
+model Question {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+}
+
+model Streaker {
+  id     String @id @default(auto()) @map("_id") @db.ObjectId
+  email  Json?  @unique
+  userId Json?  @unique
+}
+
+model TopicCount {
+  id    String @id @default(auto()) @map("_id") @db.ObjectId
+  topic Json?  @unique
+}
+
+model Transaction {
+  id    String @id @default(auto()) @map("_id") @db.ObjectId
+  email Json?  @unique
+}
+
+//////////////////////////
+//   Messaging Models   //
+//////////////////////////
+
+model Message {
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Relationship
+  conversationId String       @db.ObjectId
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  
+  // Message Content
+  role           String       // "user" or "assistant"
+  content        String
+  files          Json?        // For storing file metadata if user uploads files
+  
+  // Timestamps
+  timestamp      DateTime     @default(now())
+
+  @@map("messages")
+}
+
+model Conversation {
+  id                    String       @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Basic Information
+  userId                String
+  title                 String
+  messages              Message[]
+  
+  // Status
+  isDeleted             Boolean      @default(false)
+  
+  // Timestamps
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  deletedAt             DateTime?
+  permanentDeletionDate DateTime?
+}
+
+//////////////////////////
+//   Feedback Models    //
+//////////////////////////
+
+model Feedback {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Feedback Content
+  rating    Int      // Rating from 1 to 5
+  comment   String?  // Optional user comment
+  
+  // User Information
+  email     String
+  userId    String
+  country   String?
+  
+  // Source Details
+  source    String
+  sourceId  String?
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+}
+
+//////////////////////////
+//  Certificate Models  //
+//////////////////////////
+
+model Certificate {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  certificateUUID String   @unique
+  
+  // User Information
+  userId          String   @db.ObjectId
+  userName        String
+  userEmail       String
+  
+  // Course Information
+  courseId        String   @db.ObjectId
+  courseName      String
+  courseSubject   String
+  subtopicName    String?
+  
+  // Certificate Status
+  issueDate       DateTime @default(now())
+  emailSent       Boolean  @default(false)
+}
+
+model SubtopicCompletion {
+  id                    String   @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Course Information
+  courseId              String   @db.ObjectId
+  subtopic              String
+  topics                String   // JSON array of topics under this subtopic
+  
+  // User Information
+  userId                String?  @db.ObjectId
+  userEmail             String
+  
+  // Completion Status
+  completed             Boolean  @default(false)
+  certificateGenerated  Boolean  @default(false)
+  certificateId         String?
+  
+  // Timestamps
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+//////////////////////////
+//    Quiz Models       //
+//////////////////////////
+
+model QuizResult {
+  id              String       @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // User Information
+  userId          String       @db.ObjectId
+  userEmail       String
+  
+  // Quiz Content
+  topic           String
+  subtopics       String[]     // Array of subtopics covered in the quiz
+  questions       Json         // Array of question objects with the user's answers
+  
+  // Performance Metrics
+  score           Int          // Number of correct answers
+  totalQuestions  Int
+  accuracy        Float        // Percentage score (0-100)
+  timeSpent       Int?         // Time spent in seconds
+  
+  // Status
+  completed       Boolean      @default(true)
+  
+  // Related Models
+  analysis        QuizAnalysis?
+  reward          QuizReward?
+  
+  // Timestamps
+  createdAt       DateTime     @default(now())
+
+  @@index([userEmail])
+  @@index([userId])
+  @@index([topic])
+}
+
+model QuizAnalysis {
+  id                String      @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Relationship
+  quizResultId      String      @unique @db.ObjectId
+  quizResult        QuizResult  @relation(fields: [quizResultId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  
+  // Analysis Content
+  bestTopics        String[]
+  needsImprovement  String[]
+  aiSuggestions     String[]
+  detailedAnalysis  String
+  strengthsAnalysis String
+  recommendedResources Json
+  
+  // Generation Information
+  generatedAt       DateTime    @default(now())
+  modelUsed         String?
+}
+
+model QuizReward {
+  id            String     @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Relationship
+  quizResultId  String     @unique @db.ObjectId
+  quizResult    QuizResult @relation(fields: [quizResultId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  
+  // Rewards
+  xpEarned      Int
+  coinsEarned   Int
+  badgesEarned  String[]   // Array of badge IDs or names
+  
+  // Timestamps
+  awardedAt     DateTime   @default(now())
+}
+
+model UserProgress {
+  id                     String   @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // User Information
+  userId                 String   @db.ObjectId
+  userEmail              String
+  
+  // Quiz Statistics
+  totalQuizzesTaken      Int      @default(0)
+  totalQuestionsAnswered Int      @default(0)
+  totalCorrectAnswers    Int      @default(0)
+  overallAccuracy        Float    @default(0)
+  
+  // Gamification Elements
+  currentXp              Int      @default(0)
+  currentLevel           Int      @default(1)
+  nextLevelThreshold     Int      @default(100)
+  coins                  Int      @default(0)
+  badges                 String[]
+  
+  // Topic Progress
+  topicProgress          Json
+  
+  // Engagement Metrics
+  currentStreak          Int      @default(0)
+  maxStreak              Int      @default(0)
+  lastActive             DateTime @default(now())
+  totalStudyTime         Int      @default(0)
+
+  @@unique([userId])
+  @@index([userEmail])
+}
+
+model UserPowerUp {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Relationships
+  userId        String    @db.ObjectId
+  powerUpId     String
+  
+  // Status
+  activatedAt   DateTime  @default(now())
+  expiresAt     DateTime?
+  usesRemaining Int?
+  consumed      Boolean   @default(false)
+
+  @@index([userId])
+  @@index([powerUpId])
+  @@index([userId, powerUpId])
+}
+
+model QuizQuestion {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Question Content
+  question       String
+  options        String[]
+  correctAnswer  String
+  explanation    String
+  
+  // Categorization
+  topic          String
+  subtopics      String[]
+  difficulty     String
+  
+  // Performance Data
+  timesAnswered  Int      @default(0)
+  timesCorrect   Int      @default(0)
+  
+  // Source Information
+  isAiGenerated  Boolean  @default(true)
+  sourceModel    String?
+
+  @@index([topic])
+  @@index([difficulty])
+}
+
 
 //////////////////////////
 //       Enums          //
