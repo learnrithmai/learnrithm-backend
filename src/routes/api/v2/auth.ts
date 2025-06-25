@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { NextFunction, Router } from "express";
 import validate from "express-zod-safe";
 
 import {
@@ -11,8 +11,7 @@ import {
   sendVerificationEmail,
   verifyEmail,
 } from "@controllers/auth-controller";
-import { validateParentEmail } from "@/middleware/auth/parentEmailValidator";
-import { Request, Response, NextFunction } from "express";
+import { Request, Response } from "express";
 import {
   registerUserSchema,
   loginSchema,
@@ -27,20 +26,26 @@ const router = Router({ mergeParams: true });
 interface ValidationError {
   errors?: string | Record<string, any>;
 }
-
 interface ValidationErrorResponse {
   errorMsg: string;
   details: string | Record<string, any>;
 }
 
-// Create a custom error handler for validation errors
-function validationErrorHandler(err: ValidationError, req: Request, res: Response, next: NextFunction): void {
-  console.error("Validation error details:", JSON.stringify(err, null, 2));
+function validationErrorHandler(
+  err: ValidationError,
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  // Only log the parts you actually care about:
+  console.error("Validation failed:", err.errors);
+
   res.status(400).json({
     errorMsg: "Validation error",
-    details: err.errors || "Invalid request data"
+    details: Array.isArray(err.errors) ? err.errors : err.errors || "Invalid request data"
   } as ValidationErrorResponse);
 }
+
 
 // Apply validation with the custom error handler
 router.post("/register", validate(registerUserSchema), validationErrorHandler, registerUser);
