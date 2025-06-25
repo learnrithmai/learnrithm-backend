@@ -118,6 +118,9 @@ model User {
   howDidYouFindUs String?
   whoAreYou       String?
   
+  // Privacy and Terms
+  privacyPolicy   Boolean   @default(false)
+  
   // Account Status
   lastLogin       DateTime?
   createdAt       DateTime? @default(now())
