@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { emailSchema, CountrySchema } from "@/validations";
-import { USER_TYPES } from "@/types/constants";
 
 // ────────────────────────────────────────────────────────────────
 // Register User Schema
@@ -12,7 +11,9 @@ export const registerUserSchema = {
     email: emailSchema,
     password: z.string().optional(),
     country: CountrySchema.optional(),
-    referralCode: z.string().optional(),    image: z.string().optional(),    method: z.enum(['local', 'normal', 'google', 'microsoft', 'apple']),
+    referralCode: z.string().optional(),    
+    image: z.string().optional(),    
+    method: z.enum(['local', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
     dontRememberMe: z.boolean().default(false),
     howDidYouFindUs: z.preprocess(
       (val) => {
@@ -24,9 +25,7 @@ export const registerUserSchema = {
       },
       z.string().min(1, { message: "Please tell us how you found us" })
     ),
-    whoAreYou: z.enum(USER_TYPES, { 
-      errorMap: () => ({ message: "Please select who you are" })
-    }).optional(),
+    whoAreYou: z.string().optional(),
     age: z.preprocess(
       (val) => (val === '' || val === null ? undefined : Number(val)),
       z.number({ 
@@ -56,6 +55,27 @@ export const registerUserSchema = {
      *     description: Required for users under 19 years of age
      */
     parentsEmail: z.string().email({ message: "Parent's email must be a valid email address" }).optional(),
+    
+    /**
+     * @swagger
+     * properties:
+     *   privacyPolicy:
+     *     type: boolean
+     *     description: Indicates if the user has agreed to the privacy policy. Required.
+     *     example: true
+     */
+    privacyPolicy: z.boolean().refine(val => val === true, {
+      message: "You must agree to the Privacy Policy",
+    }),
+  }).refine((data) => {
+    // If age is under 19, parent email is required
+    if (data.age !== undefined && data.age < 19 && !data.parentsEmail) {
+      return false;
+    }
+    return true;
+  }, {
+    message: "Parent's email is required for users under 19 years of age",
+    path: ["parentsEmail"]
   }),
 };
 
