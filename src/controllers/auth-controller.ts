@@ -40,7 +40,7 @@ import { Request, Response } from "express";
 export const registerUser = asyncWrapper(
   async (req: Request, res: Response): Promise<void | Response> => {
     try {
-      console.log('Registration request body:', JSON.stringify(req.body, null, 2)); const {
+      const {
         email,
         name,
         image,
@@ -54,44 +54,7 @@ export const registerUser = asyncWrapper(
         birthday,
         parentsEmail,
         referringSource,
-      } = req.body as RegisterUserBody;// Validate required fields.
-      const missingFields = [];
-      if (!email) missingFields.push('email');
-      if (!name) missingFields.push('name');
-      if (!method) missingFields.push('method');      // For howDidYouFindUs, we'll allow it to be processed by the schema validation
-      // which will set a default value if it's empty or null
-
-      console.log('howDidYouFindUs value type:', typeof howDidYouFindUs, 'value:', howDidYouFindUs);
-
-      // Validate parent's email for users under 19
-      if (age && Number(age) < 19) {
-        if (!parentsEmail) {
-          return res.status(400).json({
-            errorMsg: "Parent's email is required for users under 19 years of age",
-            field: "parentsEmail"
-          });
-        }
-
-        // Basic email format validation
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(parentsEmail)) {
-          return res.status(400).json({
-            errorMsg: "Please provide a valid parent's email address",
-            field: "parentsEmail"
-          });
-        }
-      }
-
-      if (missingFields.length > 0) {
-        console.log('Registration missing fields:', missingFields);
-        res
-          .status(400)
-          .json({
-            errorMsg: "All required fields must be provided",
-            missingFields
-          });
-        return;
-      }
+      } = req.body as RegisterUserBody;
 
       const normalizedEmail = email.toLowerCase();
 
@@ -99,29 +62,34 @@ export const registerUser = asyncWrapper(
       const existingUser = await prisma.user.findUnique({
         where: { email: normalizedEmail },
       });
+
       if (existingUser) {
         res.status(409).json({ errorMsg: "User already exists" });
         return;
-      }      // For normal sign-ups, require and hash a password.
+      }
+
       let hashedPassword: string | null = null;
-      if (method === "normal" as AuthType) {
+      if (method === "local") {
         if (!password) {
           res
             .status(401)
-            .json({ errorMsg: "Password is required for normal registration" });
+            .json({ errorMsg: "Password is required for local registration" });
           return;
         }
         hashedPassword = await bcrypt.hash(password, 10);
-      }      // Use a transaction for atomic operations.
-      const result = await prisma.$transaction(async (tx) => {        // Create the new user        // Check if age is under 19 and enforce parentsEmail requirement
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+
         if (age && Number(age) < 19 && !parentsEmail) {
           throw new Error("Parent's email is required for users under 19 years of age");
-        }        // Create the user with optional fields
+        }
+
         const userData: Prisma.UserCreateInput = {
           email: normalizedEmail,
           image,
-          method,
-          password: method === "normal" as AuthType ? hashedPassword : null,
+          method: method as AuthType,
+          password: method === "local" ? hashedPassword : null,
           name,
           country: country,
           lastLogin: new Date(),
@@ -129,10 +97,10 @@ export const registerUser = asyncWrapper(
           language: "english",
           // Schema validation will already handle null/empty values with default
           howDidYouFindUs: howDidYouFindUs || "Not specified",
-          whoAreYou: whoAreYou || undefined,
-          age: age ? Number(age) : null,
+          whoAreYou: whoAreYou,
+          age: age,
           birthDate: birthday ? new Date(birthday) : new Date(),
-          parentsEmail: parentsEmail || undefined,
+          parentsEmail: parentsEmail,
         };
 
         const createdUser = await tx.user.create({
