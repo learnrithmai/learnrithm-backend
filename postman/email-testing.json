@@ -49,7 +49,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"name\": \"Test Student\",\n  \"email\": \"student@example.com\",\n  \"password\": \"SecurePassword123!\",\n  \"country\": \"United States\",\n  \"referralCode\": \"\",\n  \"method\": \"normal\",\n  \"dontRememberMe\": false,\n  \"howDidYouFindUs\": \"Google\",\n  \"whoAreYou\": \"High schooler\",\n  \"age\": 16,\n  \"birthday\": \"2009-01-01\",\n  \"parentsEmail\": \"parent@example.com\"\n}"
+          "raw": "{\n  \"name\": \"Test Student\",\n  \"email\": \"student@example.com\",\n  \"password\": \"SecurePassword123!\",\n  \"country\": \"United States\",\n  \"referralCode\": \"\",\n  \"method\": \"local\",\n  \"dontRememberMe\": false,\n  \"howDidYouFindUs\": \"Google\",\n  \"whoAreYou\": \"High schooler\",\n  \"age\": 16,\n  \"birthday\": \"2009-01-01\",\n  \"parentsEmail\": \"parent@example.com\"\n}"
         },
         "url": {
           "raw": "http://localhost:5000/api/v2/auth/register",
