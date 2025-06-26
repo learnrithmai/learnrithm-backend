@@ -13,7 +13,7 @@ export const registerUserSchema = {
     country: CountrySchema.optional(),
     referralCode: z.string().optional(),    
     image: z.string().optional(),    
-    method: z.enum(['local', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
+    method: z.enum(['normal', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
     dontRememberMe: z.boolean().default(false),
     howDidYouFindUs: z.preprocess(
       (val) => {
@@ -88,10 +88,11 @@ export type RegisterUserBody = z.infer<typeof registerUserSchema.body>;
 
 export const loginSchema = {
   body: z.object({
-    email: z.string().min(1, { message: "Identifier is required" }),    password: z.string().optional(),
+    email: z.string().min(1, { message: "Identifier is required" }),    
+    password: z.string().optional(),
     image: z.string().optional(),
     dontRememberMe: z.boolean().default(false),
-    method: z.enum(['local', 'normal', 'google', 'microsoft', 'apple']),
+    method: z.enum(['normal', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
   }),
 };
 
