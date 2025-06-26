@@ -69,7 +69,7 @@ export const registerUser = asyncWrapper(
       }
 
       let hashedPassword: string | null = null;
-      if (method === "local") {
+      if (method === "normal") {
         if (!password) {
           res
             .status(401)
@@ -89,7 +89,7 @@ export const registerUser = asyncWrapper(
           email: normalizedEmail,
           image,
           method: method as AuthType,
-          password: method === "local" ? hashedPassword : null,
+          password: method === "normal" ? hashedPassword : null,
           name,
           country: country,
           lastLogin: new Date(),
@@ -183,7 +183,7 @@ export const registerUser = asyncWrapper(
             serverApiUrl: ENV.SERVER_API_URL
           });
 
-          // For normal registration method, send verification email
+          // For local registration method, send verification email
           if (method === "normal" as AuthType) {
             console.log("Attempting to send verification email to:", email);
             try {
@@ -296,7 +296,8 @@ export const registerUser = asyncWrapper(
 
 export const login = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
-    const { email, password, image, method } = req.body as LoginBody; const normalizedIdentifier = email.toLowerCase();
+    const { email, password, image, method } = req.body as LoginBody;
+    const normalizedIdentifier = email.toLowerCase();
     try {
       // Find user by email
       const user = await prisma.user.findUnique({
@@ -358,17 +359,13 @@ export const login = asyncWrapper(
       }));
 
       const clientUser = {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        method: user.method,
-        lastLogin: currentLoginTime.toISOString(), // Use the current login time
-        image: user.image,
-        plan: user.plan,
-        country: user.country, howDidYouFindUs: user.howDidYouFindUs || null,
-        whoAreYou: user.whoAreYou,
-        age: user.age || null,
-        birthDate: user.birthDate?.toISOString() || null,
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          image: user.image,
+          plan: user.plan,
+        },
         tokens,
       }; res.send({
         success: `Login successful: ${user.name}!`,
@@ -578,7 +575,7 @@ export const forgotPassword = asyncWrapper(
       const normalizedEmail = email.toLowerCase();
 
       const user = await prisma.user.findUnique({
-        where: { email: normalizedEmail, method: "local" },
+        where: { email: normalizedEmail, method: "normal" },
       });
 
       if (!user) {

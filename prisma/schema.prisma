@@ -17,7 +17,12 @@ generator client {
 //////////////////////////
 
 enum AuthType {
-  local
+  normal
+  google
+  apple
+  instagram
+  facebook
+  twitter
 }
 
 enum NotificationType {

@@ -1,5 +1,6 @@
 import prisma from "@/config/db/prisma";
 import { SubscriptionInvoice } from "@/types/prisma";
+import { User } from "@prisma/client";
 
 type SubscriptionProfile = {
   subscriptionId: string;
@@ -17,19 +18,22 @@ type SubscriptionProfile = {
   billingReason: string;
 };
 
+// Validate MongoDB ObjectID (24 hex chars)
+export function isValidObjectId(id: string): boolean {
+  return /^[0-9a-fA-F]{24}$/.test(id);
+}
+
 export const getUserSubscriptions = async (subscriptions: SubscriptionInvoice[]): Promise<SubscriptionProfile[]> => {
   // Check if there are any subscriptions
   if (!subscriptions.length) return [];
-  
-  // Access the Subscription model
-  const subscriptionModel = (prisma as any).subscription;
-  if (!subscriptionModel) {
-    console.error("Subscription model not available");
+
+  const subId = subscriptions[0].subscriptionId;
+  if (!isValidObjectId(subId)) {
+    console.warn(`Invalid subscriptionId format: ${subId}`);
     return [];
   }
-
-  const subscription = await subscriptionModel.findUnique({ 
-    where: { id: subscriptions[0].subscriptionId } 
+  const subscription = await prisma.subscription.findUnique({
+    where: { id: subId }
   });
 
   if (!subscription) return [];
@@ -53,16 +57,15 @@ export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[
 
   // If no current subscription, return undefined
   if (!currentSubscription) return undefined;
-  
-  // Access the Subscription model
-  const subscriptionModel = (prisma as any).subscription;
-  if (!subscriptionModel) {
-    console.error("Subscription model not available");
+
+  // Validate subscriptionId format
+  const subId = currentSubscription.subscriptionId;
+  if (!isValidObjectId(subId)) {
+    console.warn(`Invalid subscriptionId format: ${subId}`);
     return undefined;
   }
-
-  const subscription = await subscriptionModel.findUnique({ 
-    where: { id: currentSubscription.subscriptionId } 
+  const subscription = await prisma.subscription.findUnique({
+    where: { id: subId }
   });
 
   if (!subscription) return undefined;
@@ -88,18 +91,18 @@ export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[
  * so the database should be queried for the most up-to-date value
  * when needed for display purposes
  */
-export function toUserInterface(dbUser: any): {
+export function toUserInterface(dbUser: User): {
   id: string;
   name: string;
   email: string;
   method: string;
   lastLogin: Date | null;
   image: string | null;
+  plan: string;
   whoAreYou?: string;
   age?: number;
   birthDate?: Date;
   howDidYouFindUs?: string;
-  plan?: string;
 } {
   return {
     id: dbUser.id,
