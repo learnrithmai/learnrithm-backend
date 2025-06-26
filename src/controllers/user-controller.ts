@@ -3,7 +3,8 @@ import { hash } from "bcryptjs";
 import prisma from "@/config/db/prisma";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { profile } from "@/validations/userSchema";
-import { getCurrentSubscription, getUserSubscriptions } from "@/utils/userUtils";
+import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
+import { AuthType } from "@prisma/client";
 
 /**
  * Get a single user by ID.
@@ -23,15 +24,7 @@ export const getUser = asyncWrapper(
         return;
       };
 
-      // Access the SubscriptionInvoice model
-      const subscriptionInvoiceModel = (prisma as any).subscriptionInvoice;
-      if (!subscriptionInvoiceModel) {
-        console.error("SubscriptionInvoice model not available in Prisma client");
-        res.status(500).json({ error: "Internal server error - database model not found" });
-        return;
-      }
-      
-      const AllSubscriptions = await subscriptionInvoiceModel.findMany({
+      const AllSubscriptions = await prisma.subscriptionInvoice.findMany({
         where: { userId: user.id },
       });
 
@@ -42,7 +35,8 @@ export const getUser = asyncWrapper(
       const userProfile: profile = {
         userId: user.id,
         country: user.country || undefined,
-        createdAt: user.createdAt ? new Date(user.createdAt) : undefined,        userDetails: {
+        createdAt: user.createdAt ? new Date(user.createdAt) : undefined, 
+        userDetails: {
           name: user.name,
           lastLogin: user.lastLogin ? new Date(user.lastLogin) : undefined,
           email: user.email,
@@ -55,11 +49,10 @@ export const getUser = asyncWrapper(
           instagram: user.instagram ?? undefined,
           facebook: user.facebook ?? undefined,
           x: user.x ?? undefined,
-          // Adding required fields with default values
           howDidYouFindUs: user.howDidYouFindUs || "unknown",
           whoAreYou: user.whoAreYou || "unknown",
           age: user.age || 0,
-          parentsEmail: (user as any).parentsEmail || null
+          parentsEmail: user.parentsEmail || undefined,
         },
         subscriptions,
         currentSubscription,
@@ -152,6 +145,11 @@ export const updateUserInfo = asyncWrapper(
         res.status(400).json({ errorMsg: "User ID is required" });
         return;
       }
+      // Validate ObjectID format
+      if (!isValidObjectId(id)) {
+        res.status(400).json({ errorMsg: "Invalid User ID format" });
+        return;
+      }
 
       // Check if there's data to update
       if (
@@ -232,6 +230,11 @@ export const UpdateUserLanguage = asyncWrapper(
         res.status(400).json({ error: "User ID is required" });
         return;
       }
+      // Validate ObjectID format
+      if (!isValidObjectId(id)) {
+        res.status(400).json({ error: "Invalid User ID format" });
+        return;
+      }
 
       // Check if there's data to update
       if (
@@ -286,6 +289,11 @@ export const UpdateUserPassword = asyncWrapper(
         res.status(400).json({ errorMsg: "User ID is required" });
         return;
       }
+      // Validate ObjectID format
+      if (!isValidObjectId(id)) {
+        res.status(400).json({ errorMsg: "Invalid User ID format" });
+        return;
+      }
       if (!password || !newPassword) {
         res.status(400).json({ errorMsg: "Passwords is required" });
         return;
@@ -293,7 +301,7 @@ export const UpdateUserPassword = asyncWrapper(
 
       // Verify the user exists
       const user = await prisma.user.findUnique({
-        where: { id, method: "normal" as any },
+        where: { id, method: "normal" as AuthType },
         select: { password: true },
       });
       if (!user) {
