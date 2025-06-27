@@ -74,9 +74,33 @@ app.use(attachMetadata);
 // Compress response bodies
 app.use(compression());
 
-// Serve static files
-app.use(express.static(join(__dirname, "public")));
-app.use(express.static(path.join(__dirname, "../public/static")));
+// Log static file directories for troubleshooting
+const publicDirPath = join(__dirname, "public");
+const publicStaticDirPath = path.join(__dirname, "../public/static");
+
+console.log(`[STATIC] Checking static file directories:`);
+console.log(
+  `[STATIC] - Public dir (${publicDirPath}): ${fs.existsSync(publicDirPath) ? "exists" : "missing"}`
+);
+console.log(
+  `[STATIC] - Public/static dir (${publicStaticDirPath}): ${fs.existsSync(publicStaticDirPath) ? "exists" : "missing"}`
+);
+
+// Serve static files - ordered from most specific to least specific
+if (fs.existsSync(publicStaticDirPath)) {
+  console.log(`[STATIC] Serving files from ${publicStaticDirPath}`);
+  app.use("/static", express.static(publicStaticDirPath));
+  app.use(express.static(publicStaticDirPath));
+}
+
+if (fs.existsSync(publicDirPath)) {
+  console.log(`[STATIC] Serving files from ${publicDirPath}`);
+  app.use(express.static(publicDirPath));
+}
+
+// Add fallback static paths that will be used in production
+app.use(express.static(path.join(__dirname, "public")));
+app.use(express.static(path.join(__dirname, "../public")));
 
 // Disable "x-powered-by Express" in the request header
 app.disable("x-powered-by");
@@ -85,13 +109,75 @@ app.disable("x-powered-by");
 app.use(passport.initialize());
 passport.use("jwt", jwtStrategy);
 
+// Add a middleware to log all requests for debugging
+app.use((req, res, next) => {
+  console.log(`[REQUEST] ${req.method} ${req.url}`);
+  next();
+});
+
 // Default route - serve the HTML page with the image and text
 app.get("/", (req: Request, res: Response) => {
-  res.sendFile(path.join(__dirname, "../public/static/index.html"));
+  const indexPath = path.join(__dirname, "../public/static/index.html");
+
+  console.log(`[ROOT] Attempting to serve index.html from: ${indexPath}`);
+  console.log(`[ROOT] File exists: ${fs.existsSync(indexPath)}`);
+
+  if (fs.existsSync(indexPath)) {
+    res.sendFile(indexPath);
+  } else {
+    // Try alternate paths
+    const altPaths = [
+      path.join(__dirname, "public/static/index.html"),
+      path.join(__dirname, "../public/index.html"),
+      path.join(__dirname, "public/index.html"),
+    ];
+
+    for (const altPath of altPaths) {
+      console.log(`[ROOT] Trying alternate path: ${altPath}`);
+      if (fs.existsSync(altPath)) {
+        console.log(`[ROOT] Found index.html at alternate path: ${altPath}`);
+        return res.sendFile(altPath);
+      }
+    }
+
+    // If all fails, serve a fallback HTML
+    console.log(`[ROOT] No index.html found, serving fallback HTML`);
+    res.send(`
+      <html>
+        <head>
+          <title>Learnrithm API</title>
+          <style>
+            body { font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
+            h1 { color: #333; }
+          </style>
+        </head>
+        <body>
+          <h1>Learnrithm API Server</h1>
+          <p>The server is running, but the static files were not found.</p>
+          <p>Please check the deployment configuration and ensure all static files are included.</p>
+        </body>
+      </html>
+    `);
+  }
+});
+
+// Status endpoint for health checks
+app.get("/status", (req: Request, res: Response) => {
+  res.json({
+    status: "online",
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV || "unknown",
+  });
 });
 
 // API routes
 app.use("/api/v2", apiV2Routes);
+
+// Handle 404 - must be after all other routes
+app.use((req: Request, res: Response) => {
+  console.log(`[404] Not Found: ${req.method} ${req.url}`);
+  res.status(404).json({ message: "Resource not found" });
+});
 
 // Global error handling
 app.use(errorHandler);
@@ -143,7 +229,9 @@ async function startServer() {
     // Start the server
     const server = app.listen(port, () => {
       logger.database(`Server running on port `, `${port}`);
-      console.log(`[SERVER] Server successfully started and listening on port ${port}`);
+      console.log(
+        `[SERVER] Server successfully started and listening on port ${port}`
+      );
     });
 
     // Add error handling for the server
