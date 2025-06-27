@@ -4,6 +4,8 @@ import { ENV } from "@/validations/envSchema";
 import { format } from "date-fns";
 import nodemailer, { SendMailOptions } from "nodemailer";
 import { Attachment } from "nodemailer/lib/mailer";
+import { STANDARD_FROM_ADDRESS } from "@/config/email/emailConstants";
+import fs from 'fs';
 
 type User = {
   name: string;
@@ -42,10 +44,10 @@ if (ENV.NODE_ENV !== "test") {
           `⚠️ Unable to connect to email server at ${formattedDate}: ${err.message}`,
         );
       });
-  } catch (err: any) {
+  } catch (err: unknown) {
     logger.warning(
       "EMAIL",
-      `⚠️ Unable to verify email server at ${formattedDate}: ${err.message}`,
+      `⚠️ Unable to verify email server at ${formattedDate}: ${(err as Error)?.message || "Unknown error"}`,
     );
   }
 }
@@ -57,13 +59,13 @@ if (ENV.NODE_ENV !== "test") {
  */
 export const sendEmail = async (
   mailOptions: SendMailOptions,
-): Promise<any> => {  try {
+): Promise<nodemailer.SentMessageInfo> => {  try {
     console.log(`[EMAIL] Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
     
     // IMPORTANT: Always enforce the proper "from" address for ZeptoMail
     // ZeptoMail requires the email to come from your authorized domain
     const originalFrom = mailOptions.from;
-    mailOptions.from = '"Learnrithm AI" <noreply@learnrithm.com>';
+    mailOptions.from = STANDARD_FROM_ADDRESS;
     if (originalFrom && originalFrom !== mailOptions.from) {
       console.log(`[EMAIL] Overriding from address ${originalFrom} to ${mailOptions.from} to avoid relay issues`);
     }
@@ -116,25 +118,32 @@ export const sendEmail = async (
     const result = await zeptoTransporter.sendMail(mailOptions);
     console.log(`[EMAIL] ✅ Email sent successfully to ${mailOptions.to} (messageId: ${result.messageId})`);
     return result;
-  } catch (error: any) {
-    console.error(`[EMAIL] ❌ Failed to send email to ${mailOptions.to}: ${error.message}`);
+  } catch (error: unknown) {
+    const err = error as Error & { 
+      code?: string, 
+      response?: string, 
+      command?: string, 
+      responseCode?: number,
+      stack?: string
+    };
+    console.error(`[EMAIL] ❌ Failed to send email to ${mailOptions.to}: ${err.message}`);
     console.error('[EMAIL] Error details:', {
-      error: error.message,
-      code: error.code,
-      command: error.command,
-      responseCode: error.responseCode,
-      response: error.response
+      error: err.message,
+      code: err.code,
+      command: err.command,
+      responseCode: err.responseCode,
+      response: err.response
     });
-    console.error('[EMAIL] Stack trace:', error.stack);
+    console.error('[EMAIL] Stack trace:', err.stack);
     
     // For development, don't fail the application when emails don't send
     if (ENV.NODE_ENV === 'development') {
       console.log('[EMAIL] In development mode. Continuing despite email failure.');
       return { 
         messageId: 'error-dev-mode-continue', 
-        error: error.message,
+        error: err.message,
         accepted: [], 
-        rejected: [mailOptions.to] 
+        rejected: [mailOptions.to]
       };
     }
     
@@ -389,7 +398,7 @@ export const sendSuccessResetPasswordEmail = async (
 export const sendVerificationEmail = async (
   user: User,
   token: string,
-): Promise<any> => {
+): Promise<nodemailer.SentMessageInfo> => {
   console.log(`[VERIFICATION] Preparing verification email for ${user.email}`);
   
   try {
@@ -426,7 +435,6 @@ export const sendVerificationEmail = async (
     const logoPath = "public/images/Full logo.png";
     const attachments: Attachment[] = [];
       try {
-      const fs = require('fs');
       if (fs.existsSync(logoPath)) {
         attachments.push({
           filename: "Full logo.png",
@@ -442,9 +450,7 @@ export const sendVerificationEmail = async (
     }
 
     const mailOptions: SendMailOptions = {
-      from: ENV.EMAIL_SMTP_USERNAME
-        ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-        : "support@learnrithm.com",
+      from: '"Learnrithm AI" <noreply@learnrithm.com>',
       to: user.email,
       subject,
       html: createEmailTemplate(content),
@@ -536,7 +542,7 @@ export const sendRegisterEmail = async (user: User): Promise<void> => {
  */
 export const sendSocialChannelsInvitationEmail = async (user: User): Promise<void> => {
   // Extract all available user information for personalization
-  const { name, email, country, userType, howDidYouFindUs } = user as any;
+  const { name, country, userType, howDidYouFindUs } = user;
   
   // Define personalized greeting based on time of day
   const hour = new Date().getHours();
@@ -573,7 +579,6 @@ export const sendSocialChannelsInvitationEmail = async (user: User): Promise<voi
   
   // Current date for relevance
   const currentDate = new Date();
-  const currentYear = currentDate.getFullYear();
   const isJune = currentDate.getMonth() === 5; // June is month 5 (zero-indexed)
   
   // Seasonal message
@@ -1062,7 +1067,7 @@ export const sendDynamicEmail = async (
  */
 export const sendReengagementEmail = async (user: User, daysSinceLogin: number): Promise<void> => {
   // Extract all available user information for personalization
-  const { name, email, country, userType, howDidYouFindUs } = user as any;
+  const { name, userType } = user;
   
   // Define personalized greeting based on time of day
   const hour = new Date().getHours();
@@ -1071,9 +1076,6 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   else if (hour < 18) timeBasedGreeting = "Good afternoon";
   else timeBasedGreeting = "Good evening";
   
-  // Get current month for seasonal messaging
-  const currentDate = new Date();
-  const currentMonth = currentDate.toLocaleString('default', { month: 'long' });
     // Create personalized message based on user type - focusing on personal wellbeing
   let userTypeMessage = "";
   if (userType) {
@@ -1156,8 +1158,9 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
     const mailInfo = await sendEmail(mailOptions);
     logger.info(`Reengagement email sent to ${user.email} (inactive for ${daysSinceLogin} days)`);
     return mailInfo;
-  } catch (error: any) {
-    logger.error(`Failed to send reengagement email to ${user.email}: ${error?.message}`);
+  } catch (error: unknown) {
+    const err = error as Error;
+    logger.error(`Failed to send reengagement email to ${user.email}: ${err?.message}`);
     throw error;
   }
 };
@@ -1169,14 +1172,12 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
  * @param {number} daysSinceRegistration Number of days since the user registered
  * @returns {Promise<void>}
  */
-export const sendSubscriptionFollowUpEmail = async (user: any, daysSinceRegistration: number): Promise<void> => {
+export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistration: number): Promise<void> => {
   // Extract user information for personalization and handle potentially null values
   const { 
     name = "there", 
     email, 
     whoAreYou = null, 
-    howDidYouFindUs = null, 
-    country = null 
   } = user || {};
   
   // Validate that we have at least an email address
@@ -1266,15 +1267,16 @@ export const sendSubscriptionFollowUpEmail = async (user: any, daysSinceRegistra
     subject,
     html: createEmailTemplate(content),
     attachments,
-    replyTo: "peter@Learnrithm.com", // Direct replies to Peter
+    replyTo: "peter@learnrithm.com", // Direct replies to Peter
   };
   
   try {
     const mailInfo = await sendEmail(mailOptions);
     logger.info(`Subscription follow-up email sent to ${email} (registered ${daysSinceRegistration} days ago)`);
     return mailInfo;
-  } catch (error: any) {
-    logger.error(`Failed to send subscription follow-up email to ${email}: ${error?.message}`);
+  } catch (error: unknown) {
+    const err = error as Error;
+    logger.error(`Failed to send subscription follow-up email to ${email}: ${err?.message}`);
     throw error;
   }
 };
@@ -1350,8 +1352,9 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
     const mailInfo = await sendEmail(mailOptions);
     console.log(`Parent notification email sent successfully to ${parentEmail} for ${childUser.name}`);
     return mailInfo;
-  } catch (error: any) {
-    console.error(`Failed to send parent notification email to ${parentEmail}:`, error?.message || "Unknown error");
+  } catch (error: unknown) {
+    const err = error as Error;
+    console.error(`Failed to send parent notification email to ${parentEmail}:`, err?.message || "Unknown error");
     throw error;
   }
 };
@@ -1362,7 +1365,7 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
  * @param {string} parentEmail - The parent's email address
  * @returns {Promise<any>}
  */
-export const sendParentSubscriptionReminderEmail = async (childUser: User, parentEmail: string): Promise<any> => {
+export const sendParentSubscriptionReminderEmail = async (childUser: User, parentEmail: string): Promise<nodemailer.SentMessageInfo> => {
   const subject = `Special opportunity for ${childUser.name}'s learning journey`;
   
   // Create personalized content with subscription link
@@ -1425,8 +1428,9 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
     const mailInfo = await sendEmail(mailOptions);
     console.log(`Parent subscription reminder sent successfully to ${parentEmail} for ${childUser.name}`);
     return mailInfo;
-  } catch (error: any) {
-    console.error(`Failed to send parent subscription reminder to ${parentEmail}:`, error?.message || "Unknown error");
+  } catch (error: unknown) {
+    const err = error as Error;
+    console.error(`Failed to send parent subscription reminder to ${parentEmail}:`, err?.message || "Unknown error");
     throw error;
   }
 };
