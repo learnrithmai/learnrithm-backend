@@ -33,11 +33,11 @@ router.post(
         success: true,
         message: `Parent subscription reminder email sent successfully to ${parentEmail}`,
       });
-    } catch (error: any) {
+    } catch (error) {
       res.status(500).json({
         success: false,
         message: "Failed to send parent subscription reminder email",
-        error: error.message,
+        error: error as string,
       });
     }
   })
