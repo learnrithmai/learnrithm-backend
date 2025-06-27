@@ -18,6 +18,7 @@
     "start:debug": "node modified-server.js",
     "diagnose:railway": "node railway-deployment-health-check.js",
     "diagnose": "node railway-deployment-health-check.js",
+    "diagnose:middleware": "node middleware-diagnostic.js",
     "diagnose:full": "tsx --env-file .env src/server.js",
     "test:email:railway": "node railway-deployment-check.js",
     "test": "vitest run || true",
