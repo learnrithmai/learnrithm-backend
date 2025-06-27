@@ -1,10 +1,12 @@
 import prisma from "@/config/db/prisma";
 import { ENV } from "@/validations/envSchema";
-import { Token, TokenType } from "@/types/prisma";
+import { TokenType } from "@prisma/client";
+import { Token } from "@prisma/client";
 import { addDays, addMinutes, getUnixTime } from "date-fns";
 import createHttpError from "http-errors";
 import jwt, { JwtPayload } from "jsonwebtoken";
 
+// Define a type with the minimal fields we need to work with the token functions
 type User = {
   id: string;
   name: string;
@@ -12,10 +14,26 @@ type User = {
   method: string;
   lastLogin: Date | null;
   image: string | null;
-  whoAreYou?: string;
-  age?: number;
-  birthDate?: Date;
-  howDidYouFindUs?: string;
+  whoAreYou?: string | null;
+  age?: number | null;
+  birthDate?: Date | null;
+  howDidYouFindUs?: string | null;
+  isVerified?: boolean;
+  language?: string;
+  phoneNumber?: string | null;
+  parentsEmail?: string | null;
+  country?: string | null;
+  linkedin?: string | null;
+  instagram?: string | null;
+  facebook?: string | null;
+  x?: string | null;
+  tiktok?: string | null;
+  youtube?: string | null;
+  institution?: string | null;
+  plan?: string | null;
+  privacyPolicy?: boolean;
+  createdAt?: Date | null;
+  archived?: boolean;
 };
 
 // Type guard to check if data is of type User
@@ -32,7 +50,7 @@ const deleteExistingTokens = async (
   userId: string,
   type: TokenType,
 ): Promise<void> => {
-  const tokenModel = (prisma as any).token;
+  const tokenModel = prisma.token;
   if (!tokenModel) {
     console.error("Token model not available in Prisma client");
     throw new Error("Token model not available");
@@ -105,7 +123,7 @@ export const saveToken = async (
   // Remove any previous tokens for this user and token type
   await deleteExistingTokens(userId, type);
   const normalizedEmail = email.toLowerCase();
-  const tokenModel = (prisma as any).token;
+  const tokenModel = prisma.token;
   if (!tokenModel) {
     console.error("Token model not available in Prisma client");
     throw new Error("Token model not available");
@@ -151,16 +169,12 @@ export const verifyToken = async (
   type: TokenType,
 ): Promise<Token> => {
   const payload = await verifyTokenHelper(token, ENV.JWT_SECRET);
-  const tokenModel = (prisma as any).token;
-  if (!tokenModel) {
-    console.error("Token model not available in Prisma client");
-    throw new Error("Token model not available");
-  }
-  const tokenDoc = await tokenModel.findFirst({
+  console.log("Token payload:", payload);
+  const tokenDoc = await prisma.token.findFirst({
     where: {
       token,
       tokenType: type,
-      userId: payload.sub,
+      userId: payload.sub as string, // Ensure sub is a string
     },
   });
   if (!tokenDoc) {

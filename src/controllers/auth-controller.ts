@@ -32,6 +32,7 @@ import { ENV } from "@/validations/envSchema";
 import { TokenType } from "@/types/prisma";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
+import { ClientUserCookieSchemaType } from "@/types/user";
 
 // ────────────────────────────────────────────────────────────────
 // REGISTER USER
@@ -133,21 +134,14 @@ export const registerUser = asyncWrapper(
         return { createdUser, tokens };
       }); const { createdUser, tokens } = result;      // Build the client user object first, before any email sending
       // This ensures the client doesn't hang waiting for emails to be sent
-      const clientUser = {
-        id: createdUser.id,
-        name: createdUser.name,
-        email: createdUser.email,
-        method: createdUser.method,
-        lastLogin: createdUser?.lastLogin
-          ? new Date(createdUser.lastLogin).toISOString()
-          : null,
-        image: createdUser.image,
-        plan: createdUser.plan,
-        country: createdUser.country,
-        howDidYouFindUs: createdUser.howDidYouFindUs,
-        whoAreYou: createdUser.whoAreYou || undefined,
-        age: createdUser.age || null,
-        birthDate: createdUser.birthDate ? createdUser.birthDate.toISOString() : null,
+      const clientUser: ClientUserCookieSchemaType = {
+        user: {
+          id: createdUser.id,
+          name: createdUser.name,
+          email: createdUser.email,
+          image: createdUser?.image || undefined,
+          plan: createdUser?.plan || undefined,
+        },
         tokens,
       };
 
@@ -155,7 +149,7 @@ export const registerUser = asyncWrapper(
       // This ensures the client doesn't hang waiting for emails to be sent
       res.status(201).json({
         success: `User ${createdUser.email} created successfully!`,
-        user: clientUser,
+        userData: clientUser,
       });
 
       // AFTER sending the response, handle the email sending asynchronously
@@ -316,7 +310,17 @@ export const login = asyncWrapper(
           howDidYouFindUs: true,
           whoAreYou: true,
           age: true,
-          birthDate: true
+          birthDate: true,
+          isVerified: true,
+          language: true,
+          phoneNumber: true,
+          parentsEmail: true,
+          institution: true,
+          linkedin: true,
+          instagram: true,
+          facebook: true,
+          x: true,
+          archived: true,
         },
       });
 
@@ -347,29 +351,27 @@ export const login = asyncWrapper(
       }
       // Update the lastLogin timestamp to the current date and time
       const currentLoginTime = new Date();
-      await prisma.user.update({
+      const updatedUser = await prisma.user.update({
         where: { id: user.id },
         data: { lastLogin: currentLoginTime }
       });
 
       // Generate authentication tokens
-      const tokens = await generateAuthTokens(toUserInterface({
-        ...user,
-        lastLogin: currentLoginTime // Use the updated login time for token generation
-      }));
+      const tokens = await generateAuthTokens(toUserInterface(updatedUser));
 
-      const clientUser = {
+      const clientUser: ClientUserCookieSchemaType = {
         user: {
           id: user.id,
           name: user.name,
           email: user.email,
-          image: user.image,
-          plan: user.plan,
+          image: user?.image ?? undefined,
+          plan: user?.plan ?? undefined,
         },
         tokens,
-      }; res.send({
+      };
+      res.send({
         success: `Login successful: ${user.name}!`,
-        user: clientUser,
+        userData: clientUser,
       });
     } catch (error) {
       console.error("Error in login:", error);
@@ -419,28 +421,24 @@ export const login = asyncWrapper(
 
           const tokens = await generateAuthTokens(toUserInterface(user));
 
-          const clientUser = {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            method: user.method,
-            lastLogin: user?.lastLogin ? new Date(user.lastLogin).toISOString() : null,
-            image: user.image,
-            plan: user.plan,
-            country: user.country,
-            howDidYouFindUs: user.howDidYouFindUs || null,
-            whoAreYou: user.whoAreYou,
-            age: user.age || null,
-            birthDate: user.birthDate?.toISOString() || null,
+          const clientUser: ClientUserCookieSchemaType = {
+            user: {
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              image: user?.image ?? undefined,
+              plan: user?.plan ?? undefined,
+            },
             tokens,
           };
           res.send({
             success: `Login successful: ${user.name}!`,
-            user: clientUser,
+            userData: clientUser,
           });
           return;
         } catch (secondError) {
-          console.error("Error in fallback login process:", secondError); res.status(500).json({
+          console.error("Error in fallback login process:", secondError);
+          res.status(500).json({
             error: "An error occurred during login. Please try again later."
           });
           return;
@@ -575,7 +573,7 @@ export const forgotPassword = asyncWrapper(
       const normalizedEmail = email.toLowerCase();
 
       const user = await prisma.user.findUnique({
-        where: { email: normalizedEmail, method: "normal" },
+        where: { email: normalizedEmail },
       });
 
       if (!user) {
@@ -619,28 +617,21 @@ export const resetPassword = asyncWrapper(
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: resetTokenDoc.userId, method: "normal" as AuthType },
+      where: { id: resetTokenDoc.userId },
     });
+    
     if (!user) {
       res.status(404).json({ error: "No user found with that token" });
       return;
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 8);    // Update password in the merged User model
+    const hashedPassword = await bcrypt.hash(newPassword, 8);
     await prisma.user.update({
       where: { id: user.id },
       data: { password: hashedPassword },
-    });
+    })
 
-    // Create the token model access
-    const tokenModel = prisma.token;
-    if (!tokenModel) {
-      console.error("Token model not available in Prisma client");
-      res.status(500).json({ error: "Internal server error - database model not found" });
-      return;
-    }
-
-    await tokenModel.deleteMany({
+    await prisma.token.deleteMany({
       where: {
         userId: user.id,
         tokenType: TokenType.password_reset,
