@@ -295,7 +295,7 @@ export const sendResetPasswordEmail = async (
   token: string,
 ): Promise<void> => {
   const subject = "Reset Your Learnrithm AI Password";
-  const resetPasswordUrl = `${ENV.CLIENT_URL}/reset-password?token=${token}`;
+  const resetPasswordUrl = `${ENV.CLIENT_URL}/auth/reset-password?token=${token}`;
   const content = `
     <div class="minimalistic">
       <h1>Reset Your Password</h1>
@@ -403,8 +403,8 @@ export const sendVerificationEmail = async (
   
   try {
     const subject = "Verify Your Learnrithm AI Account";
-    const verificationUrl = `${ENV.CLIENT_URL}/verify-email?token=${token}`;
-    
+    const verificationUrl = `${ENV.CLIENT_URL}/auth/verify-email?token=${token}`;
+
     console.log(`[VERIFICATION] Using verification URL: ${verificationUrl}`);
     
     const content = `

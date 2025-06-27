@@ -163,4 +163,5 @@ export const verifyEmailSchema = {
   }),
 };
 
+
 export type VerifyEmailQuery = z.infer<typeof verifyEmailSchema.query>;
