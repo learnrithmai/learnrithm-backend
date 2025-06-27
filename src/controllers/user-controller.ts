@@ -5,6 +5,7 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { profile } from "@/validations/userSchema";
 import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
 import { AuthType } from "@prisma/client";
+import { compare } from "bcryptjs";
 
 /**
  * Get a single user by ID.
@@ -140,7 +141,7 @@ export const updateUserInfo = asyncWrapper(
         x,
       } = req.body;
 
-      // Validate that the user ID is provided
+      // Validate that the user ID is provided 
       if (!id) {
         res.status(400).json({ errorMsg: "User ID is required" });
         return;
@@ -301,14 +302,15 @@ export const UpdateUserPassword = asyncWrapper(
 
       // Verify the user exists
       const user = await prisma.user.findUnique({
-        where: { id, method: "normal" as AuthType },
+        where: { id },
         select: { password: true },
       });
       if (!user) {
         res.status(404).json({ errorMsg: "User not found" });
         return;
       }
-      if (user?.password !== password) {
+      const isPasswordValid = await compare(password, user?.password || "");
+      if (!isPasswordValid) {
         res.status(400).json({ errorMsg: "Password is incorrect" });
         return;
       }

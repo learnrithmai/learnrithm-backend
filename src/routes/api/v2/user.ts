@@ -37,6 +37,9 @@ router.post("/update-info", validate(updateInfoSchema), updateUserInfo);
 // Update user language 
 router.post("/update-language", validate(updateLanguageSchema), UpdateUserLanguage);
 
+// Update user password
+router.post("/update-password", validate(updatePasswordSchema), UpdateUserPassword); 
+
 // Delete date user infos
 router.post("/delete-user/:email", validate(getUserSchema), DeleteUserInfo);
 
