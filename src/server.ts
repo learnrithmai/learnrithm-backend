@@ -29,6 +29,7 @@ import {
 import { initInactiveUserEmailScheduler } from "./services/scheduler/inactiveUserEmailService";
 import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscriptionFollowUpService";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
+import fs from "fs";
 
 dotenv.config();
 
@@ -113,17 +114,44 @@ async function startServer() {
     // Determine port
     const port = process.env.PORT || 5000;
 
-    // Start the server
-    app.listen(port, () =>
-      logger.database(`Server running on port `, `${port}`)
+    // Add more detailed logging for deployment troubleshooting
+    console.log(`[SERVER] Starting server with configuration:`);
+    console.log(`[SERVER] - Environment: ${process.env.NODE_ENV}`);
+    console.log(`[SERVER] - Port: ${port}`);
+    console.log(
+      `[SERVER] - Static files path: ${path.join(__dirname, "../public/static")}`
+    );
+    console.log(
+      `[SERVER] - Public directory exists: ${fs.existsSync(
+        path.join(__dirname, "../public")
+      )}`
     );
 
-    // // Expose your local server via ngrok
-    // const publicUrl = await ngrok.connect({
-    //   addr: port,
-    //   authtoken_from_env: true,
-    // });
-    // logger.info(`ngrok tunnel established at: ${publicUrl.url()}`);    // Initialize the email schedulers
+    // Check specific required files for the root route
+    const indexHtmlPath = path.join(__dirname, "../public/static/index.html");
+    const indexHtmlExists = fs.existsSync(indexHtmlPath);
+    console.log(
+      `[SERVER] - index.html exists at ${indexHtmlPath}: ${indexHtmlExists}`
+    );
+
+    if (!indexHtmlExists) {
+      console.warn(
+        `[SERVER] WARNING: index.html not found at ${indexHtmlPath}. Root route may not work properly.`
+      );
+    }
+
+    // Start the server
+    const server = app.listen(port, () => {
+      logger.database(`Server running on port `, `${port}`);
+      console.log(`[SERVER] Server successfully started and listening on port ${port}`);
+    });
+
+    // Add error handling for the server
+    server.on("error", (error) => {
+      console.error(`[SERVER] Server error:`, error);
+    });
+
+    // Initialize the email schedulers
     initInactiveUserEmailScheduler();
     initSubscriptionFollowUpScheduler();
     initParentSubscriptionReminderScheduler();
