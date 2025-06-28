@@ -456,7 +456,7 @@ model PayoutRequest {
 //////////////////////////
 
 model Subscription {
-  id                     String @id @default(auto()) @map("_id") @db.ObjectId
+  id                     String @id @map("_id") // Remove @default(auto()) @db.ObjectId to accept any string ID
   
   // User Information
   userId                 String @unique
@@ -478,7 +478,7 @@ model Subscription {
 }
 
 model SubscriptionInvoice {
-  id                   String @id @default(auto()) @map("_id") @db.ObjectId
+  id                   String @id @map("_id") // Remove @default(auto()) @db.ObjectId
   
   // Relationships
   subscriptionId       String
