@@ -17,12 +17,13 @@ generator client {
 //////////////////////////
 
 enum AuthType {
-  normal
+normal
   google
   apple
   instagram
   facebook
   twitter
+  local
 }
 
 enum NotificationType {
@@ -489,6 +490,10 @@ model SubscriptionInvoice {
   status               String
   product              String
   billingReason        String
+  
+  // Payment Details
+  amount               Int?    // Total payment amount in cents
+  currency             String? // Currency code (USD, EUR, etc.)
   
   // Period
   subscriptionStartAt  String
