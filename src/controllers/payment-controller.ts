@@ -288,6 +288,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
+            amount: attributes.total || null,
+            currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
           },
@@ -321,33 +323,43 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
         });
 
         // Referral system logic
-        const userReferral = await prisma.userReferred.findFirst({
-          where: { userId: subscription.userId },
-        });
-
-        if (userReferral) {
-          const referrer = await prisma.partner.findUnique({
-            where: { id: userReferral.partnerId },
+        try {
+          const userReferral = await prisma.userReferred.findFirst({
+            where: { userId: subscription.userId },
           });
 
-          if (referrer) {
-            const referralAmount = attributes.total * 0.6; // 60% of the subscription price
+          if (userReferral) {
+            try {
+              const referrer = await prisma.partner.findUnique({
+                where: { id: userReferral.partnerId },
+              });
 
-            await prisma.partner.update({
-              where: { id: referrer.id },
-              data: {
-                totalCashEarned: referrer.totalCashEarned + referralAmount,
-                totalReferredUsers: referrer.totalReferredUsers + 1,
-              },
-            });
+              if (referrer) {
+                const referralAmount = attributes.total * 0.6; // 60% of the subscription price
 
-            await prisma.referralCode.update({
-              where: { code: userReferral.refCodeUsed },
-              data: {
-                referredAmount: referralAmount,
-              },
-            });
+                await prisma.partner.update({
+                  where: { id: referrer.id },
+                  data: {
+                    totalCashEarned: referrer.totalCashEarned + referralAmount,
+                    totalReferredUsers: referrer.totalReferredUsers + 1,
+                  },
+                });
+
+                await prisma.referralCode.update({
+                  where: { code: userReferral.refCodeUsed },
+                  data: {
+                    referredAmount: referralAmount,
+                  },
+                });
+              }
+            } catch (err: unknown) {
+              console.error("Error processing partner referral:", err instanceof Error ? err.message : String(err));
+              // Continue execution despite partner error
+            }
           }
+        } catch (err: unknown) {
+          console.error("Error in referral system:", err instanceof Error ? err.message : String(err));
+          // Continue execution despite referral error
         }
 
         break;
@@ -361,7 +373,7 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
           },
         });
 
-        // Create a new invoice record for the successful payment.
+        // Create a new invoice record for the failed payment.
         await prisma.subscriptionInvoice.create({
           data: {
             id: data.id,
@@ -371,6 +383,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
+            amount: attributes.total || null,
+            currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
           },
@@ -408,7 +422,7 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
       }
       case "subscription_payment_refunded": {
 
-        // Create a new invoice record for the successful payment.
+        // Create a new invoice record for the refunded payment.
         await prisma.subscriptionInvoice.create({
           data: {
             id: data.id,
@@ -418,6 +432,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
+            amount: attributes.total || null,
+            currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
           },

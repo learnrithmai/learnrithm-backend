@@ -213,7 +213,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_payment_success\"\n  },\n  \"data\": {\n    \"id\": \"507f1f77bcf86cd799439012\",\n    \"type\": \"subscription-invoices\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"subscription_id\": \"{{test_subscription_id}}\",\n      \"customer_id\": 67890,\n      \"user_name\": \"John Doe\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"billing_reason\": \"renewal\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"currency\": \"USD\",\n      \"currency_rate\": \"1.00000000\",\n      \"status\": \"paid\",\n      \"status_formatted\": \"Paid\",\n      \"refunded\": false,\n      \"refunded_at\": null,\n      \"subtotal\": 999,\n      \"discount_total\": 0,\n      \"tax\": 0,\n      \"total\": 999,\n      \"subtotal_usd\": 999,\n      \"discount_total_usd\": 0,\n      \"tax_usd\": 0,\n      \"total_usd\": 999,\n      \"created_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"updated_at\": \"2025-06-28T12:01:00.000000Z\",\n      \"test_mode\": true\n    }\n  }\n}",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_payment_success\"\n  },\n  \"data\": {\n    \"id\": \"invoice_1303011_{{$timestamp}}\",\n    \"type\": \"subscription-invoices\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"subscription_id\": \"1303011\",\n      \"customer_id\": \"68605adb02b90c08ac2a7688\",\n      \"user_name\": \"Test User\",\n      \"user_email\": \"hghi@gmail.com\",\n      \"billing_reason\": \"renewal\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"currency\": \"USD\",\n      \"currency_rate\": \"1.00000000\",\n      \"status\": \"paid\",\n      \"status_formatted\": \"Paid\",\n      \"refunded\": false,\n      \"refunded_at\": null,\n      \"subtotal\": 999,\n      \"discount_total\": 0,\n      \"tax\": 0,\n      \"total\": 999,\n      \"subtotal_usd\": 999,\n      \"discount_total_usd\": 0,\n      \"tax_usd\": 0,\n      \"total_usd\": 999,\n      \"created_at\": \"2025-06-28T12:34:56.000000Z\",\n      \"updated_at\": \"2025-06-28T12:34:56.000000Z\",\n      \"test_mode\": true\n    }\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -488,7 +488,8 @@
           "const futureDate = new Date(now.getTime() + (30 * 24 * 60 * 60 * 1000)); // 30 days from now",
           "",
           "pm.collectionVariables.set('current_timestamp', now.toISOString());",
-          "pm.collectionVariables.set('future_timestamp', futureDate.toISOString());"
+          "pm.collectionVariables.set('future_timestamp', futureDate.toISOString());",
+          "pm.variables.set('timestamp', Date.now());"
         ],
         "type": "text/javascript"
       }
