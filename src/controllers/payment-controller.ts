@@ -288,7 +288,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
-            amount: attributes.total || null,
+            // Convert from cents to decimal dollars (e.g., 1250 cents -> 12.50)
+            amount: attributes.total ? Number(attributes.total) / 100 : null,
             currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
@@ -302,7 +303,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             product: subscription.product,
             id: data.id,
             orderDate: attributes.updated_at,
-            orderAmount: attributes.total,
+            // Convert from cents to decimal for display in email
+            orderAmount: attributes.total ? Number(attributes.total) / 100 : 0,
             cardBrand: subscription.cardBrand || undefined,
             cardLastFour: subscription.cardLastFour || undefined,
             country: user?.country || undefined,
@@ -335,12 +337,15 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
               });
 
               if (referrer) {
-                const referralAmount = attributes.total * 0.6; // 60% of the subscription price
+                // Convert from cents to decimal and calculate 60% commission
+                const referralAmount = attributes.total ? Number(attributes.total) * 0.6 / 100 : 0; // 60% of the subscription price
 
                 await prisma.partner.update({
                   where: { id: referrer.id },
                   data: {
-                    totalCashEarned: referrer.totalCashEarned + referralAmount,
+                    totalCashEarned: {
+                      increment: referralAmount
+                    },
                     totalReferredUsers: referrer.totalReferredUsers + 1,
                   },
                 });
@@ -348,7 +353,9 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
                 await prisma.referralCode.update({
                   where: { code: userReferral.refCodeUsed },
                   data: {
-                    referredAmount: referralAmount,
+                    referredAmount: {
+                      increment: referralAmount
+                    },
                   },
                 });
               }
@@ -383,7 +390,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
-            amount: attributes.total || null,
+            // Convert from cents to decimal dollars (e.g., 1250 cents -> 12.50)
+            amount: attributes.total ? Number(attributes.total) / 100 : null,
             currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
@@ -399,7 +407,7 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             product: subscription.product,
             id: data.id,
             orderDate: attributes.updated_at,
-            orderAmount: attributes.total,
+            orderAmount: attributes.total ? Number(attributes.total) / 100 : 0,
             cardBrand: attributes.card_brand ?? subscription.cardBrand,
             cardLastFour: attributes.card_last_four ?? subscription.cardLastFour,
             country: user?.country || undefined,
