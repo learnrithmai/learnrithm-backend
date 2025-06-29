@@ -378,7 +378,7 @@ model partner {
   
   // Performance Metrics
   totalReferredUsers  Int           @default(0)
-  totalCashEarned     Int           @default(0)
+  totalCashEarned     Float         @default(0)
   
   // Period
   startDate           DateTime
@@ -427,7 +427,7 @@ model referralCode {
   expiresAt      DateTime?
   createdAt      DateTime
   code           String @unique
-  referredAmount Int    @default(0)
+  referredAmount Float  @default(0)
   
   // Note: No additional @@index or @@unique constraints for code field
 }
@@ -492,7 +492,7 @@ model SubscriptionInvoice {
   billingReason        String
   
   // Payment Details
-  amount               Int?    // Total payment amount in cents
+  amount               Float?  // Total payment amount as decimal (e.g., 12.50)
   currency             String? // Currency code (USD, EUR, etc.)
   
   // Period
