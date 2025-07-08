@@ -411,7 +411,10 @@ export const login = asyncWrapper(
             select: {
               id: true, method: true, password: true, name: true, email: true,
               lastLogin: true, image: true, createdAt: true, plan: true, country: true,
-              howDidYouFindUs: true, whoAreYou: true, age: true, birthDate: true
+              howDidYouFindUs: true, whoAreYou: true, age: true, birthDate: true,
+              isVerified: true, language: true, phoneNumber: true, parentsEmail: true,
+              institution: true, linkedin: true, instagram: true, facebook: true,
+              x: true, tiktok: true, youtube: true, privacyPolicy: true, archived: true
             },
           });
           if (!user) {
