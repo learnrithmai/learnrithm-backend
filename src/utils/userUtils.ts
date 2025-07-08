@@ -91,7 +91,7 @@ export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[
  * so the database should be queried for the most up-to-date value
  * when needed for display purposes
  */
-export function toUserInterface(dbUser: User): {
+export function toUserInterface(dbUser: any): {
   id: string;
   name: string;
   email: string;
@@ -103,19 +103,24 @@ export function toUserInterface(dbUser: User): {
   age?: number;
   birthDate?: Date;
   howDidYouFindUs?: string;
+  isVerified?: boolean;
+  // Add other optional fields as needed
 } {
+  // Ensure the function can handle partial user objects by providing defaults
   return {
     id: dbUser.id,
     name: dbUser.name,
     email: dbUser.email,
     method: dbUser.method,
-    lastLogin: dbUser.lastLogin,
-    image: dbUser.image,
+    lastLogin: dbUser.lastLogin || null,
+    image: dbUser.image || null,
     plan: dbUser.plan || 'free',
     // Convert null to undefined for whoAreYou to match interface requirements
     whoAreYou: dbUser.whoAreYou === null ? undefined : dbUser.whoAreYou,
     age: dbUser.age === null ? undefined : dbUser.age,
     birthDate: dbUser.birthDate === null ? undefined : dbUser.birthDate,
-    howDidYouFindUs: dbUser.howDidYouFindUs || undefined
+    howDidYouFindUs: dbUser.howDidYouFindUs || undefined,
+    isVerified: dbUser.isVerified !== undefined ? dbUser.isVerified : false,
+    // Other fields can be added here as needed
   };
 }

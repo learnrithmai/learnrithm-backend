@@ -85,6 +85,12 @@ enum StreakType {
   quiz
 }
 
+enum ReportFrequency {
+  daily
+  weekly
+  monthly
+}
+
 //////////////////////////
 //  Application Models  //
 //////////////////////////
@@ -778,4 +784,51 @@ model QuizQuestion {
 
   @@index([topic])
   @@index([difficulty])
+}
+
+//////////////////////////
+//   Analytics Reports  //
+//////////////////////////
+
+model AnalyticsReport {
+  id                   String          @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Report Information
+  reportType           ReportFrequency
+  reportDate           DateTime        @default(now())
+  startDate            DateTime
+  endDate              DateTime
+  
+  // User Statistics
+  newUserCount         Int
+  userCountriesData    Json            // Distribution of users by country
+  topUserCountry       String?
+  
+  // Partner Statistics
+  newPartnerCount      Int
+  partnerCountriesData Json            // Distribution of partners by country
+  topPartnerCountry    String?
+  topReferralPartner   String?         // Partner ID with most referrals
+  partnersWithReferrals Json?          // List of partners who had referrals in period
+  
+  // Subscription Statistics
+  newSubscriptionCount Int
+  planDistribution     Json            // Count by plan type
+  totalRevenue         Float           // Total revenue from subscriptions in period
+  
+  // Platform Engagement
+  newCoursesCount      Int
+  newQuestionsCount    Int
+  returningUserCount   Int             // Users who logged back in
+  
+  // Metadata
+  recipientEmail       String
+  emailSent            Boolean         @default(false)
+  emailSentAt          DateTime?
+  
+  // Timestamps
+  createdAt            DateTime        @default(now())
+
+  @@index([reportType])
+  @@index([reportDate])
 }
