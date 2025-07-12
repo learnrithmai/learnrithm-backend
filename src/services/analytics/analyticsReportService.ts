@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { format, subDays, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
+import { formattedPlan } from '../../utils/paymentUtils';
 
 enum ReportFrequency {
   daily = 'daily',
@@ -25,28 +26,46 @@ interface PartnerReferralData {
 }
 
 /**
- * Generate date range for reports based on frequency
+ * Generate date range for reports based on frequency and whether it's manually triggered
  */
-function getDateRange(frequency: ReportFrequency): DateRange {
+function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = false): DateRange {
   const now = new Date();
   let startDate: Date = now; // Initialize with default
   let endDate: Date = now;
 
   switch (frequency) {
     case ReportFrequency.daily:
-      // Yesterday's date range
-      startDate = startOfDay(subDays(now, 1));
-      endDate = endOfDay(subDays(now, 1));
+      if (isManualTrigger) {
+        // For manual triggers, use current day up to now
+        startDate = startOfDay(now);
+        endDate = now;
+      } else {
+        // For scheduled reports, use previous day
+        startDate = startOfDay(subDays(now, 1));
+        endDate = endOfDay(subDays(now, 1));
+      }
       break;
     case ReportFrequency.weekly:
-      // Previous week
-      startDate = startOfWeek(subDays(now, 7), { weekStartsOn: 1 }); // Week starts on Monday
-      endDate = endOfWeek(subDays(now, 7), { weekStartsOn: 1 });
+      if (isManualTrigger) {
+        // For manual triggers, use current week up to now
+        startDate = startOfWeek(now, { weekStartsOn: 1 }); // Week starts on Monday
+        endDate = now;
+      } else {
+        // For scheduled reports, use previous week
+        startDate = startOfWeek(subDays(now, 7), { weekStartsOn: 1 });
+        endDate = endOfWeek(subDays(now, 7), { weekStartsOn: 1 });
+      }
       break;
     case ReportFrequency.monthly:
-      // Previous month
-      startDate = startOfMonth(subDays(now, now.getDate()));
-      endDate = endOfMonth(subDays(now, now.getDate()));
+      if (isManualTrigger) {
+        // For manual triggers, use current month up to now
+        startDate = startOfMonth(now);
+        endDate = now;
+      } else {
+        // For scheduled reports, use previous month
+        startDate = startOfMonth(subDays(now, now.getDate()));
+        endDate = endOfMonth(subDays(now, now.getDate()));
+      }
       break;
   }
 
@@ -56,25 +75,32 @@ function getDateRange(frequency: ReportFrequency): DateRange {
 /**
  * Generate report title based on frequency and date range
  */
-function getReportTitle(frequency: ReportFrequency, { startDate, endDate }: DateRange): string {
+function getReportTitle(frequency: ReportFrequency, { startDate, endDate }: DateRange, isManualTrigger: boolean = false): string {
+  const realtimeTag = isManualTrigger ? ' (Real-Time)' : '';
+  
   switch (frequency) {
     case ReportFrequency.daily:
-      return `Learnrithm AI Daily Summary - ${format(startDate, 'MMM dd, yyyy')}`;
+      return `Learnrithm AI Daily Summary${realtimeTag} - ${format(startDate, 'MMM dd, yyyy')}`;
     case ReportFrequency.weekly:
-      return `Learnrithm AI Weekly Summary - ${format(startDate, 'MMM dd')} to ${format(endDate, 'MMM dd, yyyy')}`;
+      return `Learnrithm AI Weekly Summary${realtimeTag} - ${format(startDate, 'MMM dd')} to ${format(endDate, 'MMM dd, yyyy')}`;
     case ReportFrequency.monthly:
-      return `Learnrithm AI Monthly Summary - ${format(startDate, 'MMMM yyyy')}`;
+      return `Learnrithm AI Monthly Summary${realtimeTag} - ${format(startDate, 'MMMM yyyy')}`;
     default:
-      return `Learnrithm AI Summary Report - ${format(startDate, 'MMM dd, yyyy')}`;
+      return `Learnrithm AI Summary Report${realtimeTag} - ${format(startDate, 'MMM dd, yyyy')}`;
   }
 }
 
 /**
  * Generate and save analytics report
+ * @param frequency - The frequency of the report (daily, weekly, monthly)
+ * @param isManualTrigger - Whether this report is being manually triggered via API
  */
-export async function generateAnalyticsReport(frequency: ReportFrequency): Promise<void> {
+export async function generateAnalyticsReport(
+  frequency: ReportFrequency, 
+  isManualTrigger: boolean = true
+): Promise<void> {
   try {
-    const dateRange = getDateRange(frequency);
+    const dateRange = getDateRange(frequency, isManualTrigger);
     const { startDate, endDate } = dateRange;
     
     logger.info(`Generating ${frequency} report for period: ${startDate.toISOString()} to ${endDate.toISOString()}`);
@@ -242,8 +268,21 @@ export async function generateAnalyticsReport(frequency: ReportFrequency): Promi
     // Calculate plan distribution
     const planDistribution = new Map<string, number>();
     newSubscriptions.forEach(subscription => {
-      const plan = subscription.product;
-      planDistribution.set(plan, (planDistribution.get(plan) || 0) + 1);
+      try {
+        // Determine if the subscription is on trial based on product name
+        const product = subscription.product as any;
+        const isOnTrial = product?.toLowerCase().includes('trial');
+        
+        // Convert raw product name to standardized plan type using the formattedPlan function
+        // This uses the same function as the rest of the app for consistency
+        const plan = formattedPlan(product, isOnTrial);
+        planDistribution.set(plan, (planDistribution.get(plan) || 0) + 1);
+      } catch (error) {
+        // If we can't parse the plan type, use the raw product name as fallback
+        const plan = subscription.product || 'unknown';
+        planDistribution.set(plan, (planDistribution.get(plan) || 0) + 1);
+        logger.warn(`Could not format plan type for product: ${subscription.product}, using raw value`);
+      }
     });
 
     // Calculate total revenue
@@ -330,7 +369,7 @@ export async function generateAnalyticsReport(frequency: ReportFrequency): Promi
     );
 
     // Send email
-    await sendAnalyticsEmail(frequency, dateRange, emailContent, report.id);
+    await sendAnalyticsEmail(frequency, dateRange, emailContent, report.id, isManualTrigger);
 
   } catch (error) {
     logger.error(`Error generating analytics report: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -445,10 +484,11 @@ async function sendAnalyticsEmail(
   frequency: ReportFrequency,
   dateRange: DateRange,
   emailContent: string,
-  reportId: string
+  reportId: string,
+  isManualTrigger: boolean = false
 ): Promise<void> {
   try {
-    const title = getReportTitle(frequency, dateRange);
+    const title = getReportTitle(frequency, dateRange, isManualTrigger);
     
     // Send email to each recipient
     for (const email of RECIPIENT_EMAILS) {

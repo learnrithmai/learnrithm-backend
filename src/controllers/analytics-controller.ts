@@ -16,8 +16,8 @@ export const generateReport = async (req: Request, res: Response) => {
       });
     }
 
-    // Generate and send the report
-    await generateAnalyticsReport(frequency as any);
+    // Generate and send the report with current day data (manual trigger)
+    await generateAnalyticsReport(frequency as any, true);
 
     logger.info(`Analytics ${frequency} report manually triggered via API`);
     
