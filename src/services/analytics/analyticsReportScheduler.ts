@@ -29,7 +29,7 @@ export function initAnalyticsReportScheduler(): void {
       DAILY_CRON,
       () => {
         logger.info('Running daily analytics report job');
-        generateAnalyticsReport(ReportFrequency.daily)
+        generateAnalyticsReport(ReportFrequency.daily, false)
           .catch(err => logger.error(`Error in daily analytics report job: ${err.message}`));
       },
       null,
@@ -42,7 +42,7 @@ export function initAnalyticsReportScheduler(): void {
       WEEKLY_CRON,
       () => {
         logger.info('Running weekly analytics report job');
-        generateAnalyticsReport(ReportFrequency.weekly)
+        generateAnalyticsReport(ReportFrequency.weekly, false)
           .catch(err => logger.error(`Error in weekly analytics report job: ${err.message}`));
       },
       null,
@@ -55,7 +55,7 @@ export function initAnalyticsReportScheduler(): void {
       MONTHLY_CRON,
       () => {
         logger.info('Running monthly analytics report job');
-        generateAnalyticsReport(ReportFrequency.monthly)
+        generateAnalyticsReport(ReportFrequency.monthly, false)
           .catch(err => logger.error(`Error in monthly analytics report job: ${err.message}`));
       },
       null,
