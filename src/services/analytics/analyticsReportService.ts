@@ -40,9 +40,10 @@ function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = fal
         startDate = startOfDay(now);
         endDate = now;
       } else {
-        // For scheduled reports, use previous day
-        startDate = startOfDay(subDays(now, 1));
-        endDate = endOfDay(subDays(now, 1));
+        // For scheduled reports (running at 23:59), use current day
+        // Since it runs at the end of the day, it covers the full current day
+        startDate = startOfDay(now);
+        endDate = endOfDay(now);
       }
       break;
     case ReportFrequency.weekly:
@@ -51,9 +52,10 @@ function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = fal
         startDate = startOfWeek(now, { weekStartsOn: 1 }); // Week starts on Monday
         endDate = now;
       } else {
-        // For scheduled reports, use previous week
-        startDate = startOfWeek(subDays(now, 7), { weekStartsOn: 1 });
-        endDate = endOfWeek(subDays(now, 7), { weekStartsOn: 1 });
+        // For scheduled reports (running on Sunday at 2 AM), use the current week
+        // This will be the week that just ended at midnight
+        startDate = startOfWeek(now, { weekStartsOn: 1 });
+        endDate = endOfWeek(now, { weekStartsOn: 1 });
       }
       break;
     case ReportFrequency.monthly:
@@ -62,9 +64,10 @@ function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = fal
         startDate = startOfMonth(now);
         endDate = now;
       } else {
-        // For scheduled reports, use previous month
-        startDate = startOfMonth(subDays(now, now.getDate()));
-        endDate = endOfMonth(subDays(now, now.getDate()));
+        // For scheduled reports (running on 1st of month at 3 AM), use the current month
+        // This will be the month that just ended at midnight
+        startDate = startOfMonth(now);
+        endDate = endOfMonth(now);
       }
       break;
   }
