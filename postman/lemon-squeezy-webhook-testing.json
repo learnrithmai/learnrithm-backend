@@ -1,0 +1,519 @@
+{
+  "info": {
+    "_postman_id": "a8b5c6d7-9e1f-4a2b-8c3d-9e8f7a6b5c4d",
+    "name": "Lemon Squeezy Webhook Testing",
+    "description": "Collection for testing Lemon Squeezy webhook endpoints",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:5000",
+      "type": "string"
+    },
+    {
+      "key": "test_user_email",
+      "value": "test@example.com",
+      "type": "string"
+    },
+    {
+      "key": "test_subscription_id",
+      "value": "507f1f77bcf86cd799439011",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Subscription Webhooks",
+      "item": [
+        {
+          "name": "Subscription Created",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Signature",
+                "value": "test-signature",
+                "description": "Webhook signature (optional for testing)"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_created\"\n  },\n  \"data\": {\n    \"id\": \"{{test_subscription_id}}\",\n    \"type\": \"subscriptions\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"customer_id\": 67890,\n      \"order_id\": 98765,\n      \"order_item_id\": 54321,\n      \"product_id\": 11111,\n      \"variant_id\": 22222,\n      \"product_name\": \"Monthly Plan\",\n      \"variant_name\": \"Monthly Subscription\",\n      \"user_name\": \"John Doe\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"status\": \"on_trial\",\n      \"status_formatted\": \"On trial\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"pause\": null,\n      \"cancelled\": false,\n      \"trial_ends_at\": \"2025-07-28T12:00:00.000000Z\",\n      \"billing_anchor\": 28,\n      \"urls\": {\n        \"update_payment_method\": \"https://example.lemonsqueezy.com/subscription/update\"\n      },\n      \"renews_at\": \"2025-07-28T12:00:00.000000Z\",\n      \"ends_at\": null,\n      \"created_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"updated_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"test_mode\": true,\n      \"amount\": 999,\n      \"currency\": \"USD\",\n      \"country\": \"US\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/subscription-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "subscription-status"
+              ]
+            },
+            "description": "Test webhook for subscription creation"
+          },
+          "response": []
+        },
+        {
+          "name": "Subscription Updated",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Signature",
+                "value": "test-signature"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_updated\"\n  },\n  \"data\": {\n    \"id\": \"{{test_subscription_id}}\",\n    \"type\": \"subscriptions\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"customer_id\": 67890,\n      \"order_id\": 98765,\n      \"order_item_id\": 54321,\n      \"product_id\": 11111,\n      \"variant_id\": 22222,\n      \"product_name\": \"Yearly Plan\",\n      \"variant_name\": \"Yearly Subscription\",\n      \"user_name\": \"John Doe\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"status\": \"active\",\n      \"status_formatted\": \"Active\",\n      \"card_brand\": \"mastercard\",\n      \"card_last_four\": \"5555\",\n      \"pause\": null,\n      \"cancelled\": false,\n      \"trial_ends_at\": \"2025-07-28T12:00:00.000000Z\",\n      \"billing_anchor\": 28,\n      \"urls\": {\n        \"update_payment_method\": \"https://example.lemonsqueezy.com/subscription/update\"\n      },\n      \"renews_at\": \"2026-06-28T12:00:00.000000Z\",\n      \"ends_at\": null,\n      \"created_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"updated_at\": \"2025-06-28T12:30:00.000000Z\",\n      \"test_mode\": true,\n      \"amount\": 9999,\n      \"currency\": \"USD\",\n      \"country\": \"US\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/subscription-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "subscription-status"
+              ]
+            },
+            "description": "Test webhook for subscription update"
+          },
+          "response": []
+        },
+        {
+          "name": "Subscription Cancelled",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Signature",
+                "value": "test-signature"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_cancelled\"\n  },\n  \"data\": {\n    \"id\": \"{{test_subscription_id}}\",\n    \"type\": \"subscriptions\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"customer_id\": 67890,\n      \"order_id\": 98765,\n      \"order_item_id\": 54321,\n      \"product_id\": 11111,\n      \"variant_id\": 22222,\n      \"product_name\": \"Monthly Plan\",\n      \"variant_name\": \"Monthly Subscription\",\n      \"user_name\": \"John Doe\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"status\": \"cancelled\",\n      \"status_formatted\": \"Cancelled\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"pause\": null,\n      \"cancelled\": true,\n      \"trial_ends_at\": \"2025-07-28T12:00:00.000000Z\",\n      \"billing_anchor\": 28,\n      \"urls\": {\n        \"update_payment_method\": \"https://example.lemonsqueezy.com/subscription/update\"\n      },\n      \"renews_at\": null,\n      \"ends_at\": \"2025-07-28T12:00:00.000000Z\",\n      \"created_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"updated_at\": \"2025-06-28T12:45:00.000000Z\",\n      \"test_mode\": true,\n      \"amount\": 999,\n      \"currency\": \"USD\",\n      \"country\": \"US\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/subscription-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "subscription-status"
+              ]
+            },
+            "description": "Test webhook for subscription cancellation"
+          },
+          "response": []
+        },
+        {
+          "name": "Subscription Expired",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Signature",
+                "value": "test-signature"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_expired\"\n  },\n  \"data\": {\n    \"id\": \"{{test_subscription_id}}\",\n    \"type\": \"subscriptions\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"customer_id\": 67890,\n      \"order_id\": 98765,\n      \"order_item_id\": 54321,\n      \"product_id\": 11111,\n      \"variant_id\": 22222,\n      \"product_name\": \"Monthly Plan\",\n      \"variant_name\": \"Monthly Subscription\",\n      \"user_name\": \"John Doe\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"status\": \"expired\",\n      \"status_formatted\": \"Expired\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"pause\": null,\n      \"cancelled\": false,\n      \"trial_ends_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"billing_anchor\": 28,\n      \"urls\": {\n        \"update_payment_method\": \"https://example.lemonsqueezy.com/subscription/update\"\n      },\n      \"renews_at\": \"2025-07-28T12:00:00.000000Z\",\n      \"ends_at\": \"2025-07-28T12:00:00.000000Z\",\n      \"created_at\": \"2025-05-28T12:00:00.000000Z\",\n      \"updated_at\": \"2025-06-28T13:00:00.000000Z\",\n      \"test_mode\": true,\n      \"amount\": 999,\n      \"currency\": \"USD\",\n      \"country\": \"US\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/subscription-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "subscription-status"
+              ]
+            },
+            "description": "Test webhook for subscription expiration"
+          },
+          "response": []
+        }
+      ],
+      "description": "Test requests for subscription-related webhooks"
+    },
+    {
+      "name": "Payment Webhooks",
+      "item": [
+        {
+          "name": "Payment Success",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Signature",
+                "value": "test-signature"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_payment_success\"\n  },\n  \"data\": {\n    \"id\": \"invoice_1303011_{{$timestamp}}\",\n    \"type\": \"subscription-invoices\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"subscription_id\": \"1303011\",\n      \"customer_id\": \"68605adb02b90c08ac2a7688\",\n      \"user_name\": \"Test User\",\n      \"user_email\": \"hghi@gmail.com\",\n      \"billing_reason\": \"renewal\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"currency\": \"USD\",\n      \"currency_rate\": \"1.00000000\",\n      \"status\": \"paid\",\n      \"status_formatted\": \"Paid\",\n      \"refunded\": false,\n      \"refunded_at\": null,\n      \"subtotal\": 999,\n      \"discount_total\": 0,\n      \"tax\": 0,\n      \"total\": 999,\n      \"subtotal_usd\": 999,\n      \"discount_total_usd\": 0,\n      \"tax_usd\": 0,\n      \"total_usd\": 999,\n      \"created_at\": \"2025-06-28T12:34:56.000000Z\",\n      \"updated_at\": \"2025-06-28T12:34:56.000000Z\",\n      \"test_mode\": true\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/payment-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "payment-status"
+              ]
+            },
+            "description": "Test webhook for successful payment"
+          },
+          "response": []
+        },
+        {
+          "name": "Payment Failed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Signature",
+                "value": "test-signature"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_payment_failed\"\n  },\n  \"data\": {\n    \"id\": \"507f1f77bcf86cd799439013\",\n    \"type\": \"subscription-invoices\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"subscription_id\": \"{{test_subscription_id}}\",\n      \"customer_id\": 67890,\n      \"user_name\": \"John Doe\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"billing_reason\": \"renewal\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"currency\": \"USD\",\n      \"currency_rate\": \"1.00000000\",\n      \"status\": \"failed\",\n      \"status_formatted\": \"Failed\",\n      \"refunded\": false,\n      \"refunded_at\": null,\n      \"subtotal\": 999,\n      \"discount_total\": 0,\n      \"tax\": 0,\n      \"total\": 999,\n      \"subtotal_usd\": 999,\n      \"discount_total_usd\": 0,\n      \"tax_usd\": 0,\n      \"total_usd\": 999,\n      \"created_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"updated_at\": \"2025-06-28T12:01:00.000000Z\",\n      \"test_mode\": true\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/payment-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "payment-status"
+              ]
+            },
+            "description": "Test webhook for failed payment"
+          },
+          "response": []
+        },
+        {
+          "name": "Payment Refunded",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Signature",
+                "value": "test-signature"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_payment_refunded\"\n  },\n  \"data\": {\n    \"id\": \"507f1f77bcf86cd799439014\",\n    \"type\": \"subscription-invoices\",\n    \"attributes\": {\n      \"store_id\": 12345,\n      \"subscription_id\": \"{{test_subscription_id}}\",\n      \"customer_id\": 67890,\n      \"user_name\": \"John Doe\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"billing_reason\": \"renewal\",\n      \"card_brand\": \"visa\",\n      \"card_last_four\": \"4242\",\n      \"currency\": \"USD\",\n      \"currency_rate\": \"1.00000000\",\n      \"status\": \"refunded\",\n      \"status_formatted\": \"Refunded\",\n      \"refunded\": true,\n      \"refunded_at\": \"2025-06-28T12:30:00.000000Z\",\n      \"subtotal\": 999,\n      \"discount_total\": 0,\n      \"tax\": 0,\n      \"total\": 999,\n      \"subtotal_usd\": 999,\n      \"discount_total_usd\": 0,\n      \"tax_usd\": 0,\n      \"total_usd\": 999,\n      \"created_at\": \"2025-06-28T12:00:00.000000Z\",\n      \"updated_at\": \"2025-06-28T12:30:00.000000Z\",\n      \"test_mode\": true\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/payment-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "payment-status"
+              ]
+            },
+            "description": "Test webhook for refunded payment"
+          },
+          "response": []
+        }
+      ],
+      "description": "Test requests for payment-related webhooks"
+    },
+    {
+      "name": "Error Cases",
+      "item": [
+        {
+          "name": "Invalid Payload - Missing Meta",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"data\": {\n    \"id\": \"{{test_subscription_id}}\",\n    \"attributes\": {\n      \"user_email\": \"{{test_user_email}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/subscription-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "subscription-status"
+              ]
+            },
+            "description": "Test error handling for missing meta object"
+          },
+          "response": []
+        },
+        {
+          "name": "Invalid Payload - Missing Data",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_created\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/subscription-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "subscription-status"
+              ]
+            },
+            "description": "Test error handling for missing data object"
+          },
+          "response": []
+        },
+        {
+          "name": "User Not Found",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_created\"\n  },\n  \"data\": {\n    \"id\": \"{{test_subscription_id}}\",\n    \"attributes\": {\n      \"user_email\": \"nonexistent@example.com\",\n      \"product_name\": \"Monthly Plan\",\n      \"status\": \"on_trial\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/subscription-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "subscription-status"
+              ]
+            },
+            "description": "Test error handling for non-existent user"
+          },
+          "response": []
+        },
+        {
+          "name": "Subscription Not Found (Payment Webhook)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meta\": {\n    \"event_name\": \"subscription_payment_success\"\n  },\n  \"data\": {\n    \"id\": \"507f1f77bcf86cd799439015\",\n    \"attributes\": {\n      \"subscription_id\": \"507f1f77bcf86cd799439099\",\n      \"user_email\": \"{{test_user_email}}\",\n      \"total\": 999\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v2/payment/lemon-squeezy/webhooks/payment-status",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v2",
+                "payment",
+                "lemon-squeezy",
+                "webhooks",
+                "payment-status"
+              ]
+            },
+            "description": "Test error handling for non-existent subscription in payment webhook"
+          },
+          "response": []
+        }
+      ],
+      "description": "Test requests for error scenarios"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "// Set dynamic timestamps",
+          "const now = new Date();",
+          "const futureDate = new Date(now.getTime() + (30 * 24 * 60 * 60 * 1000)); // 30 days from now",
+          "",
+          "pm.collectionVariables.set('current_timestamp', now.toISOString());",
+          "pm.collectionVariables.set('future_timestamp', futureDate.toISOString());",
+          "pm.variables.set('timestamp', Date.now());"
+        ],
+        "type": "text/javascript"
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "exec": [
+          "// Common test assertions",
+          "pm.test('Status code is in acceptable range', function () {",
+          "    pm.expect(pm.response.code).to.be.oneOf([200, 400, 404, 500]);",
+          "});",
+          "",
+          "pm.test('Response has JSON content-type', function () {",
+          "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+          "});",
+          "",
+          "pm.test('Response has message property', function () {",
+          "    const jsonData = pm.response.json();",
+          "    pm.expect(jsonData).to.have.property('message');",
+          "});"
+        ],
+        "type": "text/javascript"
+      }
+    }
+  ]
+}
