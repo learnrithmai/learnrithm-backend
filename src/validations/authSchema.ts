@@ -67,7 +67,6 @@ export const registerUserSchema = {
     privacyPolicy: z.boolean().refine(val => val === true, {
       message: "You must agree to the Privacy Policy",
     }),
-    recaptchaToken: z.string().min(1, { message: "Recaptcha token is required" }),
   }).refine((data) => {
     // If age is under 19, parent email is required
     if (data.age !== undefined && data.age < 19 && !data.parentsEmail) {
@@ -94,7 +93,6 @@ export const loginSchema = {
     image: z.string().optional(),
     dontRememberMe: z.boolean().default(false),
     method: z.enum(['normal', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
-    recaptchaToken: z.string().min(1, { message: "Recaptcha token is required" }),
   }),
 };
 
