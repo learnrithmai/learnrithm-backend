@@ -1,0 +1,129 @@
+{
+  "info": {
+    "_postman_id": "6f5d2b1c-3e13-4f2d-8e7d-6a2a8d4a8f9b",
+    "name": "Learnrithm Analytics",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Collection for testing Learnrithm Analytics system"
+  },
+  "item": [
+    {
+      "name": "Analytics Status",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v2/analytics/status",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v2",
+            "analytics",
+            "status"
+          ]
+        },
+        "description": "Get the status of the analytics scheduler system"
+      },
+      "response": []
+    },
+    {
+      "name": "Generate Daily Report",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"frequency\": \"daily\",\n  \"additionalRecipients\": [\"another-email@example.com\"]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v2/analytics/report",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v2",
+            "analytics",
+            "report"
+          ]
+        },
+        "description": "Generate and send a daily analytics report"
+      },
+      "response": []
+    },
+    {
+      "name": "Generate Weekly Report",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"frequency\": \"weekly\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v2/analytics/report",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v2",
+            "analytics",
+            "report"
+          ]
+        },
+        "description": "Generate and send a weekly analytics report"
+      },
+      "response": []
+    },
+    {
+      "name": "Generate Monthly Report",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"frequency\": \"monthly\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v2/analytics/report",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v2",
+            "analytics",
+            "report"
+          ]
+        },
+        "description": "Generate and send a monthly analytics report"
+      },
+      "response": []
+    }
+  ],
+  "event": [],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000",
+      "type": "string"
+    }
+  ]
+}
