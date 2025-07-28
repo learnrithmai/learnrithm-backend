@@ -14,6 +14,7 @@ import payment from "./payment";
 import testRouter from "./test";
 import notificationRouter from "./notification";
 import emailTestRouter from "./email-test";
+import analyticsRouter from "./analytics";
 
 const router = Router();
 
@@ -35,6 +36,7 @@ router.use("/auth", authRouter);
 router.use("/user", user);
 router.use("/payment", payment);
 router.use("/admin/notifications", notificationRouter);
+router.use("/analytics", analyticsRouter);
 
 // Test routes (only accessible in development)
 if (isDev) {

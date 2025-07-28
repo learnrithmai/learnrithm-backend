@@ -17,12 +17,13 @@ generator client {
 //////////////////////////
 
 enum AuthType {
-  normal
+normal
   google
   apple
   instagram
   facebook
   twitter
+  local
 }
 
 enum NotificationType {
@@ -82,6 +83,12 @@ enum StreakType {
   sign
   course
   quiz
+}
+
+enum ReportFrequency {
+  daily
+  weekly
+  monthly
 }
 
 //////////////////////////
@@ -377,7 +384,7 @@ model partner {
   
   // Performance Metrics
   totalReferredUsers  Int           @default(0)
-  totalCashEarned     Int           @default(0)
+  totalCashEarned     Float         @default(0)
   
   // Period
   startDate           DateTime
@@ -426,7 +433,7 @@ model referralCode {
   expiresAt      DateTime?
   createdAt      DateTime
   code           String @unique
-  referredAmount Int    @default(0)
+  referredAmount Float  @default(0)
   
   // Note: No additional @@index or @@unique constraints for code field
 }
@@ -456,7 +463,7 @@ model PayoutRequest {
 //////////////////////////
 
 model Subscription {
-  id                     String @id @default(auto()) @map("_id") @db.ObjectId
+  id                     String @id @map("_id") // Remove @default(auto()) @db.ObjectId to accept any string ID
   
   // User Information
   userId                 String @unique
@@ -478,7 +485,7 @@ model Subscription {
 }
 
 model SubscriptionInvoice {
-  id                   String @id @default(auto()) @map("_id") @db.ObjectId
+  id                   String @id @map("_id") // Remove @default(auto()) @db.ObjectId
   
   // Relationships
   subscriptionId       String
@@ -489,6 +496,10 @@ model SubscriptionInvoice {
   status               String
   product              String
   billingReason        String
+  
+  // Payment Details
+  amount               Float?  // Total payment amount as decimal (e.g., 12.50)
+  currency             String? // Currency code (USD, EUR, etc.)
   
   // Period
   subscriptionStartAt  String
@@ -773,4 +784,51 @@ model QuizQuestion {
 
   @@index([topic])
   @@index([difficulty])
+}
+
+//////////////////////////
+//   Analytics Reports  //
+//////////////////////////
+
+model AnalyticsReport {
+  id                   String          @id @default(auto()) @map("_id") @db.ObjectId
+  
+  // Report Information
+  reportType           ReportFrequency
+  reportDate           DateTime        @default(now())
+  startDate            DateTime
+  endDate              DateTime
+  
+  // User Statistics
+  newUserCount         Int
+  userCountriesData    Json            // Distribution of users by country
+  topUserCountry       String?
+  
+  // Partner Statistics
+  newPartnerCount      Int
+  partnerCountriesData Json            // Distribution of partners by country
+  topPartnerCountry    String?
+  topReferralPartner   String?         // Partner ID with most referrals
+  partnersWithReferrals Json?          // List of partners who had referrals in period
+  
+  // Subscription Statistics
+  newSubscriptionCount Int
+  planDistribution     Json            // Count by plan type
+  totalRevenue         Float           // Total revenue from subscriptions in period
+  
+  // Platform Engagement
+  newCoursesCount      Int
+  newQuestionsCount    Int
+  returningUserCount   Int             // Users who logged back in
+  
+  // Metadata
+  recipientEmail       String
+  emailSent            Boolean         @default(false)
+  emailSentAt          DateTime?
+  
+  // Timestamps
+  createdAt            DateTime        @default(now())
+
+  @@index([reportType])
+  @@index([reportDate])
 }

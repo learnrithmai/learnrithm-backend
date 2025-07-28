@@ -24,20 +24,20 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
   try {
     switch (event_name) {
       case "subscription_created": {
-        // Create a new subscription
+        // Create a new subscription - use string ID as-is from Lemon Squeezy
         await prisma.subscription.create({
           data: {
-            id: data.id,
+            id: String(data.id), // Convert to string to handle both formats
             userId: user.id,
             email: user.email,
-            cardBrand: attributes.card_brand,
-            cardLastFour: attributes.card_last_four,
+            cardBrand: attributes.card_brand || null,
+            cardLastFour: attributes.card_last_four || null,
             status: attributes.status,
-            trialEndsAt: `${new Date(attributes.trial_ends_at)}`,
+            trialEndsAt: attributes.trial_ends_at ? `${new Date(attributes.trial_ends_at)}` : null,
             product: attributes.product_name,
             subscriptionCreatedAt: `${new Date(attributes.created_at)}`,
             subscriptionStartAt: `${new Date(attributes.created_at)}`,
-            subscriptionRenewsAt: `${new Date(attributes.renews_at)}`,
+            subscriptionRenewsAt: attributes.renews_at ? `${new Date(attributes.renews_at)}` : `${new Date()}`,
           },
         });
 
@@ -54,12 +54,12 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
           { name: user.name, email: user.email },
           {
             product: attributes.product_name,
-            id: data.id,
+            id: String(data.id),
             orderDate: new Date(attributes.created_at),
-            orderAmount: attributes.amount,
-            cardBrand: attributes.card_brand,
-            cardLastFour: attributes.card_last_four,
-            country: attributes.country,
+            orderAmount: 0, // Real Lemon Squeezy doesn't always include amount in subscription webhooks
+            cardBrand: attributes.card_brand || undefined,
+            cardLastFour: attributes.card_last_four || undefined,
+            country: user.country || undefined, // Use user's country from DB
             status: attributes.status,
             trialEndsAt: attributes.trial_ends_at,
             subscriptionRenewsAt: attributes.renews_at,
@@ -85,14 +85,14 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
       case "subscription_updated": {
         // Update subscription record
         await prisma.subscription.update({
-          where: { id: data.id },
+          where: { id: String(data.id) },
           data: {
             status: attributes.status,
             product: attributes.product_name,
-            cardBrand: attributes.card_brand,
-            cardLastFour: attributes.card_last_four,
-            trialEndsAt: `${new Date(attributes.trial_ends_at)}`,
-            subscriptionRenewsAt: `${new Date(attributes.renews_at)}`,
+            cardBrand: attributes.card_brand || null,
+            cardLastFour: attributes.card_last_four || null,
+            trialEndsAt: attributes.trial_ends_at ? `${new Date(attributes.trial_ends_at)}` : null,
+            subscriptionRenewsAt: attributes.renews_at ? `${new Date(attributes.renews_at)}` : `${new Date()}`,
             subscriptionStartAt: `${new Date(attributes.updated_at)}`,
           },
         });
@@ -110,12 +110,12 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
           { name: user.name, email: user.email },
           {
             product: attributes.product_name,
-            id: data.id,
+            id: String(data.id),
             orderDate: new Date(attributes.updated_at),
-            orderAmount: attributes.amount,
-            cardBrand: attributes.card_brand,
-            cardLastFour: attributes.card_last_four,
-            country: attributes.country,
+            orderAmount: 0,
+            cardBrand: attributes.card_brand || undefined,
+            cardLastFour: attributes.card_last_four || undefined,
+            country: user.country || undefined,
             status: attributes.status,
             trialEndsAt: attributes.trial_ends_at,
             subscriptionRenewsAt: attributes.renews_at,
@@ -140,7 +140,7 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
       case "subscription_cancelled": {
         // Delete the subscription record
         await prisma.subscription.delete({
-          where: { id: data.id },
+          where: { id: String(data.id) },
         });
 
         // Update user's plan to free
@@ -156,12 +156,12 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
           { name: user.name, email: user.email },
           {
             product: attributes.product_name,
-            id: data.id,
+            id: String(data.id),
             orderDate: new Date(),
-            orderAmount: attributes.amount,
-            cardBrand: attributes.card_brand,
-            cardLastFour: attributes.card_last_four,
-            country: attributes.country,
+            orderAmount: 0,
+            cardBrand: attributes.card_brand || undefined,
+            cardLastFour: attributes.card_last_four || undefined,
+            country: user.country || undefined,
             status: attributes.status,
             trialEndsAt: attributes.trial_ends_at,
             subscriptionRenewsAt: attributes.renews_at,
@@ -186,7 +186,7 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
       case "subscription_expired": {
         // Update subscription status to expired
         await prisma.subscription.update({
-          where: { id: data.id },
+          where: { id: String(data.id) },
           data: { status: "expired" },
         });
 
@@ -203,12 +203,12 @@ export const subscriptionHandler = asyncWrapper(async (req: Request, res: Respon
           { name: user.name, email: user.email },
           {
             product: attributes.product_name,
-            id: data.id,
+            id: String(data.id),
             orderDate: new Date(), // using current date as expiration time
-            orderAmount: attributes.amount,
-            cardBrand: attributes.card_brand,
-            cardLastFour: attributes.card_last_four,
-            country: attributes.country,
+            orderAmount: 0,
+            cardBrand: attributes.card_brand || undefined,
+            cardLastFour: attributes.card_last_four || undefined,
+            country: user.country || undefined,
             status: attributes.status,
             trialEndsAt: attributes.trial_ends_at,
             subscriptionRenewsAt: attributes.renews_at,
@@ -256,7 +256,7 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
   });
 
   const subscription = await prisma.subscription.findFirst({
-    where: { id: `${attributes.subscription_id}` },
+    where: { id: String(attributes.subscription_id) },
   });
   if (!subscription) {
     return res.status(404).json({ error: "subscription with that id not found" });
@@ -288,6 +288,9 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
+            // Convert from cents to decimal dollars (e.g., 1250 cents -> 12.50)
+            amount: attributes.total ? Number(attributes.total) / 100 : null,
+            currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
           },
@@ -300,7 +303,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             product: subscription.product,
             id: data.id,
             orderDate: attributes.updated_at,
-            orderAmount: attributes.total,
+            // Convert from cents to decimal for display in email
+            orderAmount: attributes.total ? Number(attributes.total) / 100 : 0,
             cardBrand: subscription.cardBrand || undefined,
             cardLastFour: subscription.cardLastFour || undefined,
             country: user?.country || undefined,
@@ -321,33 +325,48 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
         });
 
         // Referral system logic
-        const userReferral = await prisma.userReferred.findFirst({
-          where: { userId: subscription.userId },
-        });
-
-        if (userReferral) {
-          const referrer = await prisma.partner.findUnique({
-            where: { id: userReferral.partnerId },
+        try {
+          const userReferral = await prisma.userReferred.findFirst({
+            where: { userId: subscription.userId },
           });
 
-          if (referrer) {
-            const referralAmount = attributes.total * 0.6; // 60% of the subscription price
+          if (userReferral) {
+            try {
+              const referrer = await prisma.partner.findUnique({
+                where: { id: userReferral.partnerId },
+              });
 
-            await prisma.partner.update({
-              where: { id: referrer.id },
-              data: {
-                totalCashEarned: referrer.totalCashEarned + referralAmount,
-                totalReferredUsers: referrer.totalReferredUsers + 1,
-              },
-            });
+              if (referrer) {
+                // Convert from cents to decimal and calculate 60% commission
+                const referralAmount = attributes.total ? Number(attributes.total) * 0.6 / 100 : 0; // 60% of the subscription price
 
-            await prisma.referralCode.update({
-              where: { code: userReferral.refCodeUsed },
-              data: {
-                referredAmount: referralAmount,
-              },
-            });
+                await prisma.partner.update({
+                  where: { id: referrer.id },
+                  data: {
+                    totalCashEarned: {
+                      increment: referralAmount
+                    },
+                    totalReferredUsers: referrer.totalReferredUsers + 1,
+                  },
+                });
+
+                await prisma.referralCode.update({
+                  where: { code: userReferral.refCodeUsed },
+                  data: {
+                    referredAmount: {
+                      increment: referralAmount
+                    },
+                  },
+                });
+              }
+            } catch (err: unknown) {
+              console.error("Error processing partner referral:", err instanceof Error ? err.message : String(err));
+              // Continue execution despite partner error
+            }
           }
+        } catch (err: unknown) {
+          console.error("Error in referral system:", err instanceof Error ? err.message : String(err));
+          // Continue execution despite referral error
         }
 
         break;
@@ -361,7 +380,7 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
           },
         });
 
-        // Create a new invoice record for the successful payment.
+        // Create a new invoice record for the failed payment.
         await prisma.subscriptionInvoice.create({
           data: {
             id: data.id,
@@ -371,6 +390,9 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
+            // Convert from cents to decimal dollars (e.g., 1250 cents -> 12.50)
+            amount: attributes.total ? Number(attributes.total) / 100 : null,
+            currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
           },
@@ -385,7 +407,7 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             product: subscription.product,
             id: data.id,
             orderDate: attributes.updated_at,
-            orderAmount: attributes.total,
+            orderAmount: attributes.total ? Number(attributes.total) / 100 : 0,
             cardBrand: attributes.card_brand ?? subscription.cardBrand,
             cardLastFour: attributes.card_last_four ?? subscription.cardLastFour,
             country: user?.country || undefined,
@@ -408,7 +430,7 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
       }
       case "subscription_payment_refunded": {
 
-        // Create a new invoice record for the successful payment.
+        // Create a new invoice record for the refunded payment.
         await prisma.subscriptionInvoice.create({
           data: {
             id: data.id,
@@ -418,6 +440,8 @@ export const subscriptionPaymentHandler = asyncWrapper(async (req: Request, res:
             billingReason: attributes.billing_reason,
             status: attributes.status,
             product: subscription.product,
+            amount: attributes.total || null,
+            currency: attributes.currency || null,
             subscriptionStartAt: attributes.updated_at,
             subscriptionEndAt: subscription.subscriptionRenewsAt,
           },
