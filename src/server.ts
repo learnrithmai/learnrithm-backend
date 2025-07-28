@@ -1,4 +1,4 @@
-import express, { Application, Request, Response } from "express";
+import express, { Application, Request, RequestHandler, Response } from "express";
 import dotenv from "dotenv";
 import path, { join } from "node:path";
 import passport from "passport";
@@ -57,6 +57,27 @@ app.use(credentials);
 
 // Cross Origin Resource Sharing
 app.use(cors(corsOptions));
+
+// Strict Origin Enforcement Middleware
+const strictOriginEnforce: RequestHandler = (req, res, next) => {
+  const origin = req.get("Origin") || "";
+  if (!origin) return next(); // non‑browser clients
+
+  if (!Array.isArray(ENV.ALLOWED_ORIGINS)) {
+    res.status(500).json({ message: "Server misconfiguration" });
+    return;
+  }
+
+  if (!ENV.ALLOWED_ORIGINS.includes(origin)) {
+    logger.warning(`[CORS-STRICT] Rejected origin: ${origin}`);
+    res.status(403).json({ message: `Origin ${origin} not permitted.` });
+    return;
+  }
+
+  next();
+};
+// Apply strict origin enforcement middleware
+app.use(strictOriginEnforce);
 
 // Global RateLimiter to protect against DDoS and brute force attacks.
 app.use(rateLimiterMiddleware);
