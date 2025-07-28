@@ -33,6 +33,7 @@ import { TokenType } from "@/types/prisma";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
 import { ClientUserCookieSchemaType } from "@/types/user";
+import logger from "@/utils/chalkLogger";
 
 // ────────────────────────────────────────────────────────────────
 // REGISTER USER
@@ -55,7 +56,34 @@ export const registerUser = asyncWrapper(
         birthday,
         parentsEmail,
         referringSource,
+        recaptchaToken
       } = req.body as RegisterUserBody;
+
+      logger.info("🤖 [API] Recaptcha verification initiated")
+
+      if (recaptchaToken === undefined || recaptchaToken === "") {
+        logger.error("🤖 [API] Recaptcha token is missing")
+        return res.status(400).json({ error: 'Recaptcha token is required' })
+      }
+      const verifyRes = await fetch(
+        'https://www.google.com/recaptcha/api/siteverify',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({
+            secret: ENV.RECAPTCHA_SECRET_KEY,
+            response: recaptchaToken,
+          }),
+        }
+      ).then((r) => r.json())
+
+      if (!verifyRes.success || verifyRes.score < 0.5) {
+        logger.info("🤖 [API] Recaptcha verification failed")
+        return res.status(403).json({ error: 'Bot detected' })
+      }
+      logger.info("🤖 [API] Recaptcha verification successful")
 
       const normalizedEmail = email.toLowerCase();
 
@@ -290,9 +318,37 @@ export const registerUser = asyncWrapper(
 
 export const login = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
-    const { email, password, image, method } = req.body as LoginBody;
+    const { email, password, image, method, recaptchaToken } = req.body as LoginBody;
     const normalizedIdentifier = email.toLowerCase();
     try {
+
+      logger.info("🤖 [API] Recaptcha verification initiated")
+
+      if (recaptchaToken === undefined || recaptchaToken === "") {
+        logger.error("🤖 [API] Recaptcha token is missing")
+        res.status(400).json({ error: 'Recaptcha token is required' });
+        return;
+      }
+      const verifyRes = await fetch(
+        'https://www.google.com/recaptcha/api/siteverify',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({
+            secret: ENV.RECAPTCHA_SECRET_KEY,
+            response: recaptchaToken,
+          }),
+        }
+      ).then((r) => r.json())
+
+      if (!verifyRes.success || verifyRes.score < 0.5) {
+        logger.info("🤖 [API] Recaptcha verification failed")
+        res.status(403).json({ error: 'Bot detected' });
+        return;
+      }
+      logger.info("🤖 [API] Recaptcha verification successful")
       // Find user by email
       const user = await prisma.user.findUnique({
         where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
@@ -409,9 +465,33 @@ export const login = asyncWrapper(
           const user = await prisma.user.findUnique({
             where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
             select: {
-              id: true, method: true, password: true, name: true, email: true,
-              lastLogin: true, image: true, createdAt: true, plan: true, country: true,
-              howDidYouFindUs: true, whoAreYou: true, age: true, birthDate: true
+              id: true,
+              method: true,
+              password: true,
+              name: true,
+              email: true,
+              lastLogin: true,
+              image: true,
+              createdAt: true,
+              plan: true,
+              country: true,
+              howDidYouFindUs: true,
+              whoAreYou: true,
+              age: true,
+              birthDate: true,
+              isVerified: true,
+              language: true,
+              phoneNumber: true,
+              parentsEmail: true,
+              institution: true,
+              linkedin: true,
+              instagram: true,
+              facebook: true,
+              x: true,
+              archived: true,
+              youtube: true,
+              tiktok: true,
+              privacyPolicy: true,
             },
           });
           if (!user) {
@@ -619,7 +699,7 @@ export const resetPassword = asyncWrapper(
     const user = await prisma.user.findUnique({
       where: { id: resetTokenDoc.userId },
     });
-    
+
     if (!user) {
       res.status(404).json({ error: "No user found with that token" });
       return;

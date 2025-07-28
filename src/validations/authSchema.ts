@@ -11,8 +11,8 @@ export const registerUserSchema = {
     email: emailSchema,
     password: z.string().optional(),
     country: CountrySchema.optional(),
-    referralCode: z.string().optional(),    
-    image: z.string().optional(),    
+    referralCode: z.string().optional(),
+    image: z.string().optional(),
     method: z.enum(['normal', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
     dontRememberMe: z.boolean().default(false),
     howDidYouFindUs: z.preprocess(
@@ -28,8 +28,8 @@ export const registerUserSchema = {
     whoAreYou: z.string().optional(),
     age: z.preprocess(
       (val) => (val === '' || val === null ? undefined : Number(val)),
-      z.number({ 
-        invalid_type_error: "Age must be a number" 
+      z.number({
+        invalid_type_error: "Age must be a number"
       }).int().min(0).max(100).optional()
     ),
     birthday: z.preprocess(
@@ -46,16 +46,16 @@ export const registerUserSchema = {
      *     description: Required for users under 19 years of age. Parent's or guardian's email address.
      *     example: parent@example.com
      */    /**
-     * Parent's email field for users under 19 years of age
-     * @swagger
-     * schema:
-     *   parentsEmail:
-     *     type: string
-     *     format: email
-     *     description: Required for users under 19 years of age
-     */
+    * Parent's email field for users under 19 years of age
+    * @swagger
+    * schema:
+    *   parentsEmail:
+    *     type: string
+    *     format: email
+    *     description: Required for users under 19 years of age
+    */
     parentsEmail: z.string().email({ message: "Parent's email must be a valid email address" }).optional(),
-    
+
     /**
      * @swagger
      * properties:
@@ -67,6 +67,7 @@ export const registerUserSchema = {
     privacyPolicy: z.boolean().refine(val => val === true, {
       message: "You must agree to the Privacy Policy",
     }),
+    recaptchaToken: z.string().min(1, { message: "Recaptcha token is required" }),
   }).refine((data) => {
     // If age is under 19, parent email is required
     if (data.age !== undefined && data.age < 19 && !data.parentsEmail) {
@@ -88,11 +89,12 @@ export type RegisterUserBody = z.infer<typeof registerUserSchema.body>;
 
 export const loginSchema = {
   body: z.object({
-    email: z.string().min(1, { message: "Identifier is required" }),    
+    email: z.string().min(1, { message: "Identifier is required" }),
     password: z.string().optional(),
     image: z.string().optional(),
     dontRememberMe: z.boolean().default(false),
     method: z.enum(['normal', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
+    recaptchaToken: z.string().min(1, { message: "Recaptcha token is required" }),
   }),
 };
 
