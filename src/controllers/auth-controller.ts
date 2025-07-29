@@ -296,32 +296,6 @@ export const login = asyncWrapper(
       // Find user by email
       const user = await prisma.user.findUnique({
         where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
-        select: {
-          id: true,
-          method: true,
-          password: true,
-          name: true,
-          email: true,
-          lastLogin: true,
-          image: true,
-          createdAt: true,
-          plan: true,
-          country: true,
-          howDidYouFindUs: true,
-          whoAreYou: true,
-          age: true,
-          birthDate: true,
-          isVerified: true,
-          language: true,
-          phoneNumber: true,
-          parentsEmail: true,
-          institution: true,
-          linkedin: true,
-          instagram: true,
-          facebook: true,
-          x: true,
-          archived: true,
-        },
       });
 
       if (!user) {
@@ -330,13 +304,23 @@ export const login = asyncWrapper(
       }
 
       if (user?.method === 'normal' as AuthType) {
-        if (!email || !password || !user.password) {
+        if (!email || !password) {
+          res.status(404).json({ error: "User with that email not found" });
+          return;
+        }
+
+        const userPassword = await prisma.user.findUnique({
+          where: { email: normalizedIdentifier, method: 'normal' as AuthType },
+          select: { password: true },
+        });
+
+        if (!userPassword?.password) {
           res.status(404).json({ error: "User with that email not found" });
           return;
         }
 
         // Verify password match
-        if (!(await isPasswordMatch(password, user.password))) {
+        if (!(await isPasswordMatch(password, userPassword?.password))) {
           res.status(401).json({ error: "Invalid password" });
           return;
         }
