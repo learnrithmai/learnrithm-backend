@@ -124,10 +124,6 @@ export const envSchema = z.object({
 
   // Local NGROK used
   NGROK_AUTHTOKEN: z.string().optional(),
-
-  // reCAPTCHA Configuration
-  RECAPTCHA_SECRET_KEY: stringNonEmpty(),
-  NEXT_PUBLIC_RECAPTCHA_SITE_KEY: stringNonEmpty(),
 });
 
 // Infer ENV type from the schema
