@@ -6,6 +6,7 @@ import { processAllInactiveUsers, processInactiveUserBatch, getInactiveUsers } f
 import { sendReengagementEmail } from "@/utils/emailUtils";
 import prisma from "@/config/db/prisma";
 import { Prisma } from "@prisma/client";
+import { generatePartnerReferralReports, ReportFrequency } from "@/services/partner";
 
 const router = Router();
 
@@ -388,5 +389,43 @@ router.post("/subscription-followup/start-scheduler", asyncWrapper(async (req: R
     });
   }
 }));
+
+/**
+ * Route to manually trigger partner referral reports
+ * @route POST /api/v2/test/partner-referrals/generate
+ * @access Admin
+ */
+router.post(
+  "/partner-referrals/generate",
+  asyncWrapper(async (req: Request, res: Response) => {
+    try {
+      const { frequency } = req.body;
+      
+      if (!frequency || !['daily', 'weekly', 'monthly', 'yearly'].includes(frequency)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid frequency. Must be one of: daily, weekly, monthly, yearly'
+        });
+      }
+      
+      console.log(`[TEST] Manually generating ${frequency} partner referral reports`);
+      
+      // Generate the reports with isManualTrigger set to true for testing
+      await generatePartnerReferralReports(frequency as ReportFrequency, true);
+      
+      res.status(200).json({
+        success: true,
+        message: `Successfully generated ${frequency} partner referral reports`
+      });
+    } catch (error) {
+      console.error('Error generating partner referral reports:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to generate partner referral reports',
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  })
+);
 
 export default router;

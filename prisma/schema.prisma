@@ -381,7 +381,8 @@ model partner {
   location            String?
   bio                 String?
   phoneNumber         String?
-  
+  referredByEmail     String? // Email of the learnrithm employee who referred this partner (optional)
+
   // Performance Metrics
   totalReferredUsers  Int           @default(0)
   totalCashEarned     Float         @default(0)
