@@ -30,6 +30,7 @@ import { initInactiveUserEmailScheduler } from "./services/scheduler/inactiveUse
 import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscriptionFollowUpService";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
+import { initPartnerServices } from "./services/partner";
 import fs from "fs";
 
 dotenv.config();
@@ -266,6 +267,7 @@ async function startServer() {
     initSubscriptionFollowUpScheduler();
     initParentSubscriptionReminderScheduler();
     initAnalyticsSystem();
+    initPartnerServices();
   } catch (error) {
     logger.error("Failed to connect to the database", error as string);
     process.exit(1);
