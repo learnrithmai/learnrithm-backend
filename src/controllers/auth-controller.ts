@@ -20,6 +20,7 @@ import {
   verifyToken,
 } from "@/utils/tokenUtils";
 import { toUserInterface } from "@/utils/userUtils";
+import { createOrUpdateContact } from "@/services/brevoService";
 import {
   ForgotPasswordBody,
   LoginBody,
@@ -158,6 +159,23 @@ export const registerUser = asyncWrapper(
         try {
           console.log("Starting asynchronous email sending process");
 
+          // Prepare name parts for Brevo
+          const nameParts = (name || '').trim().split(/\s+/);
+          const firstName = nameParts[0] || '';
+          const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
+          
+          // Sync contact to Brevo
+          await createOrUpdateContact({
+            email: normalizedEmail,
+            firstName: firstName,
+            lastName: lastName,
+            country: country || '',
+            howDidYouFindUs: howDidYouFindUs || 'Not specified',
+            whoAreYou: whoAreYou || 'Not specified',
+            age: age ? Number(age) : undefined,
+            signupMethod: method || 'unknown'
+          });
+          
           // Prepare user object for emails
           const userObject = {
             name,

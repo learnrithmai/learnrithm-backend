@@ -36,6 +36,10 @@ export const envSchema = z.object({
   OPENAI_API_KEY: stringNonEmpty(),
   OPENAI_MODEL: z.string().optional(),
 
+  // Brevo configuration
+  BREVO_API_KEY: z.string().optional().describe('Brevo API key for email marketing integration'),
+  BREVO_CONTACT_LIST_ID: z.string().optional().describe('Brevo contact list ID for new user signups'),
+
   // Environment
   NODE_ENV: z.enum(["development", "production"]).default("development"),
   ALLOWED_ORIGINS: z.preprocess((val) => {
