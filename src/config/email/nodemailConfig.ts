@@ -4,26 +4,36 @@ import { ENV } from "../../validations/envSchema";
 
 // ZeptoMail SMTP Configuration
 export const smtpConfig: SMTPTransport.Options = {
+  // Connection settings
   host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
-  port: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10), // ZeptoMail recommends 587 (TLS)
-  secure: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465, // `true` for 465 (SSL), `false` for 587 (TLS)
+  port: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10),
+  secure: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465,
+  
+  // Authentication
   auth: {
-    user: ENV.EMAIL_SMTP_USERNAME || "emailapikey", // Fixed username for ZeptoMail
-    pass: ENV.EMAIL_SMTP_PASSWORD || "", // ZeptoMail API key as password
+    user: ENV.EMAIL_SMTP_USERNAME || "emailapikey",
+    pass: ENV.EMAIL_SMTP_PASSWORD || "",
   },
-  // Add proper domain name to fix "Relaying disallowed" error
-  name: "learnrithm.com", // Important for ZeptoMail to identify your domain!
-  // Required for ZeptoMail to avoid localhost identification
-  // This makes sure that the MAIL FROM command uses noreply@learnrithm.com, not emailapikey@localhost
+  
+  // Connection settings
+  name: "learnrithm.com",
   from: '"Learnrithm AI" <noreply@learnrithm.com>',
-  // Add additional configuration for local IP/hostname handling
-  localAddress: undefined, // Don't specify a local address/interface
-  // TLS options to ensure proper connection
+  
+  // Timeout settings (in milliseconds)
+  connectionTimeout: 60000,    // 60 seconds (increased from 30s)
+  greetingTimeout: 30000,      // 30 seconds for SMTP greeting
+  socketTimeout: 90000,        // 90 seconds for socket timeout
+  dnsTimeout: 10000,           // 10 seconds for DNS lookup
+  
+  // TLS/SSL settings
   tls: {
-    // Do not fail on invalid certificates - useful in development
     rejectUnauthorized: ENV.NODE_ENV === "production",
-  },  // Other options to make sure we get the best connection
-  connectionTimeout: 30000 // 30 seconds timeout
+    minVersion: "TLSv1.2"
+  },
+  
+  // Debugging
+  debug: ENV.NODE_ENV === "development",
+  logger: ENV.NODE_ENV === "development"
 };
 
 // Create and export the transporter with the custom configuration

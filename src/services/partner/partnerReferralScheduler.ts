@@ -1,6 +1,7 @@
 import { CronJob } from 'cron';
 import { generatePartnerReferralReports, ReportFrequency } from './partnerReferralService';
 import { pinoLog as logger } from '../../config/logging/pinoConfig';
+import { ENV } from '../../validations/envSchema';
 
 // Cron expressions:
 // Daily report: Run every day at 18:00 (6 PM)
@@ -20,6 +21,12 @@ const YEARLY_CRON = '0 11 1 1 *';
  */
 export function initPartnerReferralScheduler(): void {
   try {
+    // Skip scheduling if in development or test environment
+    if (ENV.NODE_ENV !== 'production') {
+      logger.info('Skipping partner referral report scheduler in non-production environment');
+      return;
+    }
+
     // Schedule daily reports
     new CronJob(
       DAILY_CRON,
