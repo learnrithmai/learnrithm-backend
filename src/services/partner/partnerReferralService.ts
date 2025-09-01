@@ -192,10 +192,10 @@ function generateEmailContent(
   
   const emailContent = `
     <div style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto;">
-      <h2>📊 Influencer Performance Report - ${frequency.charAt(0).toUpperCase() + frequency.slice(1)}ly Summary</h2>
+      <h2>📊 Influencer Performance Report - ${frequency.charAt(0).toUpperCase() + frequency.slice(1)} Summary</h2>
       <p>Hi Team,</p>
       
-      <p>Here's your ${frequency}ly influencer performance report for ${period}:</p>
+      <p>Here's your ${frequency} influencer performance report for ${period}:</p>
       
       <div style="background-color: #f5f5f5; padding: 15px; border-radius: 5px; margin: 20px 0;">
         <h3 style="margin-top: 0; color: #333;">📈 Performance Overview</h3>
@@ -276,7 +276,7 @@ async function sendPartnerReferralEmail(
   try {
     const emailContent = generateEmailContent(frequency, dateRange, partnerData);
     const period = formatDateRange(frequency, dateRange.startDate, dateRange.endDate);
-    const subject = `📊 Learnrithm Influencer Report - ${frequency.charAt(0).toUpperCase() + frequency.slice(1)}ly Update (${period})`;
+    const subject = `📊 Learnrithm Influencer Report - ${frequency.charAt(0).toUpperCase() + frequency.slice(1)} Update (${period})`;
 
     await sendEmail({
       to: partnerData.referringPartner.email,
