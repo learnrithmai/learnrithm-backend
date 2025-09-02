@@ -12,13 +12,28 @@ import { promisify } from 'util';
 import net from 'net';
 
 // Enhanced SMTP Configuration for ZeptoMail
-export const smtpConfig: SMTPTransport.Options = {
+type ExtendedSMTPOptions = SMTPTransport.Options & {
+  maxRetries?: number;
+  retryDelay?: number;
+};
+
+export const smtpConfig: ExtendedSMTPOptions = {
   // Connection settings with explicit values
   host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
   port: parseInt(String(ENV.EMAIL_SMTP_PORT || "587"), 10),
   secure: false, // Start with plain text and upgrade to secure
   ignoreTLS: false, // Important: set to false to upgrade with STARTTLS
   requireTLS: true, // Force TLS
+  
+  // Timeout settings (in milliseconds)
+  connectionTimeout: 60000, // 60 seconds for initial connection
+  greetingTimeout: 30000,   // 30 seconds for greeting
+  socketTimeout: 60000,     // 60 seconds for socket operations
+  dnsTimeout: 10000,       // 10 seconds for DNS lookup
+  
+  // Retry configuration
+  maxRetries: 3,           // Number of retries per message
+  retryDelay: 1000,        // Initial delay between retries in ms
   
   // Authentication
   auth: {
@@ -30,12 +45,6 @@ export const smtpConfig: SMTPTransport.Options = {
   name: "learnrithm.com",
   from: '"Learnrithm AI" <noreply@learnrithm.com>',
   
-  // Extended timeout settings (in milliseconds)
-  connectionTimeout: 30000,    // 30 seconds for initial connection
-  greetingTimeout: 10000,      // 10 seconds for greeting
-  socketTimeout: 60000,        // 60 seconds for socket operations
-  dnsTimeout: 10000,          // 10 seconds for DNS lookup
-  
   // TLS/SSL settings
   tls: {
     rejectUnauthorized: true,  // Always verify the certificate
@@ -43,14 +52,9 @@ export const smtpConfig: SMTPTransport.Options = {
     ciphers: 'HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA',
   },
   
-  // Connection pooling options
-  // These are set in the transport options below
-  
   // Debugging
-  debug: true, // Always enable debug in production for now
+  debug: process.env.NODE_ENV !== 'production', // Enable debug in non-production
   logger: true,
-  
-  // Socket options will be set in the transporter configuration
 };
 
 // Enhanced DNS resolution with retry
@@ -130,24 +134,13 @@ const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, ma
 // Create transport options with proper typing
 const transportOptions: SMTPTransport.Options & { pool?: boolean; maxConnections?: number; maxMessages?: number } = {
   ...smtpConfig,
-  // Connection settings
-  connectionTimeout: 30000,
-  greetingTimeout: 10000,
-  socketTimeout: 60000,
-  dnsTimeout: 10000,
   // Pooling configuration
   pool: true,
   maxConnections: 5,
   maxMessages: 100,
-  // Socket options - using direct socket properties instead of socket object
+  // Socket options
   disableFileAccess: true,
-  disableUrlAccess: true,
-  // TLS settings
-  tls: {
-    rejectUnauthorized: true,
-    minVersion: 'TLSv1.2',
-    ciphers: 'HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA'
-  }
+  disableUrlAccess: true
 };
 
 // Create and export the transporter
