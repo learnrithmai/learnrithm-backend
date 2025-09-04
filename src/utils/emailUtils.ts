@@ -62,49 +62,35 @@ export const sendEmail = async (
   mailOptions: SendMailOptions,
 ): Promise<nodemailer.SentMessageInfo> => {  
   try {
+    if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
+      const errorMsg = 'SMTP credentials are not configured properly. Please check your environment variables.';
+      logger.error(`[EMAIL] ❌ ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
+
     logger.info(`[EMAIL] 🔍 Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
     
-    // Run connection test before sending
-    const connectionTest = await testSmtpConnection();
-    if (!connectionTest) {
-      logger.error('[EMAIL] ❌ Aborting email send - Connection test failed');
-      throw new Error('SMTP connection test failed');
+    // Set the from address
+    mailOptions.from = mailOptions.from || STANDARD_FROM_ADDRESS;
+    
+    // Log the email being sent (without sensitive data)
+    console.log('[EMAIL] Sending email:', {
+      to: mailOptions.to,
+      subject: mailOptions.subject,
+      from: mailOptions.from
+    });
+    
+    // Verify the connection first
+    try {
+      await transporter.verify();
+      logger.info('[EMAIL] ✅ SMTP Connection verified');
+    } catch (error: unknown) {
+      const verifyError = error as Error;
+      logger.error(`[EMAIL] ❌ SMTP Connection verification failed: ${verifyError.message}`);
+      // Try to continue anyway as the verify might fail but send could still work
     }
     
-    // IMPORTANT: Always enforce the proper "from" address for ZeptoMail
-    // ZeptoMail requires the email to come from your authorized domain
-    const originalFrom = mailOptions.from;
-    mailOptions.from = STANDARD_FROM_ADDRESS;
-    if (originalFrom && originalFrom !== mailOptions.from) {
-      console.log(`[EMAIL] Overriding from address ${originalFrom} to ${mailOptions.from} to avoid relay issues`);
-    }
-    
-    // Check if SMTP is configured
-    if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
-      console.warn('[EMAIL] ⚠️ SMTP credentials are not configured properly. Email will not be sent.');
-      console.log('[EMAIL] This would have been sent:', {
-        to: mailOptions.to,
-        from: mailOptions.from,
-        subject: mailOptions.subject
-      });
-      
-      // For development environment, just log instead of failing
-      if (ENV.NODE_ENV === 'development') {
-        console.log('[EMAIL] In development mode. Email sending simulated successfully.');
-        return { messageId: 'simulated-dev-mode', accepted: [mailOptions.to] };
-      }
-    }
-    
-    // Log current SMTP configuration (without password)
-    console.log('[EMAIL] SMTP Configuration:');
-    console.log(`- Host: ${ENV.EMAIL_SMTP_HOST}`);
-    console.log(`- Port: ${ENV.EMAIL_SMTP_PORT}`);
-    console.log(`- Username: ${ENV.EMAIL_SMTP_USERNAME}`);
-    console.log(`- Secure: ${parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465}`);
-    console.log(`- Domain: learnrithm.com`);
-    console.log(`- From: ${mailOptions.from}`);
-    
-    // Use the pre-configured transporter from nodemailConfig
+    // Send the email with retry logic
     const result = await transporter.sendMail(mailOptions);
     console.log(`[EMAIL] ✅ Email sent successfully to ${mailOptions.to} (messageId: ${result.messageId})`);
     return result;

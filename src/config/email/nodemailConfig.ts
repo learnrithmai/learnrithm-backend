@@ -62,42 +62,40 @@ type ExtendedSMTPOptions = SMTPTransport.Options & {
 export const smtpConfig: ExtendedSMTPOptions = {
   // Connection settings with explicit values
   host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
-  port: parseInt(String(ENV.EMAIL_SMTP_PORT || "587"), 10),
+  port: 587, // ZeptoMail recommends port 587 for STARTTLS
   secure: false, // Use STARTTLS
   ignoreTLS: false, // Important: set to false to upgrade with STARTTLS
   requireTLS: true, // Force TLS
   
-  // Enhanced timeout settings (in milliseconds)
-  connectionTimeout: 30000,  // 30 seconds for initial connection (reduced from 60s)
-  greetingTimeout: 10000,    // 10 seconds for greeting (reduced from 30s)
-  socketTimeout: 30000,      // 30 seconds for socket operations (reduced from 60s)
-  dnsTimeout: 5000,         // 5 seconds for DNS lookup (reduced from 10s)
+  // Timeout settings (in milliseconds)
+  connectionTimeout: 30000,  // 30 seconds for initial connection
+  greetingTimeout: 10000,    // 10 seconds for greeting
+  socketTimeout: 30000,      // 30 seconds for socket operations
+  dnsTimeout: 10000,         // 10 seconds for DNS lookup
   
-  // Enhanced retry configuration
+  // Retry configuration
   maxRetries: 3,            // Number of retries per message
-  retryDelay: 2000,         // 2 seconds initial delay between retries (increased from 1s)
+  retryDelay: 2000,         // 2 seconds initial delay between retries
   
-  // Authentication
+  // Authentication - these MUST be set in environment variables
   auth: {
-    user: ENV.EMAIL_SMTP_USERNAME || "emailapikey",
-    pass: ENV.EMAIL_SMTP_PASSWORD || "",
+    user: ENV.EMAIL_SMTP_USERNAME,
+    pass: ENV.EMAIL_SMTP_PASSWORD,
   },
   
   // Connection identification
   name: "learnrithm.com",
   from: '\"Learnrithm AI\" <noreply@learnrithm.com>',
   
-  // Enhanced TLS/SSL settings
+  // TLS/SSL settings
   tls: {
-    rejectUnauthorized: process.env.NODE_ENV === 'production', // Only verify cert in production
+    rejectUnauthorized: false, // Accept self-signed certs
     minVersion: "TLSv1.2",
-    ciphers: 'TLS_AES_256_GCM_SHA384:ECDHE-RSA-AES256-GCM-SHA512:DHE-RSA-AES256-GCM-SHA512:ECDHE-RSA-AES256-GCM-SHA384:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA',
-    honorCipherOrder: true,
   },
   
   // Connection pooling configuration
   pool: true,
-  maxConnections: 5,
+  maxConnections: 3,
   maxMessages: 100,
   
   // Debugging and logging
