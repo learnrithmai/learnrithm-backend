@@ -37,9 +37,7 @@ export function initPartnerReferralScheduler(): void {
       },
       null,
       true,
-      'UTC',
-      null,
-      true // Run on init
+      'UTC'
     );
 
     // Schedule weekly reports

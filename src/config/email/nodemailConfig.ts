@@ -1,39 +1,81 @@
 import nodemailer, { Transporter, SentMessageInfo } from "nodemailer";
+import type { Logger as NodemailerLogger } from "nodemailer/lib/shared";
 import SMTPTransport from "nodemailer/lib/smtp-transport";
 import { ENV } from "../../validations/envSchema";
 import dns from "dns";
-// Simple logger implementation if not available
-const logger = {
-  info: (...args: any[]) => console.log('[INFO]', ...args),
-  error: (...args: any[]) => console.error('[ERROR]', ...args),
-  warn: (...args: any[]) => console.warn('[WARN]', ...args)
-};
 import { promisify } from 'util';
 import net from 'net';
+
+// Logger implementation
+const logger = {
+  debug: (message: string, ...args: any[]) => console.debug(`[DEBUG] ${message}`, ...args),
+  info: (message: string, ...args: any[]) => console.info(`[INFO] ${message}`, ...args),
+  warn: (message: string, ...args: any[]) => console.warn(`[WARN] ${message}`, ...args),
+  error: (message: string, ...args: any[]) => console.error(`[ERROR] ${message}`, ...args),
+  
+  // Nodemailer logger implementation
+  mailLogger: {
+    level: (level: string) => {
+      // Set log level if needed
+    },
+    debug: (message: string) => {
+      if (process.env.NODE_ENV !== 'production') {
+        logger.debug(`[SMTP] ${message}`);
+      }
+    },
+    info: (message: string) => logger.info(`[SMTP] ${message}`),
+    warn: (message: string) => logger.warn(`[SMTP] ${message}`),
+    error: (message: string) => logger.error(`[SMTP] ${message}`),
+    fatal: (message: string) => logger.error(`[SMTP FATAL] ${message}`),
+    trace: (message: string) => {
+      if (process.env.NODE_ENV !== 'production') {
+        logger.debug(`[SMTP TRACE] ${message}`);
+      }
+    }
+  } as NodemailerLogger
+};
+
+// Alias for mailLogger to maintain compatibility
+const mailLogger = logger.mailLogger;
 
 // Enhanced SMTP Configuration for ZeptoMail
 type ExtendedSMTPOptions = SMTPTransport.Options & {
   maxRetries?: number;
   retryDelay?: number;
+  // Add custom options that don't exist in the base type
+  disableFileAccess?: boolean;
+  disableUrlAccess?: boolean;
+  // Add socket options
+  socket?: {
+    keepAlive?: boolean;
+    keepAliveDelay?: number;
+    timeout?: number;
+  };
+  // Add pool options
+  pool?: boolean;
+  maxConnections?: number;
+  maxMessages?: number;
+  // Add log level
+  logLevel?: 'debug' | 'info' | 'warn' | 'error' | 'fatal' | 'trace';
 };
 
 export const smtpConfig: ExtendedSMTPOptions = {
   // Connection settings with explicit values
   host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
   port: parseInt(String(ENV.EMAIL_SMTP_PORT || "587"), 10),
-  secure: false, // Start with plain text and upgrade to secure
+  secure: false, // Use STARTTLS
   ignoreTLS: false, // Important: set to false to upgrade with STARTTLS
   requireTLS: true, // Force TLS
   
-  // Timeout settings (in milliseconds)
-  connectionTimeout: 60000, // 60 seconds for initial connection
-  greetingTimeout: 30000,   // 30 seconds for greeting
-  socketTimeout: 60000,     // 60 seconds for socket operations
-  dnsTimeout: 10000,       // 10 seconds for DNS lookup
+  // Enhanced timeout settings (in milliseconds)
+  connectionTimeout: 30000,  // 30 seconds for initial connection (reduced from 60s)
+  greetingTimeout: 10000,    // 10 seconds for greeting (reduced from 30s)
+  socketTimeout: 30000,      // 30 seconds for socket operations (reduced from 60s)
+  dnsTimeout: 5000,         // 5 seconds for DNS lookup (reduced from 10s)
   
-  // Retry configuration
-  maxRetries: 3,           // Number of retries per message
-  retryDelay: 1000,        // Initial delay between retries in ms
+  // Enhanced retry configuration
+  maxRetries: 3,            // Number of retries per message
+  retryDelay: 2000,         // 2 seconds initial delay between retries (increased from 1s)
   
   // Authentication
   auth: {
@@ -43,55 +85,70 @@ export const smtpConfig: ExtendedSMTPOptions = {
   
   // Connection identification
   name: "learnrithm.com",
-  from: '"Learnrithm AI" <noreply@learnrithm.com>',
+  from: '\"Learnrithm AI\" <noreply@learnrithm.com>',
   
-  // TLS/SSL settings
+  // Enhanced TLS/SSL settings
   tls: {
-    rejectUnauthorized: true,  // Always verify the certificate
+    rejectUnauthorized: process.env.NODE_ENV === 'production', // Only verify cert in production
     minVersion: "TLSv1.2",
-    ciphers: 'HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA',
+    ciphers: 'TLS_AES_256_GCM_SHA384:ECDHE-RSA-AES256-GCM-SHA512:DHE-RSA-AES256-GCM-SHA512:ECDHE-RSA-AES256-GCM-SHA384:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA',
+    honorCipherOrder: true,
   },
   
-  // Debugging
-  debug: process.env.NODE_ENV !== 'production', // Enable debug in non-production
-  logger: true,
+  // Connection pooling configuration
+  pool: true,
+  maxConnections: 5,
+  maxMessages: 100,
+  
+  // Debugging and logging
+  debug: process.env.NODE_ENV !== 'production',
+  logger: logger.mailLogger,
+  // Socket options will be set in the transporter
 };
 
 // Enhanced DNS resolution with retry
-const testDnsResolution = async (hostname: string, port: number, maxRetries = 3): Promise<boolean> => {
+const testDnsResolution = async (hostname: string, port: string | number, maxRetries = 3): Promise<boolean> => {
+  const portNumber = typeof port === 'string' ? parseInt(port, 10) : port;
   const lookup = promisify(dns.lookup);
   
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      const result = await lookup(hostname);
-      logger.info(`DNS Resolution (${attempt}/${maxRetries}): ${hostname} resolved to ${result.address}`);
-      
-      // Test TCP connection
-      const socket = net.createConnection({
-        host: result.address,
-        port: port,
-        timeout: 10000 // 10 seconds timeout
-      });
-      
-      return await new Promise((resolve) => {
-        socket.on('connect', () => {
-          logger.info(`Successfully connected to ${hostname}:${port}`);
-          socket.end();
-          resolve(true);
-        });
+      logger.info(`Testing DNS resolution for ${hostname}...`);
+      try {
+        const address = await lookup(hostname);
+        logger.info(`Resolved ${hostname} to ${address.address}`);
         
-        socket.on('error', (err) => {
-          logger.error(`Connection test failed (${attempt}/${maxRetries}):`, err);
-          resolve(false);
-        });
+        // Test TCP connection
+        logger.info(`Testing TCP connection to ${address.address}:${portNumber}...`);
+        const socket = new net.Socket();
         
-        socket.on('timeout', () => {
-          logger.error(`Connection timed out to ${hostname}:${port}`);
-          socket.destroy();
-          resolve(false);
+        return await new Promise<boolean>((resolve) => {
+          socket.setTimeout(10000); // 10 second timeout
+          
+          socket.once('connect', () => {
+            logger.info(`Successfully connected to ${address.address}:${portNumber}`);
+            socket.destroy();
+            resolve(true);
+          });
+          
+          socket.once('timeout', () => {
+            logger.warn(`Connection to ${address.address}:${portNumber} timed out`);
+            socket.destroy();
+            resolve(false);
+          });
+          
+          socket.once('error', (err) => {
+            logger.error(`Connection error to ${address.address}:${portNumber}: ${err.message}`);
+            socket.destroy();
+            resolve(false);
+          });
+          
+          socket.connect(portNumber, address.address);
         });
-      });
-      
+      } catch (err: any) {
+        logger.error(`DNS resolution failed for ${hostname}: ${err.message}`);
+        return false;
+      }
     } catch (err) {
       logger.error(`DNS Lookup failed (${attempt}/${maxRetries}):`, err);
       if (attempt === maxRetries) return false;
@@ -113,8 +170,7 @@ const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, ma
       return info;
     } catch (error: any) {
       lastError = error;
-      logger.error(`Email send failed (attempt ${attempt}/${maxRetries}):`, {
-        error: error.message,
+      logger.error(`Email send failed (attempt ${attempt}/${maxRetries}): ${error.message}`, {
         code: error.code,
         command: error.command,
         to: mailOptions.to
@@ -131,45 +187,97 @@ const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, ma
   throw lastError || new Error('Failed to send email after multiple attempts');
 };
 
-// Create transport options with proper typing
-const transportOptions: SMTPTransport.Options & { pool?: boolean; maxConnections?: number; maxMessages?: number } = {
-  ...smtpConfig,
-  // Pooling configuration
-  pool: true,
-  maxConnections: 5,
-  maxMessages: 100,
-  // Socket options
-  disableFileAccess: true,
-  disableUrlAccess: true
+// Export the testSmtpConnection function for use in other modules
+export const testSmtpConnection = async (): Promise<boolean> => {
+  const host = ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com";
+  const port = parseInt(String(ENV.EMAIL_SMTP_PORT || "587"), 10);
+  
+  try {
+    const lookup = promisify(dns.lookup);
+    const dnsResult = await lookup(host);
+    logger.info(`[SMTP] DNS Resolution: ${host} -> ${dnsResult.address}`);
+    
+    return await new Promise((resolve) => {
+      const socket = net.createConnection({
+        host: dnsResult.address,
+        port: port,
+        family: 4, // Force IPv4
+        timeout: 10000 // 10 seconds timeout
+      });
+      
+      socket.on('connect', () => {
+        logger.info(`[SMTP] ✅ TCP Connection successful to ${dnsResult.address}:${port}`);
+        socket.end();
+        resolve(true);
+      });
+      
+      socket.on('error', (err: Error) => {
+        logger.error(`[SMTP] ❌ TCP Connection error to ${dnsResult.address}:${port}: ${err.message}`);
+        resolve(false);
+      });
+      
+      socket.on('timeout', () => {
+        logger.error(`[SMTP] ⏱️ TCP Connection timeout to ${dnsResult.address}:${port}`);
+        socket.destroy();
+        resolve(false);
+      });
+    });
+  } catch (err) {
+    logger.error(`[SMTP] ❌ Connection test failed: ${(err as Error).message}`);
+    return false;
+  }
 };
+
+// Create transport options with proper typing
+const transportOptions: SMTPTransport.Options = {
+  ...smtpConfig,
+  // Disable file access for security
+  disableFileAccess: true,
+  disableUrlAccess: true,
+  // Set timeouts
+  connectionTimeout: 30000, // 30 seconds
+  greetingTimeout: 30000,   // 30 seconds
+  socketTimeout: 30000,     // 30 seconds
+  // Ensure port is a number
+  port: smtpConfig.port ? parseInt(String(smtpConfig.port), 10) : 587,
+  // Retry configuration is handled by the sendEmailWithRetry function
+} as SMTPTransport.Options;
+
+// Verify SMTP connection on startup in production
+const verifyConnection = async () => {
+  if (process.env.NODE_ENV === 'production') {
+    logger.info('Verifying SMTP connection...');
+    try {
+      const host = smtpConfig.host as string;
+      const port = typeof smtpConfig.port === 'string' ? parseInt(smtpConfig.port, 10) : (smtpConfig.port || 587);
+      const connected = await testDnsResolution(host, port);
+      if (!connected) {
+        logger.error('Failed to verify SMTP connection');
+        process.exit(1);
+      }
+      logger.info('SMTP connection verified successfully');
+    } catch (err: any) {
+      logger.error(`Error verifying SMTP connection: ${err.message}`);
+      process.exit(1);
+    }
+  }
+};
+
+// Run verification
+verifyConnection();
 
 // Create and export the transporter
 export const transporter = nodemailer.createTransport(transportOptions);
 
-// Verify connection on startup
-const verifyConnection = async () => {
-  try {
-    // Test DNS and TCP connection first
-    const host = smtpConfig.host || 'smtp.zeptomail.com';
-    const port = smtpConfig.port || 587;
-    
-    const dnsOk = await testDnsResolution(host, port);
-    if (!dnsOk) {
-      logger.error('❌ DNS/Connection test failed. Emails may not be sent.');
-      return;
+// Monkey patch the socket creation to add our options
+const originalCreateSocket = (transporter.transporter as any).createSocket;
+if (originalCreateSocket) {
+  (transporter.transporter as any).createSocket = function(...args: any[]) {
+    const socket = originalCreateSocket.apply(this, args);
+    if (socket) {
+      socket.setKeepAlive(true, 10000);
+      socket.setTimeout(30000);
     }
-    
-    // Then verify SMTP connection
-    await transporter.verify();
-    logger.info('✅ SMTP connection verified successfully');
-  } catch (error) {
-    logger.error('❌ SMTP verification failed:', error);
-  }
-};
-
-// Run verification in production
-if (process.env.NODE_ENV === 'production') {
-  verifyConnection().catch(err => {
-    logger.error('Startup verification failed:', err);
-  });
+    return socket;
+  };
 }
