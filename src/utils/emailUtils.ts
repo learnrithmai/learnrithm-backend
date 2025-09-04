@@ -1,4 +1,4 @@
-import { transporter } from "@/config/email/nodemailConfig";
+import { transporter, testSmtpConnection } from "@/config/email/nodemailConfig";
 import logger from "@/utils/chalkLogger";
 import { ENV } from "@/validations/envSchema";
 import { format } from "date-fns";
@@ -57,10 +57,19 @@ if (ENV.NODE_ENV !== "test") {
  * @param {SendMailOptions} mailOptions
  * @returns {Promise<any>}
  */
+
 export const sendEmail = async (
   mailOptions: SendMailOptions,
-): Promise<nodemailer.SentMessageInfo> => {  try {
-    console.log(`[EMAIL] Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
+): Promise<nodemailer.SentMessageInfo> => {  
+  try {
+    logger.info(`[EMAIL] 🔍 Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
+    
+    // Run connection test before sending
+    const connectionTest = await testSmtpConnection();
+    if (!connectionTest) {
+      logger.error('[EMAIL] ❌ Aborting email send - Connection test failed');
+      throw new Error('SMTP connection test failed');
+    }
     
     // IMPORTANT: Always enforce the proper "from" address for ZeptoMail
     // ZeptoMail requires the email to come from your authorized domain
