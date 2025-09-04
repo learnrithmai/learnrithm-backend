@@ -59,6 +59,22 @@ type ExtendedSMTPOptions = SMTPTransport.Options & {
   logLevel?: 'debug' | 'info' | 'warn' | 'error' | 'fatal' | 'trace';
 };
 
+// Enhanced DNS resolution with retry and cache
+const resolveWithRetry = async (hostname: string, maxRetries = 3): Promise<string> => {
+  const { lookup } = require('dns').promises;
+  
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const address = await lookup(hostname);
+      return address.address;
+    } catch (error) {
+      if (attempt === maxRetries) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000 * attempt)); // Exponential backoff
+    }
+  }
+  throw new Error(`Failed to resolve ${hostname} after ${maxRetries} attempts`);
+};
+
 export const smtpConfig: ExtendedSMTPOptions = {
   // Connection settings with explicit values
   host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
@@ -67,11 +83,11 @@ export const smtpConfig: ExtendedSMTPOptions = {
   ignoreTLS: false, // Important: set to false to upgrade with STARTTLS
   requireTLS: true, // Force TLS
   
-  // Timeout settings (in milliseconds)
-  connectionTimeout: 30000,  // 30 seconds for initial connection
-  greetingTimeout: 10000,    // 10 seconds for greeting
-  socketTimeout: 30000,      // 30 seconds for socket operations
-  dnsTimeout: 10000,         // 10 seconds for DNS lookup
+  // Enhanced timeout settings
+  connectionTimeout: 40000,  // 40 seconds for initial connection
+  greetingTimeout: 15000,    // 15 seconds for greeting
+  socketTimeout: 45000,      // 45 seconds for socket operations
+  dnsTimeout: 15000,         // 15 seconds for DNS lookup
   
   // Retry configuration
   maxRetries: 3,            // Number of retries per message

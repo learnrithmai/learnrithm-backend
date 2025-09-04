@@ -1,11 +1,19 @@
-import { transporter, testSmtpConnection } from "@/config/email/nodemailConfig";
+import { transporter } from "@/config/email/nodemailConfig";
 import logger from "@/utils/chalkLogger";
 import { ENV } from "@/validations/envSchema";
 import { format } from "date-fns";
-import nodemailer, { SendMailOptions } from "nodemailer";
+import nodemailer, { SendMailOptions, SentMessageInfo } from "nodemailer";
 import { Attachment } from "nodemailer/lib/mailer";
 import { STANDARD_FROM_ADDRESS } from "@/config/email/emailConstants";
-import fs from 'fs';
+import dns from 'dns';
+import { promisify } from 'util';
+
+// Promisify DNS lookup
+const lookup = promisify(dns.lookup);
+
+// Import fs with proper type checking
+declare const require: any;
+const fs = require('fs');
 
 type User = {
   name: string;
@@ -58,74 +66,92 @@ if (ENV.NODE_ENV !== "test") {
  * @returns {Promise<any>}
  */
 
+const resolveHost = async (hostname: string, maxRetries = 3): Promise<string> => {
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      logger.info(`[EMAIL] 🔍 Resolving DNS for ${hostname} (attempt ${attempt}/${maxRetries})`);
+      const { address } = await lookup(hostname);
+      logger.info(`[EMAIL] ✅ Resolved ${hostname} to ${address}`);
+      return address;
+    } catch (error: any) {
+      const errorMessage = error?.message || 'Unknown error';
+      logger.error(`[EMAIL] ❌ DNS resolution failed (attempt ${attempt}): ${errorMessage}`);
+      if (attempt === maxRetries) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+    }
+  }
+  throw new Error(`Failed to resolve ${hostname} after ${maxRetries} attempts`);
+};
+
 export const sendEmail = async (
   mailOptions: SendMailOptions,
-): Promise<nodemailer.SentMessageInfo> => {  
-  try {
-    if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
-      const errorMsg = 'SMTP credentials are not configured properly. Please check your environment variables.';
-      logger.error(`[EMAIL] ❌ ${errorMsg}`);
-      throw new Error(errorMsg);
-    }
+  retries = 3
+): Promise<SentMessageInfo> => {  
+  if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
+    const errorMsg = 'SMTP credentials are not configured properly. Please check your environment variables.';
+    logger.error(`[EMAIL] ❌ ${errorMsg}`);
+    throw new Error(errorMsg);
+  }
 
-    logger.info(`[EMAIL] 🔍 Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
-    
-    // Set the from address
-    mailOptions.from = mailOptions.from || STANDARD_FROM_ADDRESS;
-    
-    // Log the email being sent (without sensitive data)
-    console.log('[EMAIL] Sending email:', {
-      to: mailOptions.to,
-      subject: mailOptions.subject,
-      from: mailOptions.from
-    });
-    
-    // Verify the connection first
+  const attemptSend = async (attempt = 1): Promise<SentMessageInfo> => {
     try {
+      logger.info(`[EMAIL] 🔍 Attempting to send email (attempt ${attempt}/${retries})`);
+      logger.info(`[EMAIL] 📧 To: ${mailOptions.to}, Subject: ${mailOptions.subject}`);
+      
+      // Set the from address
+      mailOptions.from = mailOptions.from || STANDARD_FROM_ADDRESS;
+      
+      // Resolve hostname before attempting to connect
+      const host = ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com";
+      await resolveHost(host);
+      
+      // Verify connection
+      logger.info('[EMAIL] 🔄 Verifying SMTP connection...');
       await transporter.verify();
       logger.info('[EMAIL] ✅ SMTP Connection verified');
-    } catch (error: unknown) {
-      const verifyError = error as Error;
-      logger.error(`[EMAIL] ❌ SMTP Connection verification failed: ${verifyError.message}`);
-      // Try to continue anyway as the verify might fail but send could still work
-    }
-    
-    // Send the email with retry logic
-    const result = await transporter.sendMail(mailOptions);
-    console.log(`[EMAIL] ✅ Email sent successfully to ${mailOptions.to} (messageId: ${result.messageId})`);
-    return result;
-  } catch (error: unknown) {
-    const err = error as Error & { 
-      code?: string, 
-      response?: string, 
-      command?: string, 
-      responseCode?: number,
-      stack?: string
-    };
-    console.error(`[EMAIL] ❌ Failed to send email to ${mailOptions.to}: ${err.message}`);
-    console.error('[EMAIL] Error details:', {
-      error: err.message,
-      code: err.code,
-      command: err.command,
-      responseCode: err.responseCode,
-      response: err.response
-    });
-    console.error('[EMAIL] Stack trace:', err.stack);
-    
-    // For development, don't fail the application when emails don't send
-    if (ENV.NODE_ENV === 'development') {
-      console.log('[EMAIL] In development mode. Continuing despite email failure.');
-      return { 
-        messageId: 'error-dev-mode-continue', 
-        error: err.message,
-        accepted: [], 
-        rejected: [mailOptions.to]
+      
+      // Send the email
+      logger.info('[EMAIL] 📤 Sending email...');
+      const result = await transporter.sendMail(mailOptions);
+      logger.info(`[EMAIL] ✅ Email sent successfully (Message ID: ${result.messageId})`);
+      return result;
+    } catch (error) {
+      const err = error as Error & { 
+        code?: string; 
+        response?: string; 
+        command?: string; 
+        responseCode?: number;
+        stack?: string;
       };
+
+      logger.error(`[EMAIL] ❌ Attempt ${attempt} failed: ${err.message}`);
+      
+      if (attempt >= retries) {
+        logger.error('[EMAIL] ❌ All retry attempts exhausted');
+        
+        if (ENV.NODE_ENV === 'development') {
+          logger.info('[EMAIL] 🚨 In development mode. Email not sent, but continuing...');
+          return { 
+            messageId: `dev-simulated-${Date.now()}`, 
+            accepted: [], 
+            rejected: [mailOptions.to as string],
+            response: 'Email sending simulated in development mode'
+          };
+        }
+        
+        throw new Error(`Failed to send email after ${retries} attempts: ${err.message}`);
+      }
+      
+      // Wait before retrying (exponential backoff)
+      const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
+      logger.info(`[EMAIL] ⏳ Retrying in ${delay}ms...`);
+      await new Promise(resolve => setTimeout(resolve, delay));
+      
+      return attemptSend(attempt + 1);
     }
-    
-    // Re-throw the error to be handled by the caller
-    throw error;
-  }
+  };
+
+  return attemptSend(1);
 };
 
 // Common email template styles
