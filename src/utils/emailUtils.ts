@@ -104,27 +104,8 @@ export const sendEmail = async (
     console.log(`- Domain: learnrithm.com`);
     console.log(`- From: ${mailOptions.from}`);
     
-    // Create a new transporter with the correct settings to ensure ZeptoMail functions properly
-    const zeptoTransporter = nodemailer.createTransport({
-      host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
-      port: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10),
-      secure: parseInt(`${ENV.EMAIL_SMTP_PORT || "587"}`, 10) === 465,      auth: {
-        user: ENV.EMAIL_SMTP_USERNAME || "emailapikey",
-        pass: ENV.EMAIL_SMTP_PASSWORD || "",
-      },
-      name: "learnrithm.com", // Critical for ZeptoMail to identify your domain
-      // Don't set default from here as we already set it in mailOptions
-      // Add proper timeout values to prevent hanging in production
-      connectionTimeout: 10000, // 10 seconds connection timeout
-      greetingTimeout: 5000,   // 5 seconds for SMTP greeting
-      socketTimeout: 10000,    // 10 seconds socket timeout
-      tls: {
-        rejectUnauthorized: false, // Accept self-signed certs to avoid SSL issues in various environments
-      }
-    });
-    
-    // Attempt to send the email using our custom configured transporter
-    const result = await zeptoTransporter.sendMail(mailOptions);
+    // Use the pre-configured transporter from nodemailConfig
+    const result = await transporter.sendMail(mailOptions);
     console.log(`[EMAIL] ✅ Email sent successfully to ${mailOptions.to} (messageId: ${result.messageId})`);
     return result;
   } catch (error: unknown) {
