@@ -29,7 +29,10 @@ type User = {
 };
 
 // Skip email initialization in test environment
-type ProcessEnv = { NODE_ENV?: string };
+type ProcessEnv = { 
+  NODE_ENV?: string;
+  IS_BUILD?: string;
+};
 declare const process: { env: ProcessEnv } | undefined;
 
 const getNodeEnv = (): string => {
@@ -50,8 +53,13 @@ const getNodeEnv = (): string => {
 const nodeEnv = getNodeEnv();
 const isTestEnv = nodeEnv === 'test';
 
-// Verify email connectivity on startup
-if (!isTestEnv) {
+// Skip SMTP verification during build or if in test environment
+const shouldVerifySmtp = !isTestEnv && 
+  typeof process !== 'undefined' && 
+  process?.env?.NODE_ENV !== 'production';
+
+// Verify email connectivity on startup, but skip during build or in test env
+if (shouldVerifySmtp) {
   // Log ZeptoMail configuration on startup
   const formattedDate = format(new Date(), "yyyy-MM-dd HH:mm:ss");
   logger.info("EMAIL", `ZeptoMail SMTP Configuration:`);
