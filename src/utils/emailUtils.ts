@@ -404,12 +404,13 @@ const createEmailTemplate = (content: string) => `
     <body>
       <div class="container">
         <div class="header">
-          <img src="cid:logo.png" alt="Learnrithm AI Logo" class="logo">
+          <img src="https://backend.learnrithm.com/public/images/Full%20logo.png" alt="Learnrithm Logo" style="max-width: 200px; height: auto; margin: 0 auto 20px; display: block;">
         </div>
         <div class="content">
           ${content}
-        </div>        <div class="footer">
-          <p>© ${new Date().getFullYear()} Learnrithm AI. All rights reserved.</p>
+        </div>
+        <div class="footer">
+          <p>  ${new Date().getFullYear()} Learnrithm AI. All rights reserved.</p>
         </div>
       </div>
     </body>
@@ -455,13 +456,8 @@ export const sendResetPasswordEmail = async (
     </div>
   `;
 
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+  // Use hosted logo URL
+  const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
@@ -496,13 +492,8 @@ export const sendSuccessResetPasswordEmail = async (
     <p class="text">If you did not request this, please contact us immediately.</p>
   `;
 
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+  // Use hosted logo URL
+  const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
@@ -563,23 +554,8 @@ export const sendVerificationEmail = async (
       </div>
     `;
 
-    // Check if the image file exists to avoid errors
-    const logoPath = "public/images/Full logo.png";
+    // Using hosted logo URL
     const attachments: Attachment[] = [];
-      try {
-      if (fs.existsSync(logoPath)) {
-        attachments.push({
-          filename: "Full logo.png",
-          path: logoPath,
-          cid: "logo.png",
-        });
-      } else {
-        console.warn(`[VERIFICATION] Logo image not found at ${logoPath}, sending email without logo`);
-      }
-    } catch (err) {
-      const fsError = err as Error;
-      console.warn(`[VERIFICATION] Error checking for logo file: ${fsError.message || 'Unknown error'}`);
-    }
 
     const mailOptions: SendMailOptions = {
       from: '"Learnrithm AI" <noreply@learnrithm.com>',
@@ -644,13 +620,9 @@ export const sendRegisterEmail = async (user: User): Promise<void> => {
     </div>
   `;
 
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+  // Use hosted logo URL
+  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
+  const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
@@ -763,13 +735,9 @@ export const sendSocialChannelsInvitationEmail = async (user: User): Promise<voi
     </div>
   `;
 
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+  // Use hosted logo URL
+  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
+  const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
@@ -1160,13 +1128,8 @@ export const sendDynamicEmail = async (
 ): Promise<void> => {
   const { subject, body } = getEmailContent(event, user, paymentDetails);
 
-  const attachments = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+  // Using hosted logo URL
+  const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
@@ -1201,6 +1164,12 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   // Extract all available user information for personalization
   const { name, userType } = user;
   
+  // Validate that we have at least an email address
+  if (!user.email) {
+    logger.error(`Cannot send reengagement email: Missing email address`);
+    throw new Error("Cannot send reengagement email: Missing email address");
+  }
+  
   // Define personalized greeting based on time of day
   const hour = new Date().getHours();
   let timeBasedGreeting = "Hey";
@@ -1208,11 +1177,11 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   else if (hour < 18) timeBasedGreeting = "Good afternoon";
   else timeBasedGreeting = "Good evening";
   
-    // Create personalized message based on user type - focusing on personal wellbeing
+  // Customize message based on user type
   let userTypeMessage = "";
   if (userType) {
     if (userType.toLowerCase().includes("student")) {
-      userTypeMessage = `I know how challenging student life can be - balancing academics, personal life, and trying to stay healthy. I just wanted to make sure you're doing well. This time of year can be especially hectic with exams and assignments piling up.`;
+      userTypeMessage = `As someone in education, I know how tight budgets can be. That's why I'm genuinely curious if the pricing is what's holding you back from the Pro plan, or if there's something else I should know about.`;
     } else if (userType.toLowerCase().includes("professional")) {
       userTypeMessage = `I understand how overwhelming work life can get sometimes. Deadlines, meetings, and trying to maintain work-life balance isn't always easy. I just wanted to check in and see how you're doing with everything.`;
     } else if (userType.toLowerCase().includes("educator")) {
@@ -1223,7 +1192,8 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   } else {
     userTypeMessage = `We all go through busy periods in life where certain things take a back seat. I just wanted to reach out personally and see how you've been doing lately.`;
   }
-    // Customize subject based on time inactive - focusing on personal concern
+  
+  // Customize subject line
   let subject = "Just checking in – how are you doing?";
   if (daysSinceLogin > 30) {
     subject = "Reaching out – is everything alright?";
@@ -1232,50 +1202,48 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   }
   
   // Create personalized content with app link
-  const appUrl = `${ENV.CLIENT_URL}/dashboard`;  const content = `
+  const appUrl = `${ENV.CLIENT_URL}/dashboard`;  
+  const content = `
     <div class="minimalistic">
       <h1>Just Checking In</h1>
       
       <p>${timeBasedGreeting} ${name},</p>
       
-      <p>It's Peter here, founder of Learnrithm AI. I noticed it's been a while since you've been on the platform, and I wanted to reach out personally to see how you're doing.</p>
+      <p>It's Peter here – the founder of Learnrithm AI. I wanted to personally reach out since I noticed you created an account ${daysSinceLogin} days ago, and I'm genuinely curious about your experience so far.</p>
       
-      <p>This isn't an automated marketing email – I'm genuinely wondering how things are going in your life. It's been about ${daysSinceLogin} days since you last visited, which made me think maybe life has gotten busy or perhaps there's something else going on.</p>
+      <p>This isn't an automated marketing email – I'm truly interested in understanding if there's something specific that's keeping you from trying our Pro features.</p>
       
       <p>${userTypeMessage}</p>
       
-      <p>I'm reaching out primarily because:</p>
-      <ol>
-        <li><strong>I care about our users as people first</strong> – Before being users of our platform, you're a person with a life, challenges, and priorities. I sincerely hope you're doing well.</li>
-        <li><strong>I'm here to listen</strong> – If there's anything on your mind, whether it's related to Learnrithm or not, I'd love to hear from you. Sometimes it helps just to have someone to talk to.</li>
-      </ol>
+      <p>I'd be grateful to hear your thoughts on any of these:</p>
       
-      <p>Of course, if you've just been caught up with other priorities, that's completely understandable. Life has seasons, and learning tools like ours are here when you need them.</p>
+      <ul>
+        <li><strong>Is the pricing not right for your needs?</strong> If it's a financial constraint, please let me know. We're a small company, but I believe strongly in accessibility, and I'd love to work something out.</li>
+        
+        <li><strong>Are you missing features that would matter to you?</strong> I'd love to hear what would make the Pro plan more valuable from your perspective.</li>
+        
+        <li><strong>Did you encounter any issues or friction?</strong> Every piece of feedback helps us improve.</li>
+      </ul>
       
-      <div style="text-align: center; margin: 30px 0;">
-        <a href="${appUrl}" class="button">Visit Learnrithm AI</a>
-      </div>
+      <p>You can view our Pro plan features <a href="${appUrl}" style="color: #4A6FFF; text-decoration: underline;">here</a>, but honestly, I'm more interested in starting a conversation about your specific needs.</p>
       
-      <p>Most importantly, I want you to know that you can <em>always</em> reply directly to this email. It comes straight to me, and I read and personally respond to every message.</p>
+      <p>This email comes directly to my inbox – just hit reply and I'll personally read and respond to your message. Even a quick note would be incredibly helpful.</p>
       
-      <p>Whatever is happening in your life right now, I hope it's bringing you growth and fulfillment. And if it's challenging times you're facing, please know that you're not alone.</p>
-        <div class="signature">
+      <p>Thank you for being part of this journey.</p>
+      
+      <div class="signature">
         <p>With genuine care,</p>
         <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-        <p><small>P.S. This email comes from my personal address. If you reply, it will reach me directly. I'd truly appreciate hearing from you, even just a quick update on how you're doing.</small></p>
+        <p>Founder, Learnrithm AI</p>
+        <p><small>P.S. I really do read and respond to these emails personally. If you're having any issues or questions about the platform, I'm here to help.</small></p>
       </div>
     </div>
   `;
   
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    }
-  ];
-    const mailOptions: SendMailOptions = {
+  // Using hosted logo URL
+  const attachments: Attachment[] = [];
+  
+  const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
       ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
       : "peter@learnrithm.com",
@@ -1283,16 +1251,15 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
     subject,
     html: createEmailTemplate(content),
     attachments,
-    replyTo: "peter@Learnrithm.com", // Ensuring the exact email address as requested
+    replyTo: "peter@learnrithm.com", // Ensuring the exact email address as requested
   };
   
   try {
     const mailInfo = await sendEmail(mailOptions);
     logger.info(`Reengagement email sent to ${user.email} (inactive for ${daysSinceLogin} days)`);
     return mailInfo;
-  } catch (error: unknown) {
-    const err = error as Error;
-    logger.error(`Failed to send reengagement email to ${user.email}: ${err?.message}`);
+  } catch (error) {
+    logger.error(`Failed to send reengagement email to ${user.email}: ${error}`);
     throw error;
   }
 };
@@ -1383,14 +1350,9 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
     </div>
   `;
   
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    }
-  ];
-    
+  // Using hosted logo URL
+  const attachments: Attachment[] = [];
+  
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
       ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
@@ -1461,13 +1423,9 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
     </div>
   `;
 
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+  // Use hosted logo URL
+  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
+  const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
@@ -1537,13 +1495,9 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
     </div>
   `;
 
-  const attachments: Attachment[] = [
-    {
-      filename: "Full logo.png",
-      path: "public/images/Full logo.png",
-      cid: "logo.png",
-    },
-  ];
+  // Use hosted logo URL
+  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
+  const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
