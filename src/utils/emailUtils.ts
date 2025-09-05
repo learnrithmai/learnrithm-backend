@@ -28,9 +28,30 @@ type User = {
   method?: string;
 };
 
+// Skip email initialization in test environment
+type ProcessEnv = { NODE_ENV?: string };
+declare const process: { env: ProcessEnv } | undefined;
+
+const getNodeEnv = (): string => {
+  // Check process.env.NODE_ENV
+  if (typeof process !== 'undefined' && process?.env?.NODE_ENV) {
+    return process.env.NODE_ENV;
+  }
+  
+  // Check ENV.NODE_ENV
+  const envNodeEnv = (ENV as any).NODE_ENV;
+  if (envNodeEnv === 'development' || envNodeEnv === 'production' || envNodeEnv === 'test') {
+    return envNodeEnv;
+  }
+  
+  return 'development';
+};
+
+const nodeEnv = getNodeEnv();
+const isTestEnv = nodeEnv === 'test';
+
 // Verify email connectivity on startup
-// @ts-expect-error : test is not defined in process.env
-if (ENV.NODE_ENV !== "test") {
+if (!isTestEnv) {
   // Log ZeptoMail configuration on startup
   const formattedDate = format(new Date(), "yyyy-MM-dd HH:mm:ss");
   logger.info("EMAIL", `ZeptoMail SMTP Configuration:`);
@@ -47,15 +68,15 @@ if (ENV.NODE_ENV !== "test") {
         logger.info("EMAIL", `✅ Connected to email server at ${formattedDate}`);
       })
       .catch((err: Error) => {
-        logger.warning(
+        logger.error(
           "EMAIL",
           `⚠️ Unable to connect to email server at ${formattedDate}: ${err.message}`,
         );
       });
   } catch (err: unknown) {
-    logger.warning(
+    logger.error(
       "EMAIL",
-      `⚠️ Unable to verify email server at ${formattedDate}: ${(err as Error)?.message || "Unknown error"}`,
+      `⚠️ Unable to connect to email server at ${formattedDate}: ${(err as Error)?.message || "Unknown error"}`
     );
   }
 }
@@ -86,14 +107,32 @@ const resolveHost = async (hostname: string, maxRetries = 3): Promise<string> =>
 export const sendEmail = async (
   mailOptions: SendMailOptions,
   retries = 3
-): Promise<SentMessageInfo> => {  
-  if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
-    const errorMsg = 'SMTP credentials are not configured properly. Please check your environment variables.';
-    logger.error(`[EMAIL] ❌ ${errorMsg}`);
-    throw new Error(errorMsg);
+): Promise<SentMessageInfo | null> => {  
+  // Don't attempt to send emails in test environment
+  const isTestEnv = getNodeEnv() === 'test';
+
+  if (isTestEnv) {
+    logger.info('[EMAIL] Test environment - email sending disabled');
+    return {
+      messageId: `test-${Date.now()}`,
+      accepted: [],
+      rejected: [],
+      response: '250 2.0.0 Test mode - email not actually sent',
+      envelope: {
+        from: mailOptions.from as string || '',
+        to: Array.isArray(mailOptions.to) ? mailOptions.to : [mailOptions.to as string],
+      },
+      messageTime: Date.now(),
+      messageSize: 0,
+    };
   }
 
-  const attemptSend = async (attempt = 1): Promise<SentMessageInfo> => {
+  if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
+    logger.error('[EMAIL] ❌ SMTP credentials not configured - email sending disabled');
+    return null;
+  }
+
+  const attemptSend = async (attempt = 1): Promise<SentMessageInfo | null> => {
     try {
       logger.info(`[EMAIL] 🔍 Attempting to send email (attempt ${attempt}/${retries})`);
       logger.info(`[EMAIL] 📧 To: ${mailOptions.to}, Subject: ${mailOptions.subject}`);
@@ -103,16 +142,40 @@ export const sendEmail = async (
       
       // Resolve hostname before attempting to connect
       const host = ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com";
-      await resolveHost(host);
       
-      // Verify connection
+      try {
+        await resolveHost(host);
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        logger.error(`[EMAIL] ⚠️ DNS resolution failed: ${errorMessage}`);
+        if (attempt >= retries) throw error;
+      }
+      
+      // Verify connection with timeout
       logger.info('[EMAIL] 🔄 Verifying SMTP connection...');
-      await transporter.verify();
-      logger.info('[EMAIL] ✅ SMTP Connection verified');
+      try {
+        await Promise.race([
+          transporter.verify(),
+          new Promise((_, reject) => 
+            setTimeout(() => reject(new Error('SMTP verification timeout')), 10000)
+          )
+        ]);
+        logger.info('[EMAIL] ✅ SMTP Connection verified');
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        logger.error(`[EMAIL] ⚠️ SMTP verification failed: ${errorMessage}`);
+        if (attempt >= retries) throw error;
+      }
       
-      // Send the email
+      // Send the email with timeout
       logger.info('[EMAIL] 📤 Sending email...');
-      const result = await transporter.sendMail(mailOptions);
+      const result = await Promise.race([
+        transporter.sendMail(mailOptions),
+        new Promise<never>((_, reject) => 
+          setTimeout(() => reject(new Error('SMTP send timeout')), 30000)
+        )
+      ]);
+      
       logger.info(`[EMAIL] ✅ Email sent successfully (Message ID: ${result.messageId})`);
       return result;
     } catch (error) {
@@ -126,24 +189,39 @@ export const sendEmail = async (
 
       logger.error(`[EMAIL] ❌ Attempt ${attempt} failed: ${err.message}`);
       
+      // Don't retry on permanent errors
+      if (isPermanentError(err)) {
+        logger.error('[EMAIL] ⚠️ Permanent error detected, not retrying');
+        return null;
+      }
+      
       if (attempt >= retries) {
         logger.error('[EMAIL] ❌ All retry attempts exhausted');
         
-        if (ENV.NODE_ENV === 'development') {
-          logger.info('[EMAIL] 🚨 In development mode. Email not sent, but continuing...');
+        if (getNodeEnv() === 'development') {
+          logger.info('[EMAIL] 🚨 In non-production mode. Email not sent, but continuing...');
           return { 
-            messageId: `dev-simulated-${Date.now()}`, 
+            messageId: `simulated-${Date.now()}`, 
             accepted: [], 
             rejected: [mailOptions.to as string],
-            response: 'Email sending simulated in development mode'
+            response: 'Email sending simulated in non-production mode',
+            envelope: {
+              from: mailOptions.from as string || '',
+              to: Array.isArray(mailOptions.to) ? mailOptions.to : [mailOptions.to as string],
+            },
+            messageTime: Date.now(),
+            messageSize: 0,
           };
         }
         
-        throw new Error(`Failed to send email after ${retries} attempts: ${err.message}`);
+        return null; // Return null instead of throwing to prevent server crashes
       }
       
-      // Wait before retrying (exponential backoff)
-      const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
+      // Wait before retrying (exponential backoff with jitter)
+      const baseDelay = Math.min(1000 * Math.pow(2, attempt), 30000);
+      const jitter = Math.random() * 1000; // Add up to 1s jitter
+      const delay = Math.floor(baseDelay + jitter);
+      
       logger.info(`[EMAIL] ⏳ Retrying in ${delay}ms...`);
       await new Promise(resolve => setTimeout(resolve, delay));
       
@@ -151,8 +229,32 @@ export const sendEmail = async (
     }
   };
 
-  return attemptSend(1);
+  try {
+    return await attemptSend(1);
+  } catch (error) {
+    logger.error(`[EMAIL] ❌ Unhandled email error: ${(error as Error).message}`);
+    return null;
+  }
 };
+
+// Helper function to determine if an error is permanent
+function isPermanentError(error: Error): boolean {
+  const permanentErrorCodes = [
+    'EAUTH', // Authentication error
+    'EENVELOPE', // Envelope error
+    'EMESSAGE', // Message error
+    'EENVELOPE', // Envelope error
+    'ETIMEDOUT', // Connection timeout
+    'ECONNECTION', // Connection error
+    'EDNS' // DNS error
+  ];
+  
+  return permanentErrorCodes.some(code => 
+    error.message.includes(code) || 
+    (error as any).code === code ||
+    (error as any).responseCode === code
+  );
+}
 
 // Common email template styles
 const emailStyles = `

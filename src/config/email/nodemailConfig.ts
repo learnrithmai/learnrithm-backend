@@ -25,7 +25,11 @@ const logger = {
     },
     info: (message: string) => logger.info(`[SMTP] ${message}`),
     warn: (message: string) => logger.warn(`[SMTP] ${message}`),
-    error: (message: string) => logger.error(`[SMTP] ${message}`),
+    error: (message: string) => {
+      logger.error(`[SMTP] ${message}`);
+      // Don't throw, just log the error
+      return null;
+    },
     fatal: (message: string) => logger.error(`[SMTP FATAL] ${message}`),
     trace: (message: string) => {
       if (process.env.NODE_ENV !== 'production') {
