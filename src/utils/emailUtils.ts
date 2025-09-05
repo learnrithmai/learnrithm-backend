@@ -7,13 +7,13 @@ import { Attachment } from "nodemailer/lib/mailer";
 import { STANDARD_FROM_ADDRESS } from "@/config/email/emailConstants";
 import dns from 'dns';
 import { promisify } from 'util';
+import * as path from 'path';
+import * as fs from 'fs';
 
 // Promisify DNS lookup
 const lookup = promisify(dns.lookup);
 
-// Import fs with proper type checking
 declare const require: any;
-const fs = require('fs');
 
 type User = {
   name: string;
@@ -392,7 +392,28 @@ const emailStyles = `
 `;
 
 // Helper function to create email template
-const createEmailTemplate = (content: string) => `
+const createEmailTemplate = (content: string) => {
+  let logoDataUrl = '';
+  
+  try {
+    // Try to load the logo from the public directory
+    const logoPath = path.join(process.cwd(), 'public', 'images', 'Full logo.png');
+    if (fs.existsSync(logoPath)) {
+      const logoBuffer = fs.readFileSync(logoPath);
+      const base64Logo = logoBuffer.toString('base64');
+      const logoMimeType = 'image/png';
+      logoDataUrl = `data:${logoMimeType};base64,${base64Logo}`;
+    } else {
+      // Fallback to a placeholder if logo is not found
+      logger.warn('Logo file not found at path:', logoPath);
+      logoDataUrl = 'https://via.placeholder.com/200x50?text=Learnrithm+Logo';
+    }
+  } catch (error) {
+    logger.error('Error loading logo:', error);
+    logoDataUrl = 'https://via.placeholder.com/200x50?text=Learnrithm+Logo';
+  }
+
+  return `
   <!DOCTYPE html>
   <html>
     <head>
@@ -404,7 +425,7 @@ const createEmailTemplate = (content: string) => `
     <body>
       <div class="container">
         <div class="header">
-          <img src="https://backend.learnrithm.com/public/images/Full%20logo.png" alt="Learnrithm Logo" style="max-width: 200px; height: auto; margin: 0 auto 20px; display: block;">
+          <img src="${logoDataUrl}" alt="Learnrithm Logo" style="max-width: 200px; height: auto; margin: 0 auto 20px; display: block;">
         </div>
         <div class="content">
           ${content}
@@ -416,6 +437,7 @@ const createEmailTemplate = (content: string) => `
     </body>
   </html>
 `;
+}
 
 /**
  * Send reset password email
