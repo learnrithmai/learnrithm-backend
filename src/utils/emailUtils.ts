@@ -460,9 +460,7 @@ export const sendResetPasswordEmail = async (
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "support@learnrithm.com",
+    from: 'Learnrithm AI <noreply@learnrithm.com>',
     to: user.email,
     subject,
     html: createEmailTemplate(content),
@@ -496,9 +494,7 @@ export const sendSuccessResetPasswordEmail = async (
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "support@learnrithm.com",
+    from: 'Learnrithm AI <noreply@learnrithm.com>',
     to: user.email,
     subject,
     html: createEmailTemplate(content),
@@ -621,13 +617,12 @@ export const sendRegisterEmail = async (user: User): Promise<void> => {
   `;
 
   // Use hosted logo URL
+  // Use the correct path to the logo on the backend server
   const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "support@learnrithm.com",
+    from: 'Learnrithm AI <noreply@learnrithm.com>',
     to: user.email,
     subject,
     html: createEmailTemplate(content),
@@ -736,13 +731,12 @@ export const sendSocialChannelsInvitationEmail = async (user: User): Promise<voi
   `;
 
   // Use hosted logo URL
+  // Use the correct path to the logo on the backend server
   const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "support@learnrithm.com",
+    from: 'Learnrithm AI <noreply@learnrithm.com>',
     to: user.email,
     subject,
     html: createEmailTemplate(content),
@@ -1132,9 +1126,7 @@ export const sendDynamicEmail = async (
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "support@learnrithm.com",
+    from: 'Learnrithm AI <noreply@learnrithm.com>',
     to: user.email,
     subject,
     html: createEmailTemplate(body),
@@ -1424,6 +1416,7 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
   `;
 
   // Use hosted logo URL
+  // Use the correct path to the logo on the backend server
   const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 
@@ -1496,6 +1489,7 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
   `;
 
   // Use hosted logo URL
+  // Use the correct path to the logo on the backend server
   const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 

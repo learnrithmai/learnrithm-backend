@@ -79,44 +79,52 @@ const resolveWithRetry = async (hostname: string, maxRetries = 3): Promise<strin
   throw new Error(`Failed to resolve ${hostname} after ${maxRetries} attempts`);
 };
 
+// Parse port number safely
+const getSmtpPort = (): number => {
+  const port = ENV.EMAIL_SMTP_PORT;
+  if (!port) return 587; // Default port
+  const parsed = parseInt(String(port), 10);
+  return isNaN(parsed) ? 587 : parsed;
+};
+
 export const smtpConfig: ExtendedSMTPOptions = {
   // Connection settings with explicit values
   host: ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com",
-  port: 587, // ZeptoMail recommends port 587 for STARTTLS
-  secure: false, // Use STARTTLS
+  port: getSmtpPort(), // ZeptoMail recommends port 587 for STARTTLS
+  secure: false, // Use STARTTLS (false for port 587, true for 465)
   ignoreTLS: false, // Important: set to false to upgrade with STARTTLS
   requireTLS: true, // Force TLS
   
-  // Enhanced timeout settings
-  connectionTimeout: 40000,  // 40 seconds for initial connection
-  greetingTimeout: 15000,    // 15 seconds for greeting
-  socketTimeout: 45000,      // 45 seconds for socket operations
-  dnsTimeout: 15000,         // 15 seconds for DNS lookup
+  // Authentication - using environment variables
+  auth: {
+    user: ENV.EMAIL_SMTP_USERNAME || 'emailapikey',
+    pass: ENV.EMAIL_SMTP_PASSWORD || ''
+  },
+  
+  // TLS configuration
+  tls: {
+    rejectUnauthorized: true, // Verify the server certificate
+    minVersion: "TLSv1.2"    // Minimum TLS version
+  },
+  
+  // Sender information
+  from: 'Learnrithm AI <noreply@learnrithm.com>',
+  name: "learnrithm.com",
+  
+  // Timeout settings (in milliseconds)
+  connectionTimeout: 40000,  // Initial connection timeout
+  greetingTimeout: 15000,    // SMTP greeting timeout
+  socketTimeout: 45000,      // Socket timeout for operations
+  dnsTimeout: 15000,        // DNS lookup timeout
   
   // Retry configuration
-  maxRetries: 3,            // Number of retries per message
-  retryDelay: 2000,         // 2 seconds initial delay between retries
+  maxRetries: 3,            // Maximum number of retries
+  retryDelay: 2000,         // Delay between retries (ms)
   
-  // Authentication - these MUST be set in environment variables
-  auth: {
-    user: ENV.EMAIL_SMTP_USERNAME,
-    pass: ENV.EMAIL_SMTP_PASSWORD,
-  },
-  
-  // Connection identification
-  name: "learnrithm.com",
-  from: '\"Learnrithm AI\" <noreply@learnrithm.com>',
-  
-  // TLS/SSL settings
-  tls: {
-    rejectUnauthorized: false, // Accept self-signed certs
-    minVersion: "TLSv1.2",
-  },
-  
-  // Connection pooling configuration
-  pool: true,
-  maxConnections: 3,
-  maxMessages: 100,
+  // Connection pooling
+  pool: true,               // Use connection pooling
+  maxConnections: 3,        // Maximum number of connections in pool
+  maxMessages: 100,         // Maximum messages per connection
   
   // Debugging and logging
   debug: process.env.NODE_ENV !== 'production',
