@@ -40,6 +40,17 @@ const app: Application = express();
 // Trust Proxy for Proxies (Heroku, Render.com, Docker behind Nginx, etc)
 app.set("trust proxy", true);
 
+// Serve static files from the public directory
+app.use(express.static(path.join(__dirname, '..', 'public'), {
+  maxAge: '1y', // Cache static assets for 1 year
+  setHeaders: (res, path) => {
+    // Set proper cache headers for images
+    if (path.endsWith('.png') || path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.gif')) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000');
+    }
+  }
+}));
+
 // Set security HTTP headers
 app.use(helmet(helmetOptions));
 
