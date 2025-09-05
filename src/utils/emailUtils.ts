@@ -28,65 +28,65 @@ type User = {
   method?: string;
 };
 
-// Skip email initialization in test environment
-type ProcessEnv = { 
-  NODE_ENV?: string;
-  IS_BUILD?: string;
-};
-declare const process: { env: ProcessEnv } | undefined;
-
+// Get environment configuration
 const getNodeEnv = (): string => {
-  // Check process.env.NODE_ENV
+  // Check process.env.NODE_ENV first
   if (typeof process !== 'undefined' && process?.env?.NODE_ENV) {
     return process.env.NODE_ENV;
   }
   
-  // Check ENV.NODE_ENV
+  // Fall back to ENV.NODE_ENV
   const envNodeEnv = (ENV as any).NODE_ENV;
   if (envNodeEnv === 'development' || envNodeEnv === 'production' || envNodeEnv === 'test') {
     return envNodeEnv;
   }
   
+  // Default to development if nothing else is set
   return 'development';
 };
 
 const nodeEnv = getNodeEnv();
 const isTestEnv = nodeEnv === 'test';
 
-// Skip SMTP verification during build or if in test environment
-const shouldVerifySmtp = !isTestEnv && 
-  typeof process !== 'undefined' && 
-  process?.env?.NODE_ENV !== 'production';
+// Always verify SMTP in non-test environments, including production
+const shouldVerifySmtp = !isTestEnv;
 
-// Verify email connectivity on startup, but skip during build or in test env
+// Verify email connectivity on startup in all non-test environments
 if (shouldVerifySmtp) {
-  // Log ZeptoMail configuration on startup
   const formattedDate = format(new Date(), "yyyy-MM-dd HH:mm:ss");
-  logger.info("EMAIL", `ZeptoMail SMTP Configuration:`);
+  
+  // Log ZeptoMail configuration on startup
+  logger.info("EMAIL", `=== Email Service Initialization (${nodeEnv.toUpperCase()}) ===`);
+  logger.info("EMAIL", `SMTP Configuration:`);
   logger.info("EMAIL", `- Host: ${ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com"}`);
   logger.info("EMAIL", `- Port: ${ENV.EMAIL_SMTP_PORT || "587"}`);
   logger.info("EMAIL", `- Username: ${ENV.EMAIL_SMTP_USERNAME || "emailapikey"}`);
-  logger.info("EMAIL", `- Password: ${ENV.EMAIL_SMTP_PASSWORD ? "Configured" : "MISSING"}`);
+  logger.info("EMAIL", `- Password: ${ENV.EMAIL_SMTP_PASSWORD ? "[CONFIGURED]" : "[MISSING - EMAILS WILL FAIL]"}`);
   logger.info("EMAIL", `- Domain: learnrithm.com`);
   
-  try {
-    // Verify connectivity but don't actually attempt to send anything
-    transporter.verify()
-      .then(() => {
-        logger.info("EMAIL", `✅ Connected to email server at ${formattedDate}`);
-      })
-      .catch((err: Error) => {
-        logger.error(
-          "EMAIL",
-          `⚠️ Unable to connect to email server at ${formattedDate}: ${err.message}`,
-        );
-      });
-  } catch (err: unknown) {
-    logger.error(
-      "EMAIL",
-      `⚠️ Unable to connect to email server at ${formattedDate}: ${(err as Error)?.message || "Unknown error"}`
-    );
-  }
+  // Verify SMTP connection
+  const verifySMTP = async () => {
+    try {
+      await transporter.verify();
+      logger.info("EMAIL", `✅ Successfully connected to email server at ${formattedDate}`);
+      return true;
+    } catch (err) {
+      const error = err as Error;
+      logger.error(
+        "EMAIL",
+        `❌ Failed to connect to email server at ${formattedDate}: ${error.message || 'Unknown error'}`,
+        { error: error.stack }
+      );
+      return false;
+    }
+  };
+
+  // Run verification immediately and log result
+  verifySMTP().then(success => {
+    if (!success) {
+      logger.warn("EMAIL", "Email service is not properly configured. Email sending will fail!");
+    }
+  });
 }
 
 /**
@@ -116,9 +116,11 @@ export const sendEmail = async (
   mailOptions: SendMailOptions,
   retries = 3
 ): Promise<SentMessageInfo | null> => {  
-  // Don't attempt to send emails in test environment
-  const isTestEnv = getNodeEnv() === 'test';
+  const env = getNodeEnv();
+  const isTestEnv = env === 'test';
+  const isDevEnv = env === 'development';
 
+  // Don't attempt to send real emails in test environment
   if (isTestEnv) {
     logger.info('[EMAIL] Test environment - email sending disabled');
     return {
@@ -135,9 +137,26 @@ export const sendEmail = async (
     };
   }
 
+  // Check SMTP configuration
   if (!ENV.EMAIL_SMTP_USERNAME || !ENV.EMAIL_SMTP_PASSWORD) {
-    logger.error('[EMAIL] ❌ SMTP credentials not configured - email sending disabled');
-    return null;
+    const errorMsg = '❌ SMTP credentials not configured - email sending disabled';
+    logger.error(`[EMAIL] ${errorMsg}`);
+    if (isDevEnv) {
+      logger.warn('[EMAIL] Running in development mode without SMTP config - simulating success');
+      return {
+        messageId: `simulated-${Date.now()}`,
+        accepted: Array.isArray(mailOptions.to) ? mailOptions.to : [mailOptions.to as string],
+        rejected: [],
+        response: '250 2.0.0 Development mode - email not actually sent',
+        envelope: {
+          from: mailOptions.from as string || STANDARD_FROM_ADDRESS,
+          to: Array.isArray(mailOptions.to) ? mailOptions.to : [mailOptions.to as string],
+        },
+        messageTime: Date.now(),
+        messageSize: 0,
+      };
+    }
+    throw new Error('SMTP credentials not configured');
   }
 
   const attemptSend = async (attempt = 1): Promise<SentMessageInfo | null> => {
@@ -206,15 +225,15 @@ export const sendEmail = async (
       if (attempt >= retries) {
         logger.error('[EMAIL] ❌ All retry attempts exhausted');
         
-        if (getNodeEnv() === 'development') {
-          logger.info('[EMAIL] 🚨 In non-production mode. Email not sent, but continuing...');
+        if (isDevEnv) {
+          logger.warn('[EMAIL] 🚨 In development mode - simulating successful email delivery');
           return { 
             messageId: `simulated-${Date.now()}`, 
-            accepted: [], 
-            rejected: [mailOptions.to as string],
-            response: 'Email sending simulated in non-production mode',
+            accepted: Array.isArray(mailOptions.to) ? mailOptions.to : [mailOptions.to as string],
+            rejected: [],
+            response: '250 2.0.0 Development mode - email not actually sent',
             envelope: {
-              from: mailOptions.from as string || '',
+              from: mailOptions.from as string || STANDARD_FROM_ADDRESS,
               to: Array.isArray(mailOptions.to) ? mailOptions.to : [mailOptions.to as string],
             },
             messageTime: Date.now(),
@@ -222,7 +241,8 @@ export const sendEmail = async (
           };
         }
         
-        return null; // Return null instead of throwing to prevent server crashes
+        // In production, throw the error to be handled by the application
+        throw new Error(`Failed to send email after ${retries} attempts: ${err.message}`);
       }
       
       // Wait before retrying (exponential backoff with jitter)

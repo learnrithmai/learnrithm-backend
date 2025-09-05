@@ -1,10 +1,11 @@
 import chalk from "chalk";
 
-type LogFunction = (title: string, msg?: string) => void;
+type LogFunction = (title: string, msg?: any, ...args: any[]) => void;
 
 interface Logger {
   error: LogFunction;
   warning: LogFunction;
+  warn: LogFunction;
   success: LogFunction;
   info: LogFunction;
   debug: LogFunction;
@@ -22,6 +23,7 @@ interface Logger {
  * logger.error('Error Title', 'Error Message');
  * logger.warning('Warning Title', 'Warning Message');
  * logger.success('Success Title', 'Success Message');
+ * logger.warn('Warning Title', 'Warning Message');
  * ...
  */
 
@@ -32,6 +34,11 @@ const logger: Logger = {
         chalk.bold.underline.red(msg || title),
     ),
   warning: (title, msg) =>
+    console.log(
+      (msg ? chalk.bgYellowBright(title) + " " : "") +
+        chalk.keyword("orange")(msg || title),
+    ),
+  warn: (title, msg) =>
     console.log(
       (msg ? chalk.bgYellowBright(title) + " " : "") +
         chalk.keyword("orange")(msg || title),
