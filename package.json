@@ -12,7 +12,7 @@
   },
   "scripts": {
     "dev": "tsx watch --env-file \".env.development.local\" src/server.ts",
-    "build": "npm install && npm run clean && NODE_ENV=production npx tsup src",
+    "build": "npm install --production=false && npm run clean && NODE_ENV=production npx tsup src",
     "start": "node dist/server.js",
     "start:watch": "tsx watch --env-file .env dist/server.js",
     "start:debug": "node modified-server.js",
@@ -31,7 +31,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx}\"",
     "lint-stages": "npm run lint && npm run type-check && npm run format",
     "prepare": "git rev-parse --is-inside-work-tree 2>/dev/null && husky install || echo 'Skipping husky install (not a git repo)'",
-    "clean": "rimraf dist",
+    "clean": "rm -rf dist || true",
     "dev:prisma:db": "dotenv -e .env.development.local -- prisma db push",
     "dev:prisma:studio": "dotenv -e .env.development.local -- prisma studio",
     "dev:prisma:reset": "dotenv -e .env.development.local -- prisma migrate reset",
