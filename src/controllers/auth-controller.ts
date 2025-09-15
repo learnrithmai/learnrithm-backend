@@ -131,9 +131,18 @@ export const registerUser = asyncWrapper(
           }
         }
 
+        // Update the lastLogin timestamp
+        await tx.user.update({
+          where: { id: createdUser.id },
+          data: { lastLogin: new Date() }
+        });
+
         const tokens = await generateAuthTokens(toUserInterface(createdUser));
         return { createdUser, tokens };
-      }); const { createdUser, tokens } = result;      // Build the client user object first, before any email sending
+      }); 
+      
+      const { createdUser, tokens } = result;
+      // Build the client user object first, before any email sending
       // This ensures the client doesn't hang waiting for emails to be sent
       const clientUser: ClientUserCookieSchemaType = {
         user: {
@@ -148,8 +157,9 @@ export const registerUser = asyncWrapper(
 
       // IMPORTANT: Send the response FIRST, before attempting any email sending
       // This ensures the client doesn't hang waiting for emails to be sent
+      // We return the same response format as login for consistency
       res.status(201).json({
-        success: `User ${createdUser.email} created successfully!`,
+        success: `User ${createdUser.email} created and logged in successfully!`,
         userData: clientUser,
       });
 
