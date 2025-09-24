@@ -28,6 +28,7 @@ import {
 } from "./config/logging/morganConfig";
 import { initInactiveUserEmailScheduler } from "./services/scheduler/inactiveUserEmailService";
 import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscriptionFollowUpService";
+import { startReconciliationJob } from "./jobs/reconcile";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
@@ -205,6 +206,8 @@ app.get("/status", (req: Request, res: Response) => {
 });
 
 // API routes
+import polarWebhooksRoutes from "@routes/polar-webhooks";
+app.use("/webhooks", polarWebhooksRoutes);
 app.use("/api/v2", apiV2Routes);
 
 // Handle 404 - must be after all other routes
@@ -279,6 +282,15 @@ async function startServer() {
     initParentSubscriptionReminderScheduler();
     initAnalyticsSystem();
     initPartnerServices();
+
+    // Initialize subscription reconciliation job
+    startReconciliationJob();
+
+    // Initialize Polar webhook worker (only in production or when Redis is available)
+    if (ENV.REDIS_URL) {
+      await import('./worker/processor.js');
+      logger.info('Polar webhook worker initialized');
+    }
   } catch (error) {
     logger.error("Failed to connect to the database", error as string);
     process.exit(1);

@@ -507,6 +507,25 @@ model SubscriptionInvoice {
   subscriptionEndAt    String
 }
 
+model PaymentEvent {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  providerId  String   @unique // Polar event ID for idempotency
+  eventType   String   // Event type from webhook (e.g., "checkout.updated", "subscription.created")
+  payload     Json     // Full webhook payload
+  processed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Checkout {
+  id        String   @id @map("_id") // Polar checkout ID
+  userId    String   // User who initiated checkout
+  status    String   // Polar checkout status
+  url       String?  // Checkout URL
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model Question {
   id String @id @default(auto()) @map("_id") @db.ObjectId
 }
