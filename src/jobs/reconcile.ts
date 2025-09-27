@@ -14,6 +14,7 @@ interface PolarSubscription {
     customer_id: string;
 }
 
+
 interface PolarSubscriptionResponse {
     data: PolarSubscription;
 }
