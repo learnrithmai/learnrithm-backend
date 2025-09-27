@@ -36,13 +36,16 @@ import fs from "fs";
 
 dotenv.config();
 
+// Use process.cwd() for the project root directory
+const projectRoot = process.cwd();
+
 const app: Application = express();
 
 // Trust Proxy for Proxies (Heroku, Render.com, Docker behind Nginx, etc)
 app.set("trust proxy", true);
 
 // Serve static files from the public directory
-app.use(express.static(path.join(__dirname, '..', 'public'), {
+app.use(express.static(path.join(projectRoot, 'public'), {
   maxAge: '1y', // Cache static assets for 1 year
   setHeaders: (res, path) => {
     // Set proper cache headers for images
@@ -110,8 +113,8 @@ app.use(attachMetadata);
 app.use(compression());
 
 // Log static file directories for troubleshooting
-const publicDirPath = join(__dirname, "public");
-const publicStaticDirPath = path.join(__dirname, "../public/static");
+const publicDirPath = join(projectRoot, "public");
+const publicStaticDirPath = path.join(projectRoot, "public/static");
 
 console.log(`[STATIC] Checking static file directories:`);
 console.log(
@@ -134,8 +137,8 @@ if (fs.existsSync(publicDirPath)) {
 }
 
 // Add fallback static paths that will be used in production
-app.use(express.static(path.join(__dirname, "public")));
-app.use(express.static(path.join(__dirname, "../public")));
+app.use(express.static(path.join(projectRoot, "public")));
+app.use(express.static(path.join(projectRoot, "public")));
 
 // Disable "x-powered-by Express" in the request header
 app.disable("x-powered-by");
@@ -152,7 +155,7 @@ app.use((req, res, next) => {
 
 // Default route - serve the HTML page with the image and text
 app.get("/", (req: Request, res: Response) => {
-  const indexPath = path.join(__dirname, "../public/static/index.html");
+  const indexPath = path.join(projectRoot, "public/static/index.html");
 
   console.log(`[ROOT] Attempting to serve index.html from: ${indexPath}`);
   console.log(`[ROOT] File exists: ${fs.existsSync(indexPath)}`);
@@ -162,9 +165,9 @@ app.get("/", (req: Request, res: Response) => {
   } else {
     // Try alternate paths
     const altPaths = [
-      path.join(__dirname, "public/static/index.html"),
-      path.join(__dirname, "../public/index.html"),
-      path.join(__dirname, "public/index.html"),
+      path.join(projectRoot, "public/static/index.html"),
+      path.join(projectRoot, "public/index.html"),
+      path.join(projectRoot, "public/index.html"),
     ];
 
     for (const altPath of altPaths) {
@@ -242,16 +245,16 @@ async function startServer() {
     console.log(`[SERVER] - Environment: ${process.env.NODE_ENV}`);
     console.log(`[SERVER] - Port: ${port}`);
     console.log(
-      `[SERVER] - Static files path: ${path.join(__dirname, "../public/static")}`
+      `[SERVER] - Static files path: ${path.join(projectRoot, "public/static")}`
     );
     console.log(
       `[SERVER] - Public directory exists: ${fs.existsSync(
-        path.join(__dirname, "../public")
+        path.join(projectRoot, "public")
       )}`
     );
 
     // Check specific required files for the root route
-    const indexHtmlPath = path.join(__dirname, "../public/static/index.html");
+    const indexHtmlPath = path.join(projectRoot, "public/static/index.html");
     const indexHtmlExists = fs.existsSync(indexHtmlPath);
     console.log(
       `[SERVER] - index.html exists at ${indexHtmlPath}: ${indexHtmlExists}`
