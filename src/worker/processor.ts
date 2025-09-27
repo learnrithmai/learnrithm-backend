@@ -2,6 +2,7 @@ import { Worker, Job } from 'bullmq';
 import { connection, PolarJobData } from '@/lib/queue';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
+import { ENV } from '@/validations/envSchema';
 
 /**
  * Polar webhook payload interface
@@ -177,25 +178,47 @@ async function handleOrderCreated(payload: PolarWebhookPayload): Promise<void> {
     log.info(`Order ${orderId} created with amount ${amount} ${currency}`);
 }
 
-// Create and start the worker
+// Create and start the worker with enhanced configuration
 const worker = new Worker('polar-events', processPolarEvent, {
     connection,
-    concurrency: 5, // Process up to 5 jobs concurrently
+    concurrency: ENV.NODE_ENV === 'production' ? 10 : 5, // More concurrent jobs in production
 });
 
-// Worker event handlers
+// Worker event handlers with enhanced logging
 worker.on('completed', (job) => {
-    log.info(`Job ${job.id} completed successfully`);
+    log.info(`✅ Job ${job.id} completed successfully in ${Date.now() - job.processedOn!}ms`);
 });
 
 worker.on('failed', (job, err) => {
-    log.error(`Job ${job?.id} failed with error:`, err);
+    log.error(`❌ Job ${job?.id} failed after ${job?.attemptsMade}/${job?.opts.attempts} attempts:`, err);
+
+    // Log additional context for debugging
+    if (job?.data) {
+        log.error(`Failed job data:`, JSON.stringify(job.data, null, 2));
+    }
 });
 
 worker.on('error', (err) => {
-    log.error('Worker error:', err);
+    log.error('🔥 Worker error:', err);
 });
 
-log.info('Polar webhook worker started');
+worker.on('stalled', (jobId) => {
+    log.warn(`⏰ Job ${jobId} stalled`);
+});
+
+// Graceful shutdown handling
+process.on('SIGTERM', async () => {
+    log.info('🔄 Gracefully shutting down worker...');
+    await worker.close();
+    process.exit(0);
+});
+
+process.on('SIGINT', async () => {
+    log.info('🔄 Gracefully shutting down worker...');
+    await worker.close();
+    process.exit(0);
+});
+
+log.info('🚀 Polar webhook worker started with enhanced monitoring');
 
 export default worker;
