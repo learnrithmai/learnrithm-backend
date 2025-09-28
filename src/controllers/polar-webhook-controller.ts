@@ -82,7 +82,8 @@ export async function polarWebhookHandler(
         });
 
     } catch (error) {
-        log.error('Error processing Polar webhook:', error);
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+        log.error('Error processing Polar webhook:', errorMessage);
 
         // Return 500 to let Polar know something went wrong and retry
         res.status(500).json({
@@ -119,7 +120,8 @@ export async function getWebhookStatus(
         });
 
     } catch (error) {
-        log.error('Error getting webhook status:', error);
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+        log.error('Error getting webhook status:', errorMessage);
         res.status(500).json({ error: 'Internal server error' });
     }
 }

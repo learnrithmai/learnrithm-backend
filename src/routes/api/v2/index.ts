@@ -14,6 +14,7 @@ import testRouter from "./test";
 import notificationRouter from "./notification";
 import emailTestRouter from "./email-test";
 import analyticsRouter from "./analytics";
+import adminRouter from "./admin";
 
 const router = Router();
 
@@ -34,6 +35,7 @@ router.use("/auth", authRouter);
 //* ---------- Protected routes ------------
 router.use("/user", user);
 router.use("/admin/notifications", notificationRouter);
+router.use("/admin", adminRouter);
 router.use("/analytics", analyticsRouter);
 
 // Test routes (only accessible in development)

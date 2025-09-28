@@ -4,23 +4,36 @@ import { ENV } from '@/validations/envSchema';
 import log from '@/utils/chalkLogger';
 
 // Redis connection configuration
-const redisConfig = {
-    host: ENV.REDIS_URL ? new URL(ENV.REDIS_URL).hostname : 'localhost',
-    port: ENV.REDIS_URL ? parseInt(new URL(ENV.REDIS_URL).port) || 6379 : 6379,
-    password: ENV.REDIS_URL ? new URL(ENV.REDIS_URL).password : undefined,
-    maxRetriesPerRequest: 3,
-    retryDelayOnFailover: 100,
-    lazyConnect: true,
-    // Production optimizations
-    keepAlive: 30000,
-    connectTimeout: 10000,
-    commandTimeout: 5000,
+const redisConfig = ENV.REDIS_URL ? {
+    // Parse Upstash URL properly
+    host: new URL(ENV.REDIS_URL).hostname,
+    port: parseInt(new URL(ENV.REDIS_URL).port) || 6379,
+    password: new URL(ENV.REDIS_URL).password,
+    username: new URL(ENV.REDIS_URL).username || 'default',
+    tls: ENV.REDIS_URL.startsWith('rediss://') ? {} : undefined, // Enable TLS for rediss://
+    maxRetriesPerRequest: null, // REQUIRED for BullMQ
+    lazyConnect: false, // Connect immediately
+    // More stable connection settings for Upstash
+    keepAlive: 60000, // Keep connections alive longer
+    connectTimeout: 20000, // Longer timeout for initial connection
+    commandTimeout: 10000,
     // Connection pool settings
     family: 4, // Use IPv4
+    enableReadyCheck: true,
+    // Prevent unnecessary reconnections
+    retryDelayOnFailover: 500,
+    enableOfflineQueue: false,
+} : {
+    // Local Redis fallback
+    host: 'localhost',
+    port: 6379,
+    maxRetriesPerRequest: null,
+    lazyConnect: false,
 };
 
 // Create Redis connection
 export const connection = new IORedis(redisConfig);
+export const redisClient = connection; // Export for health checks
 
 // Queue configuration
 const queueOptions = {
@@ -49,11 +62,23 @@ export interface PolarJobData {
 
 // Queue health check
 connection.on('connect', () => {
-    log.info('Redis connected successfully for BullMQ');
+    log.redis('Redis Connection', 'Connected successfully for BullMQ');
+});
+
+connection.on('ready', () => {
+    log.redis('Redis Ready', 'Connection ready for BullMQ operations');
 });
 
 connection.on('error', (error) => {
-    log.error('Redis connection error:', error);
+    log.error('Redis Error', error.message);
+});
+
+connection.on('close', () => {
+    log.warning('Redis Disconnected', 'Connection closed - attempting reconnection');
+});
+
+connection.on('reconnecting', () => {
+    log.redis('Redis Reconnecting', 'Attempting to restore connection');
 });
 
 // Queue management functions

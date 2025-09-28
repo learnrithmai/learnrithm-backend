@@ -26,7 +26,7 @@ interface PolarWebhookPayload {
 async function processPolarEvent(job: Job<PolarJobData>): Promise<void> {
     const { providerId, eventType } = job.data;
 
-    log.info(`Processing job ${job.id} for event ${providerId} (${eventType})`);
+    log.webhook(`Processing Job ${job.id}`, `Event: ${providerId} (${eventType})`);
 
     try {
         // Fetch the PaymentEvent from database
@@ -81,7 +81,7 @@ async function processPolarEvent(job: Job<PolarJobData>): Promise<void> {
         log.info(`Successfully processed event ${providerId}`);
 
     } catch (error) {
-        log.error(`Error processing event ${providerId}:`, error);
+        log.error(`Processing Error for ${providerId}`, error instanceof Error ? error.message : String(error));
         throw error; // Re-throw to trigger BullMQ retry
     }
 }
@@ -219,6 +219,6 @@ process.on('SIGINT', async () => {
     process.exit(0);
 });
 
-log.info('🚀 Polar webhook worker started with enhanced monitoring');
+log.service('Polar Webhook Worker', 'Started with enhanced monitoring \ud83d\ude80');
 
 export default worker;

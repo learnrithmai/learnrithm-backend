@@ -1,5 +1,5 @@
 import { initAnalyticsReportScheduler } from './analyticsReportScheduler';
-import { pinoLog as logger } from '../../config/logging/pinoConfig';
+import logger from '../../utils/chalkLogger';
 
 /**
  * Initialize the analytics reporting system
@@ -9,9 +9,9 @@ export function initAnalyticsSystem(): void {
   try {
     // Start the scheduler for daily, weekly, and monthly reports
     initAnalyticsReportScheduler();
-    logger.info('Analytics reporting system initialized successfully');
+    logger.service('Analytics System', 'Reporting system initialized successfully ✓');
   } catch (error) {
-    logger.error(`Failed to initialize analytics system: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    logger.error('Analytics System', error instanceof Error ? error.message : 'Failed to initialize analytics system');
     // We don't want to crash the server if analytics fails to initialize
     // Just log the error and continue
   }
