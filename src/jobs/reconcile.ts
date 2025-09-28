@@ -64,7 +64,7 @@ class ReconciliationService {
                 }
                 log.error(`Polar API error for subscription ${subscriptionId}:`, error.response?.data);
             } else {
-                log.error(`Unknown error fetching subscription ${subscriptionId}:`, error);
+                log.error(`Unknown error fetching subscription ${subscriptionId}:`, String(error));
             }
             return null;
         }
@@ -113,7 +113,7 @@ class ReconciliationService {
 
             log.info(`Updated subscription ${subscriptionId}: status=${mappedStatus}, renews_at=${polarSubscription.current_period_end}`);
         } catch (error) {
-            log.error(`Failed to update subscription ${subscriptionId}:`, error);
+            log.error(`Failed to update subscription ${subscriptionId}:`, String(error));
         }
     }
 
@@ -159,14 +159,14 @@ class ReconciliationService {
                     // Add small delay to avoid rate limiting
                     await new Promise(resolve => setTimeout(resolve, 100));
                 } catch (error) {
-                    log.error(`Error reconciling subscription ${subscription.id}:`, error);
+                    log.error(`Error reconciling subscription ${subscription.id}:`, String(error));
                     errorCount++;
                 }
             }
 
             log.info(`Reconciliation completed: ${successCount} successful, ${errorCount} errors`);
         } catch (error) {
-            log.error("Error during subscription reconciliation:", error);
+            log.error("Error during subscription reconciliation:", String(error));
         }
     }
 }

@@ -18,7 +18,6 @@ interface Logger {
   startup: LogFunction;
   service: LogFunction;
   system: LogFunction;
-  redis: LogFunction;
   webhook: LogFunction;
 }
 
@@ -74,7 +73,6 @@ const formatMessage = (msg: LogMessage): string => {
  * @example
  * logger.error('Database Connection', 'Connection failed');
  * logger.success('Server Startup', 'Server listening on port 5000');
- * logger.info('Redis', 'Connection established');
  */
 
 const logger: Logger = {
@@ -149,13 +147,6 @@ const logger: Logger = {
     const time = timestamp();
     const badge = chalk.bgWhite.black.bold(' SYSTEM ');
     const message = msg !== undefined ? `${time} ${badge} ${chalk.white(title)} ${chalk.gray(formatMessage(msg))}` : `${time} ${badge} ${chalk.gray(formatMessage(title))}`;
-    console.log(message, ...args);
-  },
-
-  redis: (title, msg, ...args) => {
-    const time = timestamp();
-    const badge = chalk.bgRed.white.bold(' REDIS ');
-    const message = msg !== undefined ? `${time} ${badge} ${chalk.white(title)} ${chalk.red(formatMessage(msg))}` : `${time} ${badge} ${chalk.red(formatMessage(title))}`;
     console.log(message, ...args);
   },
 
