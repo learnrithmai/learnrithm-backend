@@ -8,25 +8,42 @@ import net from 'net';
 
 // Logger implementation
 const logger = {
-  debug: (message: string, ...args: any[]) => console.debug(`[DEBUG] ${message}`, ...args),
+  debug: (message: string, ...args: any[]) => {
+    // Only log in development and only if message is meaningful
+    if (process.env.NODE_ENV === 'development' && message && message !== '[object Object]') {
+      console.debug(`[DEBUG] ${message}`, ...args);
+    }
+  },
   info: (message: string, ...args: any[]) => console.info(`[INFO] ${message}`, ...args),
   warn: (message: string, ...args: any[]) => console.warn(`[WARN] ${message}`, ...args),
   error: (message: string, ...args: any[]) => console.error(`[ERROR] ${message}`, ...args),
-  
+
   // Nodemailer logger implementation
   mailLogger: {
     level: (level: string) => {
       // Set log level if needed
     },
     debug: (message: string) => {
-      if (process.env.NODE_ENV !== 'production') {
+      // Suppress debug messages entirely as they're mostly noise
+      if (process.env.NODE_ENV !== 'production' && message && typeof message === 'string' && message !== '[object Object]' && !message.includes('[object Object]')) {
         logger.debug(`[SMTP] ${message}`);
       }
     },
-    info: (message: string) => logger.info(`[SMTP] ${message}`),
-    warn: (message: string) => logger.warn(`[SMTP] ${message}`),
+    info: (message: string) => {
+      // Only log meaningful info messages
+      if (message && typeof message === 'string' && message !== '[object Object]' && !message.includes('[object Object]')) {
+        logger.info(`[SMTP] ${message}`);
+      }
+    },
+    warn: (message: string) => {
+      if (message && typeof message === 'string' && message !== '[object Object]') {
+        logger.warn(`[SMTP] ${message}`);
+      }
+    },
     error: (message: string) => {
-      logger.error(`[SMTP] ${message}`);
+      if (message && typeof message === 'string' && message !== '[object Object]') {
+        logger.error(`[SMTP] ${message}`);
+      }
       // Don't throw, just log the error
       return null;
     },
@@ -66,7 +83,7 @@ type ExtendedSMTPOptions = SMTPTransport.Options & {
 // Enhanced DNS resolution with retry and cache
 const resolveWithRetry = async (hostname: string, maxRetries = 3): Promise<string> => {
   const { lookup } = require('dns').promises;
-  
+
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       const address = await lookup(hostname);
@@ -94,38 +111,38 @@ export const smtpConfig: ExtendedSMTPOptions = {
   secure: false, // Use STARTTLS (false for port 587, true for 465)
   ignoreTLS: false, // Important: set to false to upgrade with STARTTLS
   requireTLS: true, // Force TLS
-  
+
   // Authentication - using environment variables
   auth: {
     user: ENV.EMAIL_SMTP_USERNAME || 'emailapikey',
     pass: ENV.EMAIL_SMTP_PASSWORD || ''
   },
-  
+
   // TLS configuration
   tls: {
     rejectUnauthorized: true, // Verify the server certificate
     minVersion: "TLSv1.2"    // Minimum TLS version
   },
-  
+
   // Sender information
   from: 'Learnrithm AI <noreply@learnrithm.com>',
   name: "learnrithm.com",
-  
+
   // Timeout settings (in milliseconds)
   connectionTimeout: 40000,  // Initial connection timeout
   greetingTimeout: 15000,    // SMTP greeting timeout
   socketTimeout: 45000,      // Socket timeout for operations
   dnsTimeout: 15000,        // DNS lookup timeout
-  
+
   // Retry configuration
   maxRetries: 3,            // Maximum number of retries
   retryDelay: 2000,         // Delay between retries (ms)
-  
+
   // Connection pooling
   pool: true,               // Use connection pooling
   maxConnections: 3,        // Maximum number of connections in pool
   maxMessages: 100,         // Maximum messages per connection
-  
+
   // Debugging and logging
   debug: process.env.NODE_ENV !== 'production',
   logger: logger.mailLogger,
@@ -136,39 +153,39 @@ export const smtpConfig: ExtendedSMTPOptions = {
 const testDnsResolution = async (hostname: string, port: string | number, maxRetries = 3): Promise<boolean> => {
   const portNumber = typeof port === 'string' ? parseInt(port, 10) : port;
   const lookup = promisify(dns.lookup);
-  
+
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       logger.info(`Testing DNS resolution for ${hostname}...`);
       try {
         const address = await lookup(hostname);
         logger.info(`Resolved ${hostname} to ${address.address}`);
-        
+
         // Test TCP connection
         logger.info(`Testing TCP connection to ${address.address}:${portNumber}...`);
         const socket = new net.Socket();
-        
+
         return await new Promise<boolean>((resolve) => {
           socket.setTimeout(10000); // 10 second timeout
-          
+
           socket.once('connect', () => {
             logger.info(`Successfully connected to ${address.address}:${portNumber}`);
             socket.destroy();
             resolve(true);
           });
-          
+
           socket.once('timeout', () => {
             logger.warn(`Connection to ${address.address}:${portNumber} timed out`);
             socket.destroy();
             resolve(false);
           });
-          
+
           socket.once('error', (err) => {
             logger.error(`Connection error to ${address.address}:${portNumber}: ${err.message}`);
             socket.destroy();
             resolve(false);
           });
-          
+
           socket.connect(portNumber, address.address);
         });
       } catch (err: any) {
@@ -187,7 +204,7 @@ const testDnsResolution = async (hostname: string, port: string | number, maxRet
 // Function to send email with retry logic
 const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, maxRetries = 3): Promise<SentMessageInfo> => {
   let lastError: Error | null = null;
-  
+
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       logger.info(`Sending email attempt ${attempt}/${maxRetries} to ${mailOptions.to}`);
@@ -201,7 +218,7 @@ const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, ma
         command: error.command,
         to: mailOptions.to
       });
-      
+
       if (attempt < maxRetries) {
         const delay = 1000 * Math.pow(2, attempt); // Exponential backoff
         logger.info(`Retrying in ${delay}ms...`);
@@ -209,7 +226,7 @@ const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, ma
       }
     }
   }
-  
+
   throw lastError || new Error('Failed to send email after multiple attempts');
 };
 
@@ -217,12 +234,12 @@ const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, ma
 export const testSmtpConnection = async (): Promise<boolean> => {
   const host = ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com";
   const port = parseInt(String(ENV.EMAIL_SMTP_PORT || "587"), 10);
-  
+
   try {
     const lookup = promisify(dns.lookup);
     const dnsResult = await lookup(host);
     logger.info(`[SMTP] DNS Resolution: ${host} -> ${dnsResult.address}`);
-    
+
     return await new Promise((resolve) => {
       const socket = net.createConnection({
         host: dnsResult.address,
@@ -230,18 +247,18 @@ export const testSmtpConnection = async (): Promise<boolean> => {
         family: 4, // Force IPv4
         timeout: 10000 // 10 seconds timeout
       });
-      
+
       socket.on('connect', () => {
         logger.info(`[SMTP] ✅ TCP Connection successful to ${dnsResult.address}:${port}`);
         socket.end();
         resolve(true);
       });
-      
+
       socket.on('error', (err: Error) => {
         logger.error(`[SMTP] ❌ TCP Connection error to ${dnsResult.address}:${port}: ${err.message}`);
         resolve(false);
       });
-      
+
       socket.on('timeout', () => {
         logger.error(`[SMTP] ⏱️ TCP Connection timeout to ${dnsResult.address}:${port}`);
         socket.destroy();
@@ -298,7 +315,7 @@ export const transporter = nodemailer.createTransport(transportOptions);
 // Monkey patch the socket creation to add our options
 const originalCreateSocket = (transporter.transporter as any).createSocket;
 if (originalCreateSocket) {
-  (transporter.transporter as any).createSocket = function(...args: any[]) {
+  (transporter.transporter as any).createSocket = function (...args: any[]) {
     const socket = originalCreateSocket.apply(this, args);
     if (socket) {
       socket.setKeepAlive(true, 10000);

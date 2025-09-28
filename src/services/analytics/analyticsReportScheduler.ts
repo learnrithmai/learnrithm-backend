@@ -1,6 +1,7 @@
 import { CronJob } from 'cron';
 import { generateAnalyticsReport } from './analyticsReportService';
 import { pinoLog as logger } from '../../config/logging/pinoConfig';
+import chalkLogger from '../../utils/chalkLogger';
 
 // Define ReportFrequency enum since it's not exported from Prisma client
 export enum ReportFrequency {
@@ -63,7 +64,7 @@ export function initAnalyticsReportScheduler(): void {
       'UTC'
     );
 
-    logger.info('Analytics report scheduler initialized successfully');
+    chalkLogger.service('Analytics Scheduler', 'Report scheduler initialized successfully ✓');
   } catch (error) {
     logger.error(`Failed to initialize analytics report scheduler: ${error instanceof Error ? error.message : 'Unknown error'}`);
     throw error;

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { polarWebhookHandler, getWebhookStatus } from '@/controllers/polar-webhook-controller';
 import { polarWebhookMiddleware } from '@/middleware/polar-webhook-middleware';
+import { webhookSecurityMiddleware } from '@/middleware/webhook-security';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
 
 const router = Router();
@@ -8,11 +9,12 @@ const router = Router();
 /**
  * POST /webhooks/polar
  * Handle Polar webhook events
- * Uses raw body parser and signature verification middleware
+ * Uses security middleware, raw body parser and signature verification
  */
 router.post(
     '/polar',
-    ...polarWebhookMiddleware,
+    ...webhookSecurityMiddleware,  // First: security and rate limiting
+    ...polarWebhookMiddleware,     // Then: validation, parsing, and signature verification
     asyncWrapper(polarWebhookHandler)
 );
 
@@ -24,5 +26,17 @@ router.get(
     '/polar/status/:eventId',
     asyncWrapper(getWebhookStatus)
 );
+
+/**
+ * GET /webhooks/polar/health
+ * Simple health check endpoint for webhook monitoring
+ */
+router.get('/polar/health', (req, res) => {
+    res.status(200).json({
+        status: 'ok',
+        service: 'polar-webhooks',
+        timestamp: new Date().toISOString()
+    });
+});
 
 export default router;
