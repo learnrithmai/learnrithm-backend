@@ -117,9 +117,6 @@ export const envSchema = z.object({
   POLAR_API_KEY: stringNonEmpty().optional(),
   POLAR_BASE_URL: z.string().url().default("https://api.polar.sh"),
 
-  // Redis Configuration
-  REDIS_URL: stringNonEmpty().optional(),
-
   // Cookies Options Configurations
   COOKIE_MAX_AGE: z.preprocess(
     (x) => (x ? Number(x) : undefined),

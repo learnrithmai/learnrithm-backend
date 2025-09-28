@@ -1,6 +1,7 @@
-import express, { Application, Request, RequestHandler, Response } from "express";
+import express, { Application, Request, Response } from "express";
 import dotenv from "dotenv";
 import path, { join } from "node:path";
+import fs from "node:fs";
 import passport from "passport";
 import { swaggerOptions } from "./config/swagger-docs/swaggerConfig";
 import swaggerUi from "swagger-ui-express";
@@ -8,10 +9,10 @@ import swaggerJSDoc from "swagger-jsdoc";
 import helmet from "helmet";
 import cors from "cors";
 import morgan from "morgan";
-// import ngrok from "@ngrok/ngrok";
 import { credentials } from "./middleware/auth/credentials";
 import { helmetOptions } from "./config/security/helmetOptions";
 import { corsOptions } from "./config/security/corsOptions";
+import { enhancedOriginEnforcement } from "./config/security/originFiltering";
 import { rateLimiterMiddleware } from "./middleware/rateLimiter/rateLimiter";
 import cookieParser from "cookie-parser";
 import compression from "compression";
@@ -32,7 +33,6 @@ import { startReconciliationJob } from "./jobs/reconcile";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
-import fs from "fs";
 
 dotenv.config();
 
@@ -75,26 +75,8 @@ app.use(credentials);
 // Cross Origin Resource Sharing
 app.use(cors(corsOptions));
 
-// Strict Origin Enforcement Middleware
-const strictOriginEnforce: RequestHandler = (req, res, next) => {
-  const origin = req.get("Origin") || "";
-  if (!origin) return next(); // non‑browser clients
-
-  if (!Array.isArray(ENV.ALLOWED_ORIGINS)) {
-    res.status(500).json({ message: "Server misconfiguration" });
-    return;
-  }
-
-  if (!ENV.ALLOWED_ORIGINS.includes(origin)) {
-    logger.warning(`[CORS-STRICT] Rejected origin: ${origin}`);
-    res.status(403).json({ message: `Origin ${origin} not permitted.` });
-    return;
-  }
-
-  next();
-};
-// Apply strict origin enforcement middleware
-app.use(strictOriginEnforce);
+// Enhanced Origin Enforcement Middleware with Bot Detection
+app.use(enhancedOriginEnforcement);
 
 // Global RateLimiter to protect against DDoS and brute force attacks.
 app.use(rateLimiterMiddleware);
@@ -215,7 +197,6 @@ app.get("/health", (req: Request, res: Response) => {
     environment: process.env.NODE_ENV || "unknown",
     services: {
       database: "connected", // MongoDB is connected if we reach this
-      redis: "connected",    // Redis connection status would be checked in queue stats
     }
   });
 });
@@ -284,12 +265,6 @@ async function startServer() {
 
     // Initialize subscription reconciliation job
     startReconciliationJob();
-
-    // Initialize Polar webhook worker (only in production or when Redis is available)
-    if (ENV.REDIS_URL) {
-      await import('./worker/processor.js');
-      logger.service('Polar Worker', 'Webhook processor initialized \u2713');
-    }
   } catch (error) {
     logger.error("Failed to connect to the database", error as string);
     process.exit(1);

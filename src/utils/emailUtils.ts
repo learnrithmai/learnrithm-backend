@@ -13,8 +13,6 @@ import * as fs from 'fs';
 // Promisify DNS lookup
 const lookup = promisify(dns.lookup);
 
-declare const require: any;
-
 type User = {
   name: string;
   email: string;
@@ -34,13 +32,13 @@ const getNodeEnv = (): string => {
   if (typeof process !== 'undefined' && process?.env?.NODE_ENV) {
     return process.env.NODE_ENV;
   }
-  
+
   // Fall back to ENV.NODE_ENV
-  const envNodeEnv = (ENV as any).NODE_ENV;
+  const envNodeEnv = (ENV as { NODE_ENV?: string }).NODE_ENV;
   if (envNodeEnv === 'development' || envNodeEnv === 'production' || envNodeEnv === 'test') {
     return envNodeEnv;
   }
-  
+
   // Default to development if nothing else is set
   return 'development';
 };
@@ -54,7 +52,7 @@ const shouldVerifySmtp = !isTestEnv;
 // Verify email connectivity on startup in all non-test environments
 if (shouldVerifySmtp) {
   const formattedDate = format(new Date(), "yyyy-MM-dd HH:mm:ss");
-  
+
   // Log ZeptoMail configuration on startup
   logger.info("EMAIL", `=== Email Service Initialization (${nodeEnv.toUpperCase()}) ===`);
   logger.info("EMAIL", `SMTP Configuration:`);
@@ -63,7 +61,7 @@ if (shouldVerifySmtp) {
   logger.info("EMAIL", `- Username: ${ENV.EMAIL_SMTP_USERNAME || "emailapikey"}`);
   logger.info("EMAIL", `- Password: ${ENV.EMAIL_SMTP_PASSWORD ? "[CONFIGURED]" : "[MISSING - EMAILS WILL FAIL]"}`);
   logger.info("EMAIL", `- Domain: learnrithm.com`);
-  
+
   // Verify SMTP connection
   const verifySMTP = async () => {
     try {
@@ -102,8 +100,8 @@ const resolveHost = async (hostname: string, maxRetries = 3): Promise<string> =>
       const { address } = await lookup(hostname);
       logger.info(`[EMAIL] ✅ Resolved ${hostname} to ${address}`);
       return address;
-    } catch (error: any) {
-      const errorMessage = error?.message || 'Unknown error';
+    } catch (error: unknown) {
+      const errorMessage = (error as Error)?.message || 'Unknown error';
       logger.error(`[EMAIL] ❌ DNS resolution failed (attempt ${attempt}): ${errorMessage}`);
       if (attempt === maxRetries) throw error;
       await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
@@ -115,7 +113,7 @@ const resolveHost = async (hostname: string, maxRetries = 3): Promise<string> =>
 export const sendEmail = async (
   mailOptions: SendMailOptions,
   retries = 3
-): Promise<SentMessageInfo | null> => {  
+): Promise<SentMessageInfo | null> => {
   const env = getNodeEnv();
   const isTestEnv = env === 'test';
   const isDevEnv = env === 'development';
@@ -163,13 +161,13 @@ export const sendEmail = async (
     try {
       logger.info(`[EMAIL] 🔍 Attempting to send email (attempt ${attempt}/${retries})`);
       logger.info(`[EMAIL] 📧 To: ${mailOptions.to}, Subject: ${mailOptions.subject}`);
-      
+
       // Set the from address
       mailOptions.from = mailOptions.from || STANDARD_FROM_ADDRESS;
-      
+
       // Resolve hostname before attempting to connect
       const host = ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com";
-      
+
       try {
         await resolveHost(host);
       } catch (error: unknown) {
@@ -177,13 +175,13 @@ export const sendEmail = async (
         logger.error(`[EMAIL] ⚠️ DNS resolution failed: ${errorMessage}`);
         if (attempt >= retries) throw error;
       }
-      
+
       // Verify connection with timeout
       logger.info('[EMAIL] 🔄 Verifying SMTP connection...');
       try {
         await Promise.race([
           transporter.verify(),
-          new Promise((_, reject) => 
+          new Promise((_, reject) =>
             setTimeout(() => reject(new Error('SMTP verification timeout')), 10000)
           )
         ]);
@@ -193,42 +191,42 @@ export const sendEmail = async (
         logger.error(`[EMAIL] ⚠️ SMTP verification failed: ${errorMessage}`);
         if (attempt >= retries) throw error;
       }
-      
+
       // Send the email with timeout
       logger.info('[EMAIL] 📤 Sending email...');
       const result = await Promise.race([
         transporter.sendMail(mailOptions),
-        new Promise<never>((_, reject) => 
+        new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('SMTP send timeout')), 30000)
         )
       ]);
-      
+
       logger.info(`[EMAIL] ✅ Email sent successfully (Message ID: ${result.messageId})`);
       return result;
     } catch (error) {
-      const err = error as Error & { 
-        code?: string; 
-        response?: string; 
-        command?: string; 
+      const err = error as Error & {
+        code?: string;
+        response?: string;
+        command?: string;
         responseCode?: number;
         stack?: string;
       };
 
       logger.error(`[EMAIL] ❌ Attempt ${attempt} failed: ${err.message}`);
-      
+
       // Don't retry on permanent errors
       if (isPermanentError(err)) {
         logger.error('[EMAIL] ⚠️ Permanent error detected, not retrying');
         return null;
       }
-      
+
       if (attempt >= retries) {
         logger.error('[EMAIL] ❌ All retry attempts exhausted');
-        
+
         if (isDevEnv) {
           logger.warn('[EMAIL] 🚨 In development mode - simulating successful email delivery');
-          return { 
-            messageId: `simulated-${Date.now()}`, 
+          return {
+            messageId: `simulated-${Date.now()}`,
             accepted: Array.isArray(mailOptions.to) ? mailOptions.to : [mailOptions.to as string],
             rejected: [],
             response: '250 2.0.0 Development mode - email not actually sent',
@@ -240,19 +238,19 @@ export const sendEmail = async (
             messageSize: 0,
           };
         }
-        
+
         // In production, throw the error to be handled by the application
         throw new Error(`Failed to send email after ${retries} attempts: ${err.message}`);
       }
-      
+
       // Wait before retrying (exponential backoff with jitter)
       const baseDelay = Math.min(1000 * Math.pow(2, attempt), 30000);
       const jitter = Math.random() * 1000; // Add up to 1s jitter
       const delay = Math.floor(baseDelay + jitter);
-      
+
       logger.info(`[EMAIL] ⏳ Retrying in ${delay}ms...`);
       await new Promise(resolve => setTimeout(resolve, delay));
-      
+
       return attemptSend(attempt + 1);
     }
   };
@@ -276,11 +274,11 @@ function isPermanentError(error: Error): boolean {
     'ECONNECTION', // Connection error
     'EDNS' // DNS error
   ];
-  
-  return permanentErrorCodes.some(code => 
-    error.message.includes(code) || 
-    (error as any).code === code ||
-    (error as any).responseCode === code
+
+  return permanentErrorCodes.some(code =>
+    error.message.includes(code) ||
+    (error as Error & { code?: string }).code === code ||
+    (error as Error & { responseCode?: string }).responseCode === code
   );
 }
 
@@ -394,7 +392,7 @@ const emailStyles = `
 // Helper function to create email template
 const createEmailTemplate = (content: string) => {
   let logoDataUrl = '';
-  
+
   try {
     // Try to load the logo from the public directory
     const logoPath = path.join(process.cwd(), 'public', 'images', 'Full logo.png');
@@ -409,7 +407,7 @@ const createEmailTemplate = (content: string) => {
       logoDataUrl = 'https://via.placeholder.com/200x50?text=Learnrithm+Logo';
     }
   } catch (error) {
-    logger.error('Error loading logo:', error);
+    logger.error('Error loading logo:', String(error));
     logoDataUrl = 'https://via.placeholder.com/200x50?text=Learnrithm+Logo';
   }
 
@@ -541,13 +539,13 @@ export const sendVerificationEmail = async (
   token: string,
 ): Promise<nodemailer.SentMessageInfo> => {
   console.log(`[VERIFICATION] Preparing verification email for ${user.email}`);
-  
+
   try {
     const subject = "Verify Your Learnrithm AI Account";
     const verificationUrl = `${ENV.CLIENT_URL}/auth/verify-email?token=${token}`;
 
     console.log(`[VERIFICATION] Using verification URL: ${verificationUrl}`);
-    
+
     const content = `
       <div class="minimalistic">
         <h1>Verify Your Email Address</h1>
@@ -587,20 +585,21 @@ export const sendVerificationEmail = async (
     console.log(`[VERIFICATION] ✅ Verification email sent successfully to ${user.email}`);
     logger.info(`An e-mail has been sent to ${user.email} with verification instructions.`);
     return mailInfo;
-  } catch (error) {    const err = error as Error;
+  } catch (error) {
+    const err = error as Error;
     console.error(`[VERIFICATION] ❌ Failed to send verification email to ${user.email}: ${err.message || 'Unknown error'}`);
     console.error(`[VERIFICATION] Error details:`, err);
-    
+
     // For development, don't fail the application when emails don't send
     if (ENV.NODE_ENV === 'development') {
       console.log('[VERIFICATION] In development mode. Continuing despite email failure.');
-      return { 
-        messageId: 'error-dev-mode-continue', 
+      return {
+        messageId: 'error-dev-mode-continue',
         error: err.message || 'Unknown error',
         status: 'failed but continuing'
       };
     }
-    
+
     throw error;
   }
 };
@@ -638,9 +637,6 @@ export const sendRegisterEmail = async (user: User): Promise<void> => {
     </div>
   `;
 
-  // Use hosted logo URL
-  // Use the correct path to the logo on the backend server
-  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
@@ -664,20 +660,20 @@ export const sendRegisterEmail = async (user: User): Promise<void> => {
 export const sendSocialChannelsInvitationEmail = async (user: User): Promise<void> => {
   // Extract all available user information for personalization
   const { name, country, userType, howDidYouFindUs } = user;
-  
+
   // Define personalized greeting based on time of day
   const hour = new Date().getHours();
   let timeBasedGreeting = "Hey";
   if (hour < 12) timeBasedGreeting = "Good morning";
   else if (hour < 18) timeBasedGreeting = "Good afternoon";
   else timeBasedGreeting = "Good evening";
-  
+
   // Personalize content based on country if available
   let countryMessage = "";
   if (country) {
     countryMessage = `It's amazing to have someone from ${country} join our global community! Our learners span across 50+ countries, and your perspective will be valuable.`;
   }
-  
+
   // Personalize content based on user type if available
   let userTypeMessage = "";
   if (userType) {
@@ -691,23 +687,23 @@ export const sendSocialChannelsInvitationEmail = async (user: User): Promise<voi
       userTypeMessage = "Your unique background will bring valuable insights to our diverse community of learners!";
     }
   }
-  
+
   // Personalize based on how they found us
   let discoveryMessage = "";
   if (howDidYouFindUs && howDidYouFindUs !== "Not specified") {
     discoveryMessage = `I noticed you found us through ${howDidYouFindUs}. Many of our most engaged community members came from there too!`;
   }
-  
+
   // Current date for relevance
   const currentDate = new Date();
   const isJune = currentDate.getMonth() === 5; // June is month 5 (zero-indexed)
-  
+
   // Seasonal message
   let seasonalMessage = "";
   if (isJune) {
     seasonalMessage = "By the way, June is our 'Community Collaboration Month' where we highlight projects and collaborations from our members. Perfect timing to join!";
   }
-  
+
   const subject = "Join Our Learnrithm AI Community!";
   const content = `
     <div class="minimalistic">
@@ -752,9 +748,6 @@ export const sendSocialChannelsInvitationEmail = async (user: User): Promise<voi
     </div>
   `;
 
-  // Use hosted logo URL
-  // Use the correct path to the logo on the backend server
-  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
@@ -842,6 +835,10 @@ const getEmailContent = (
               <p><strong>Order Status:</strong> ${details.status || "N/A"}</p>
             </div>
             
+            <div style="text-align: center; margin: 30px 0;">
+              <a href="https://app.learnrithm.com/profile" class="button" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; border-radius: 4px; text-decoration: none; font-weight: 500;">Manage Your Profile & Subscription</a>
+            </div>
+            
             <p>I'd love to hear about your learning goals! What are you most excited to learn? Feel free to reach out to me directly on X (Twitter) - I read and respond to every message personally. I'm always here to help and would love to connect with you!</p>
             
             <p>Welcome aboard!</p>
@@ -880,6 +877,10 @@ const getEmailContent = (
               <p><strong>Order ID:</strong> ${details.id}</p>
               <p><strong>Status:</strong> ${details.status || "N/A"}</p>
               <p><strong>New Renewal Date:</strong> ${formatDate(details.subscriptionRenewsAt)}</p>
+            </div>
+            
+            <div style="text-align: center; margin: 30px 0;">
+              <a href="https://app.learnrithm.com/profile" class="button" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; border-radius: 4px; text-decoration: none; font-weight: 500;">Manage Your Profile & Subscription</a>
             </div>
             
             <p>How's your learning journey going? I'd love to hear about your progress and any feedback you might have. Your success is our success! Feel free to reach out to me directly on X (Twitter) - I read and respond to every message personally.</p>
@@ -923,6 +924,10 @@ const getEmailContent = (
             </ul>
             
             <p>Remember, you can reactivate your subscription anytime by logging into your account. We'll be here if you decide to continue your learning journey with us!</p>
+            
+            <div style="text-align: center; margin: 30px 0;">
+              <a href="https://app.learnrithm.com/profile" class="button" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; border-radius: 4px; text-decoration: none; font-weight: 500;">Manage Your Profile & Reactivate</a>
+            </div>
             
             <p>Thank you for being part of our community, even if just for a while.</p>
             
@@ -1001,6 +1006,10 @@ const getEmailContent = (
               <p><strong>Order ID:</strong> ${details.id}</p>
               <p><strong>Order Date:</strong> ${formatDate(details.orderDate)}</p>
               <p><strong>Amount:</strong> ${details.orderAmount || "N/A"}</p>
+            </div>
+            
+            <div style="text-align: center; margin: 30px 0;">
+              <a href="https://app.learnrithm.com/profile" class="button" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; border-radius: 4px; text-decoration: none; font-weight: 500;">Manage Your Profile & Account</a>
             </div>
             
             <p>Your support helps us:</p>
@@ -1086,6 +1095,10 @@ const getEmailContent = (
             
             <p>If there's anything else we can help you with, or if you'd like to discuss your experience, please don't hesitate to reach out to me directly on X (Twitter). I read and respond to every message personally and would love to hear from you.</p>
             
+            <div style="text-align: center; margin: 30px 0;">
+              <a href="https://app.learnrithm.com/profile" class="button" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; border-radius: 4px; text-decoration: none; font-weight: 500;">Manage Your Profile</a>
+            </div>
+            
             <p>Wishing you all the best in your learning journey, wherever it may take you!</p>
             
             <div class="signature">
@@ -1104,7 +1117,7 @@ const getEmailContent = (
             </div>
           </div>
         `,
-      };    default:
+      }; default:
       return {
         subject: `A Quick Note from Learnrithm AI`,
         body: `
@@ -1132,7 +1145,8 @@ const getEmailContent = (
               <p>Twitter: <a href="https://twitter.com/learnrithmai">@learnrithmai</a></p>
             </div>
           </div>
-        `,      };
+        `,
+      };
   }
 };
 
@@ -1177,20 +1191,20 @@ export const sendDynamicEmail = async (
 export const sendReengagementEmail = async (user: User, daysSinceLogin: number): Promise<void> => {
   // Extract all available user information for personalization
   const { name, userType } = user;
-  
+
   // Validate that we have at least an email address
   if (!user.email) {
     logger.error(`Cannot send reengagement email: Missing email address`);
     throw new Error("Cannot send reengagement email: Missing email address");
   }
-  
+
   // Define personalized greeting based on time of day
   const hour = new Date().getHours();
   let timeBasedGreeting = "Hey";
   if (hour < 12) timeBasedGreeting = "Good morning";
   else if (hour < 18) timeBasedGreeting = "Good afternoon";
   else timeBasedGreeting = "Good evening";
-  
+
   // Customize message based on user type
   let userTypeMessage = "";
   if (userType) {
@@ -1206,7 +1220,7 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   } else {
     userTypeMessage = `We all go through busy periods in life where certain things take a back seat. I just wanted to reach out personally and see how you've been doing lately.`;
   }
-  
+
   // Customize subject line
   let subject = "Just checking in – how are you doing?";
   if (daysSinceLogin > 30) {
@@ -1214,9 +1228,9 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   } else if (daysSinceLogin > 14) {
     subject = `${name}, I wanted to see how you're doing`;
   }
-  
+
   // Create personalized content with app link
-  const appUrl = `${ENV.CLIENT_URL}/dashboard`;  
+  const appUrl = `${ENV.CLIENT_URL}/dashboard`;
   const content = `
     <div class="minimalistic">
       <h1>Just Checking In</h1>
@@ -1253,10 +1267,10 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
       </div>
     </div>
   `;
-  
+
   // Using hosted logo URL
   const attachments: Attachment[] = [];
-  
+
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
       ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
@@ -1267,7 +1281,7 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
     attachments,
     replyTo: "peter@learnrithm.com", // Ensuring the exact email address as requested
   };
-  
+
   try {
     const mailInfo = await sendEmail(mailOptions);
     logger.info(`Reengagement email sent to ${user.email} (inactive for ${daysSinceLogin} days)`);
@@ -1287,25 +1301,25 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
  */
 export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistration: number): Promise<void> => {
   // Extract user information for personalization and handle potentially null values
-  const { 
-    name = "there", 
-    email, 
-    whoAreYou = null, 
+  const {
+    name = "there",
+    email,
+    whoAreYou = null,
   } = user || {};
-  
+
   // Validate that we have at least an email address
   if (!email) {
     logger.error(`Cannot send subscription follow-up email: Missing email address`);
     throw new Error("Cannot send subscription follow-up email: Missing email address");
   }
-  
+
   // Define personalized greeting based on time of day
   const hour = new Date().getHours();
   let timeBasedGreeting = "Hey";
   if (hour < 12) timeBasedGreeting = "Good morning";
   else if (hour < 18) timeBasedGreeting = "Good afternoon";
   else timeBasedGreeting = "Good evening";
-  
+
   // Customize message based on user type
   let userTypeMessage = "";
   if (whoAreYou) {
@@ -1319,10 +1333,10 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
   } else {
     userTypeMessage = `I'm always trying to better understand our users' needs. Your perspective would be immensely helpful to me.`;
   }
-  
+
   // Customize subject line
   const subject = `${name}, a personal note from Peter (Learnrithm AI founder)`;
-  
+
   // Create personalized content
   const appUrl = `${ENV.CLIENT_URL}/dashboard/pricing?coupon=UNLIMITED`;
   const content = `
@@ -1363,10 +1377,10 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
       </div>
     </div>
   `;
-  
+
   // Using hosted logo URL
   const attachments: Attachment[] = [];
-  
+
   const mailOptions: SendMailOptions = {
     from: ENV.EMAIL_SMTP_USERNAME
       ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
@@ -1377,7 +1391,7 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
     attachments,
     replyTo: "peter@learnrithm.com", // Direct replies to Peter
   };
-  
+
   try {
     const mailInfo = await sendEmail(mailOptions);
     logger.info(`Subscription follow-up email sent to ${email} (registered ${daysSinceRegistration} days ago)`);
@@ -1397,7 +1411,7 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
  */
 export const sendParentNotificationEmail = async (childUser: User, parentEmail: string): Promise<void> => {
   const subject = `Important: ${childUser.name}'s new learning journey with Learnrithm AI`;
-  
+
   // Create a more emotional and personalized content
   const content = `
     <div class="minimalistic">
@@ -1437,9 +1451,6 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
     </div>
   `;
 
-  // Use hosted logo URL
-  // Use the correct path to the logo on the backend server
-  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
@@ -1472,10 +1483,10 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
  */
 export const sendParentSubscriptionReminderEmail = async (childUser: User, parentEmail: string): Promise<nodemailer.SentMessageInfo> => {
   const subject = `Special opportunity for ${childUser.name}'s learning journey`;
-  
+
   // Create personalized content with subscription link
   const subscriptionUrl = `${ENV.CLIENT_URL}/subscription`;
-  
+
   const content = `
     <div class="minimalistic">
       <h1>Unlock ${childUser.name}'s Full Learning Potential</h1>
@@ -1510,9 +1521,6 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
     </div>
   `;
 
-  // Use hosted logo URL
-  // Use the correct path to the logo on the backend server
-  const logoUrl = 'https://backend.learnrithm.com/public/images/Full%20logo.png';
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {

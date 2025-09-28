@@ -15,6 +15,7 @@ import notificationRouter from "./notification";
 import emailTestRouter from "./email-test";
 import analyticsRouter from "./analytics";
 import adminRouter from "./admin";
+import paymentRouter from "./payment";
 
 const router = Router();
 
@@ -31,6 +32,7 @@ if (isDev) {
 
 //*  --------- Public routes ---------------
 router.use("/auth", authRouter);
+router.use("/payment", paymentRouter); // 🚀 SMOOTH Polar payment webhooks
 
 //* ---------- Protected routes ------------
 router.use("/user", user);
