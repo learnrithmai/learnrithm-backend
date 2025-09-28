@@ -13,7 +13,7 @@ const router = Router();
  */
 router.post(
     '/polar',
-    ...webhookSecurityMiddleware,  // First: security and rate limiting
+    ...webhookSecurityMiddleware,  // First: security and rate limiting (includes silent blacklist)
     ...polarWebhookMiddleware,     // Then: validation, parsing, and signature verification
     asyncWrapper(polarWebhookHandler)
 );

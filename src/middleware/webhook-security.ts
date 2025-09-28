@@ -2,6 +2,52 @@ import { Request, Response, NextFunction } from 'express';
 import { RateLimiterMemory } from 'rate-limiter-flexible';
 import log from '@/utils/chalkLogger';
 
+// Global blacklist for problematic IPs (shared across all webhook endpoints)
+const globalBlacklist = new Map<string, number>();
+const GLOBAL_BLACKLIST_DURATION = 3600000; // 1 hour
+
+/**
+ * Check if IP is globally blacklisted
+ */
+function isGloballyBlacklisted(ip: string): boolean {
+    const blacklistTime = globalBlacklist.get(ip);
+    if (!blacklistTime) return false;
+
+    // Check if blacklist has expired
+    if (Date.now() - blacklistTime > GLOBAL_BLACKLIST_DURATION) {
+        globalBlacklist.delete(ip);
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * Add IP to global blacklist
+ */
+export function addToGlobalBlacklist(ip: string): void {
+    globalBlacklist.set(ip, Date.now());
+}
+
+/**
+ * Silent blacklist check middleware - no logging, immediate rejection
+ */
+export function silentBlacklistCheck(
+    req: Request,
+    res: Response,
+    next: NextFunction
+): void {
+    const clientIP = req.ip || req.connection.remoteAddress || 'unknown';
+
+    if (isGloballyBlacklisted(clientIP)) {
+        // Silently reject with minimal response
+        res.status(403).end();
+        return;
+    }
+
+    next();
+}
+
 /**
  * Enhanced rate limiter specifically for webhook endpoints
  * More aggressive rate limiting to prevent abuse
@@ -74,6 +120,7 @@ export function webhookSecurityHeaders(
  * Combined webhook security middleware stack
  */
 export const webhookSecurityMiddleware = [
+    silentBlacklistCheck,  // First: silent blacklist check
     webhookSecurityHeaders,
     webhookRateLimit
 ];
