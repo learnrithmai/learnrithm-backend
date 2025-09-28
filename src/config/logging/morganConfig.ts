@@ -2,6 +2,7 @@ import morgan, { StreamOptions } from "morgan";
 import { isProd } from "../const";
 import logger from "../../utils/chalkLogger";
 import { Request, Response } from "express";
+import { ENV } from "@/validations/envSchema";
 
 /**
  * Custom token to log error messages.
@@ -45,7 +46,19 @@ export const morganSuccessHandler = morgan(successResponseFormat, {
  * Morgan error handler using chalkLogger.
  */
 export const morganErrorHandler = morgan(errorResponseFormat, {
-  skip: (req, res) => res.statusCode < 400,
+  skip: (req, res) => {
+    // Skip logging for successful requests in production
+    if (ENV.NODE_ENV === 'production' && res.statusCode < 400) {
+      return true;
+    }
+
+    // Skip logging 400/401/403/429 errors for webhook endpoints to reduce noise
+    if (req.url?.includes('/webhooks/') && [400, 401, 403, 429].includes(res.statusCode)) {
+      return true;
+    }
+
+    return false;
+  },
   stream: {
     write: (message: string) => logger.warning("HTTP Error", message.trim()),
   } as StreamOptions,

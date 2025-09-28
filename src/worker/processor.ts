@@ -199,7 +199,11 @@ worker.on('failed', (job, err) => {
 });
 
 worker.on('error', (err) => {
-    log.error('🔥 Worker error:', err);
+    if (err && (err.message || err.stack || Object.keys(err).length > 0)) {
+        log.error('🔥 Worker error:', err instanceof Error ? err.message : JSON.stringify(err));
+    } else {
+        log.debug('Worker Event', 'Empty worker error event (likely connection keepalive)');
+    }
 });
 
 worker.on('stalled', (jobId) => {

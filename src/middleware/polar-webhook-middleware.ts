@@ -5,6 +5,7 @@ import { ENV } from '@/validations/envSchema';
 import log from '@/utils/chalkLogger';
 import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
+import { addToGlobalBlacklist } from '@/middleware/webhook-security';
 
 // Known Polar webhook IP ranges (update as needed)
 // These are common AWS/cloud IPs that Polar might use
@@ -31,6 +32,12 @@ const polarIPRateLimiter = new RateLimiterMemory({
 const loggedWarnings = new Map<string, number>();
 const LOG_SUPPRESS_DURATION = 300000; // 5 minutes
 
+// Auto-blacklist persistent offenders (IP -> blacklist timestamp)
+const blacklistedIPs = new Map<string, number>();
+const BLACKLIST_DURATION = 3600000; // 1 hour
+const BLACKLIST_THRESHOLD = 5; // After 5 blocked attempts, blacklist
+const offenderCounts = new Map<string, number>();
+
 /**
  * Check if we should log a warning for this IP (rate limit logging)
  */
@@ -47,6 +54,39 @@ function shouldLogWarning(ip: string): boolean {
 }
 
 /**
+ * Check if IP is blacklisted and should be blocked entirely
+ */
+function isIPBlacklisted(ip: string): boolean {
+    const blacklistTime = blacklistedIPs.get(ip);
+    if (!blacklistTime) return false;
+
+    // Check if blacklist has expired
+    if (Date.now() - blacklistTime > BLACKLIST_DURATION) {
+        blacklistedIPs.delete(ip);
+        offenderCounts.delete(ip);
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * Track offender and potentially blacklist IP
+ */
+function trackOffender(ip: string): boolean {
+    const count = (offenderCounts.get(ip) || 0) + 1;
+    offenderCounts.set(ip, count);
+
+    if (count >= BLACKLIST_THRESHOLD) {
+        // Add to both local and global blacklists
+        blacklistedIPs.set(ip, Date.now());
+        addToGlobalBlacklist(ip);
+        log.warn('IP Blacklisted', `IP ${ip} has been blacklisted for persistent abuse (${count} violations)`);
+        return true;
+    }
+
+    return false;
+}/**
  * Check if IP is from a known Polar webhook source
  */
 function isPolarWebhookIP(ip: string): boolean {
@@ -83,6 +123,13 @@ export async function validateWebhookRequest(
     const userAgent = req.get('User-Agent') || '';
     const signature = req.get('Polar-Webhook-Signature');
 
+    // First check: Is IP blacklisted?
+    if (isIPBlacklisted(clientIP)) {
+        log.debug('Blacklisted IP', `Blocked request from blacklisted IP ${clientIP}`);
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+    }
+
     // Check for obvious bot patterns in User-Agent
     const botPatterns = [
         /bot/i, /crawler/i, /spider/i, /scraper/i,
@@ -113,8 +160,15 @@ export async function validateWebhookRequest(
             res.status(401).json({ error: 'Missing webhook signature' });
             return;
         } catch {
-            // Rate limited - silently block with minimal logging
-            log.debug('Polar Rate Limited', `Blocked repeated requests from known Polar IP ${clientIP}`);
+            // Rate limited - track offender and potentially blacklist
+            const wasBlacklisted = trackOffender(clientIP);
+
+            if (wasBlacklisted) {
+                log.debug('Auto-Blacklisted', `IP ${clientIP} auto-blacklisted after repeated violations`);
+            } else {
+                log.debug('Polar Rate Limited', `Blocked repeated requests from known Polar IP ${clientIP}`);
+            }
+
             res.status(429).json({ error: 'Too many requests' });
             return;
         }
@@ -127,7 +181,15 @@ export async function validateWebhookRequest(
             log.warn('Invalid Webhook', `No signature from ${clientIP} (${userAgent.substring(0, 50)})`);
             res.status(401).json({ error: 'Missing webhook signature' });
         } catch {
-            log.warn('Rate Limited', `Blocked repeated invalid requests from ${clientIP}`);
+            // Rate limited - track offender and potentially blacklist
+            const wasBlacklisted = trackOffender(clientIP);
+
+            if (wasBlacklisted) {
+                log.debug('Auto-Blacklisted', `IP ${clientIP} auto-blacklisted after repeated violations`);
+            } else {
+                log.warn('Rate Limited', `Blocked repeated invalid requests from ${clientIP}`);
+            }
+
             res.status(429).json({ error: 'Too many requests' });
         }
         return;
