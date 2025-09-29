@@ -4,7 +4,6 @@ import prisma from "@/config/db/prisma";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { profile } from "@/validations/userSchema";
 import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
-import { AuthType } from "@prisma/client";
 import { compare } from "bcryptjs";
 
 /**
@@ -36,7 +35,7 @@ export const getUser = asyncWrapper(
       const userProfile: profile = {
         userId: user.id,
         country: user.country || undefined,
-        createdAt: user.createdAt ? new Date(user.createdAt) : undefined, 
+        createdAt: user.createdAt ? new Date(user.createdAt) : undefined,
         userDetails: {
           name: user.name,
           lastLogin: user.lastLogin ? new Date(user.lastLogin) : undefined,

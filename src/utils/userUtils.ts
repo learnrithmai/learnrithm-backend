@@ -1,6 +1,5 @@
 import prisma from "@/config/db/prisma";
 import { SubscriptionInvoice } from "@/types/prisma";
-import { User } from "@prisma/client";
 
 type SubscriptionProfile = {
   subscriptionId: string;
@@ -23,12 +22,22 @@ export function isValidObjectId(id: string): boolean {
   return /^[0-9a-fA-F]{24}$/.test(id);
 }
 
+// Validate UUID format (for Polar subscription IDs)
+export function isValidUUID(id: string): boolean {
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/i.test(id);
+}
+
+// Validate subscription ID (can be either ObjectId or UUID)
+export function isValidSubscriptionId(id: string): boolean {
+  return isValidObjectId(id) || isValidUUID(id);
+}
+
 export const getUserSubscriptions = async (subscriptions: SubscriptionInvoice[]): Promise<SubscriptionProfile[]> => {
   // Check if there are any subscriptions
   if (!subscriptions.length) return [];
 
   const subId = subscriptions[0].subscriptionId;
-  if (!isValidObjectId(subId)) {
+  if (!isValidSubscriptionId(subId)) {
     console.warn(`Invalid subscriptionId format: ${subId}`);
     return [];
   }
@@ -60,7 +69,7 @@ export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[
 
   // Validate subscriptionId format
   const subId = currentSubscription.subscriptionId;
-  if (!isValidObjectId(subId)) {
+  if (!isValidSubscriptionId(subId)) {
     console.warn(`Invalid subscriptionId format: ${subId}`);
     return undefined;
   }
@@ -91,7 +100,7 @@ export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[
  * so the database should be queried for the most up-to-date value
  * when needed for display purposes
  */
-export function toUserInterface(dbUser: any): {
+export function toUserInterface(dbUser: Record<string, unknown>): {
   id: string;
   name: string;
   email: string;
@@ -108,19 +117,19 @@ export function toUserInterface(dbUser: any): {
 } {
   // Ensure the function can handle partial user objects by providing defaults
   return {
-    id: dbUser.id,
-    name: dbUser.name,
-    email: dbUser.email,
-    method: dbUser.method,
-    lastLogin: dbUser.lastLogin || null,
-    image: dbUser.image || null,
-    plan: dbUser.plan || 'free',
+    id: dbUser.id as string,
+    name: dbUser.name as string,
+    email: dbUser.email as string,
+    method: dbUser.method as string,
+    lastLogin: (dbUser.lastLogin as Date | null) || null,
+    image: (dbUser.image as string | null) || null,
+    plan: (dbUser.plan as string) || 'free',
     // Convert null to undefined for whoAreYou to match interface requirements
-    whoAreYou: dbUser.whoAreYou === null ? undefined : dbUser.whoAreYou,
-    age: dbUser.age === null ? undefined : dbUser.age,
-    birthDate: dbUser.birthDate === null ? undefined : dbUser.birthDate,
-    howDidYouFindUs: dbUser.howDidYouFindUs || undefined,
-    isVerified: dbUser.isVerified !== undefined ? dbUser.isVerified : false,
+    whoAreYou: dbUser.whoAreYou === null ? undefined : (dbUser.whoAreYou as string | undefined),
+    age: dbUser.age === null ? undefined : (dbUser.age as number | undefined),
+    birthDate: dbUser.birthDate === null ? undefined : (dbUser.birthDate as Date | undefined),
+    howDidYouFindUs: (dbUser.howDidYouFindUs as string | undefined) || undefined,
+    isVerified: dbUser.isVerified !== undefined ? (dbUser.isVerified as boolean) : false,
     // Other fields can be added here as needed
   };
 }

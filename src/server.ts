@@ -1,6 +1,7 @@
-import express, { Application, Request, RequestHandler, Response } from "express";
+import express, { Application, Request, Response } from "express";
 import dotenv from "dotenv";
 import path, { join } from "node:path";
+import fs from "node:fs";
 import passport from "passport";
 import { swaggerOptions } from "./config/swagger-docs/swaggerConfig";
 import swaggerUi from "swagger-ui-express";
@@ -8,10 +9,10 @@ import swaggerJSDoc from "swagger-jsdoc";
 import helmet from "helmet";
 import cors from "cors";
 import morgan from "morgan";
-// import ngrok from "@ngrok/ngrok";
 import { credentials } from "./middleware/auth/credentials";
 import { helmetOptions } from "./config/security/helmetOptions";
 import { corsOptions } from "./config/security/corsOptions";
+import { enhancedOriginEnforcement } from "./config/security/originFiltering";
 import { rateLimiterMiddleware } from "./middleware/rateLimiter/rateLimiter";
 import cookieParser from "cookie-parser";
 import compression from "compression";
@@ -21,6 +22,7 @@ import prisma from "./config/db/prisma";
 import { ENV } from "./validations/envSchema";
 import logger from "./utils/chalkLogger";
 import apiV2Routes from "@routes/api/v2";
+import paymentRoutes from "@routes/api/v2/payment";
 import { errorHandler } from "./middleware/errorHandler";
 import {
   morganErrorHandler,
@@ -28,12 +30,15 @@ import {
 } from "./config/logging/morganConfig";
 import { initInactiveUserEmailScheduler } from "./services/scheduler/inactiveUserEmailService";
 import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscriptionFollowUpService";
+import { startReconciliationJob } from "./jobs/reconcile";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
-import fs from "fs";
 
 dotenv.config();
+
+// Use process.cwd() for the project root directory
+const projectRoot = process.cwd();
 
 const app: Application = express();
 
@@ -41,7 +46,7 @@ const app: Application = express();
 app.set("trust proxy", true);
 
 // Serve static files from the public directory
-app.use(express.static(path.join(__dirname, '..', 'public'), {
+app.use(express.static(path.join(projectRoot, 'public'), {
   maxAge: '1y', // Cache static assets for 1 year
   setHeaders: (res, path) => {
     // Set proper cache headers for images
@@ -71,26 +76,8 @@ app.use(credentials);
 // Cross Origin Resource Sharing
 app.use(cors(corsOptions));
 
-// Strict Origin Enforcement Middleware
-const strictOriginEnforce: RequestHandler = (req, res, next) => {
-  const origin = req.get("Origin") || "";
-  if (!origin) return next(); // non‑browser clients
-
-  if (!Array.isArray(ENV.ALLOWED_ORIGINS)) {
-    res.status(500).json({ message: "Server misconfiguration" });
-    return;
-  }
-
-  if (!ENV.ALLOWED_ORIGINS.includes(origin)) {
-    logger.warning(`[CORS-STRICT] Rejected origin: ${origin}`);
-    res.status(403).json({ message: `Origin ${origin} not permitted.` });
-    return;
-  }
-
-  next();
-};
-// Apply strict origin enforcement middleware
-app.use(strictOriginEnforce);
+// Enhanced Origin Enforcement Middleware with Bot Detection
+app.use(enhancedOriginEnforcement);
 
 // Global RateLimiter to protect against DDoS and brute force attacks.
 app.use(rateLimiterMiddleware);
@@ -108,33 +95,29 @@ app.use(attachMetadata);
 // Compress response bodies
 app.use(compression());
 
-// Log static file directories for troubleshooting
-const publicDirPath = join(__dirname, "public");
-const publicStaticDirPath = path.join(__dirname, "../public/static");
+// Configure static file serving
+const publicDirPath = join(projectRoot, "public");
+const publicStaticDirPath = path.join(projectRoot, "public/static");
 
-console.log(`[STATIC] Checking static file directories:`);
-console.log(
-  `[STATIC] - Public dir (${publicDirPath}): ${fs.existsSync(publicDirPath) ? "exists" : "missing"}`
-);
-console.log(
-  `[STATIC] - Public/static dir (${publicStaticDirPath}): ${fs.existsSync(publicStaticDirPath) ? "exists" : "missing"}`
-);
+logger.startup("Static Files", "Configuring static file directories");
+logger.system("Directory Check", `Public dir (${publicDirPath}): ${fs.existsSync(publicDirPath) ? "✓" : "✗"}`);
+logger.system("Directory Check", `Static dir (${publicStaticDirPath}): ${fs.existsSync(publicStaticDirPath) ? "✓" : "✗"}`);
 
 // Serve static files - ordered from most specific to least specific
 if (fs.existsSync(publicStaticDirPath)) {
-  console.log(`[STATIC] Serving files from ${publicStaticDirPath}`);
+  logger.success("Static Server", `Serving static files from ${publicStaticDirPath}`);
   app.use("/static", express.static(publicStaticDirPath));
   app.use(express.static(publicStaticDirPath));
 }
 
 if (fs.existsSync(publicDirPath)) {
-  console.log(`[STATIC] Serving files from ${publicDirPath}`);
+  logger.success("Static Server", `Serving public files from ${publicDirPath}`);
   app.use(express.static(publicDirPath));
 }
 
 // Add fallback static paths that will be used in production
-app.use(express.static(path.join(__dirname, "public")));
-app.use(express.static(path.join(__dirname, "../public")));
+app.use(express.static(path.join(projectRoot, "public")));
+app.use(express.static(path.join(projectRoot, "public")));
 
 // Disable "x-powered-by Express" in the request header
 app.disable("x-powered-by");
@@ -144,38 +127,41 @@ app.use(passport.initialize());
 passport.use("jwt", jwtStrategy);
 
 // Add a middleware to log all requests for debugging
-app.use((req, res, next) => {
-  console.log(`[REQUEST] ${req.method} ${req.url}`);
+// Add request logging middleware for debugging
+app.use((req: Request, res: Response, next) => {
+  if (process.env.NODE_ENV === 'development') {
+    logger.debug("Request", `${req.method} ${req.url}`);
+  }
   next();
 });
 
 // Default route - serve the HTML page with the image and text
 app.get("/", (req: Request, res: Response) => {
-  const indexPath = path.join(__dirname, "../public/static/index.html");
+  const indexPath = path.join(projectRoot, "public/static/index.html");
 
-  console.log(`[ROOT] Attempting to serve index.html from: ${indexPath}`);
-  console.log(`[ROOT] File exists: ${fs.existsSync(indexPath)}`);
+  logger.debug("Root Route", `Attempting to serve index.html from: ${indexPath}`);
+  logger.debug("Root Route", `File exists: ${fs.existsSync(indexPath)}`);
 
   if (fs.existsSync(indexPath)) {
     res.sendFile(indexPath);
   } else {
     // Try alternate paths
     const altPaths = [
-      path.join(__dirname, "public/static/index.html"),
-      path.join(__dirname, "../public/index.html"),
-      path.join(__dirname, "public/index.html"),
+      path.join(projectRoot, "public/static/index.html"),
+      path.join(projectRoot, "public/index.html"),
+      path.join(projectRoot, "public/index.html"),
     ];
 
     for (const altPath of altPaths) {
-      console.log(`[ROOT] Trying alternate path: ${altPath}`);
+      logger.debug("Root Route", `Trying alternate path: ${altPath}`);
       if (fs.existsSync(altPath)) {
-        console.log(`[ROOT] Found index.html at alternate path: ${altPath}`);
+        logger.debug("Root Route", `Found index.html at alternate path: ${altPath}`);
         return res.sendFile(altPath);
       }
     }
 
     // If all fails, serve a fallback HTML
-    console.log(`[ROOT] No index.html found, serving fallback HTML`);
+    logger.debug("Root Route", "No index.html found, serving fallback HTML");
     res.send(`
       <html>
         <head>
@@ -204,12 +190,25 @@ app.get("/status", (req: Request, res: Response) => {
   });
 });
 
+// Health endpoint (alias for status)
+app.get("/health", (req: Request, res: Response) => {
+  res.json({
+    status: "healthy",
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV || "unknown",
+    services: {
+      database: "connected", // MongoDB is connected if we reach this
+    }
+  });
+});
+
 // API routes
+app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/api/v2", apiV2Routes);
 
 // Handle 404 - must be after all other routes
 app.use((req: Request, res: Response) => {
-  console.log(`[404] Not Found: ${req.method} ${req.url}`);
+  logger.warning("404 Error", `${req.method} ${req.url}`);
   res.status(404).json({ message: "Resource not found" });
 });
 
@@ -220,52 +219,36 @@ async function startServer() {
   try {
     // Connect to the MongoDB database
     await prisma.$connect();
-    console.log("Connected to MongoDB .... 🐲");
+    logger.database("MongoDB Connection", "Successfully connected to MongoDB 🐲");
 
-    // Log database connection details
-    const DatabaseInfo = {
-      "DB Name": ENV.DB_NAME,
-      User: ENV.DB_USER,
-      Host: ENV.DB_HOST,
-      Port: ENV.DB_PORT,
-    };
-    console.table(DatabaseInfo);
+    // Log database connection details in a clean format
+    logger.database("Database Info", `Name: ${ENV.DB_NAME}`);
+    logger.database("Database Info", `Host: ${ENV.DB_HOST}:${ENV.DB_PORT}`);
+    logger.database("Database Info", `User: ${ENV.DB_USER}`);
 
     // Determine port
     const port = process.env.PORT || 5000;
 
-    // Add more detailed logging for deployment troubleshooting
-    console.log(`[SERVER] Starting server with configuration:`);
-    console.log(`[SERVER] - Environment: ${process.env.NODE_ENV}`);
-    console.log(`[SERVER] - Port: ${port}`);
-    console.log(
-      `[SERVER] - Static files path: ${path.join(__dirname, "../public/static")}`
-    );
-    console.log(
-      `[SERVER] - Public directory exists: ${fs.existsSync(
-        path.join(__dirname, "../public")
-      )}`
-    );
+    // Server configuration logging
+    logger.startup("Server Configuration", "Initializing Express server");
+    logger.system("Environment", process.env.NODE_ENV || 'development');
+    logger.system("Port", port.toString());
+    logger.system("Static Path", path.join(projectRoot, "public/static"));
+    logger.system("Public Directory", fs.existsSync(path.join(projectRoot, "public")) ? '✓ exists' : '✗ missing');
 
     // Check specific required files for the root route
-    const indexHtmlPath = path.join(__dirname, "../public/static/index.html");
+    const indexHtmlPath = path.join(projectRoot, "public/static/index.html");
     const indexHtmlExists = fs.existsSync(indexHtmlPath);
-    console.log(
-      `[SERVER] - index.html exists at ${indexHtmlPath}: ${indexHtmlExists}`
-    );
+    logger.system("Index HTML", indexHtmlExists ? `✓ found at ${indexHtmlPath}` : `✗ missing at ${indexHtmlPath}`);
 
     if (!indexHtmlExists) {
-      console.warn(
-        `[SERVER] WARNING: index.html not found at ${indexHtmlPath}. Root route may not work properly.`
-      );
+      logger.warning("Static Files", `index.html not found - root route may not work properly`);
     }
 
     // Start the server
-    const server = app.listen(port, () => {
-      logger.database(`Server running on port `, `${port}`);
-      console.log(
-        `[SERVER] Server successfully started and listening on port ${port}`
-      );
+    const server = app.listen(port, '127.0.0.1', () => {
+      logger.success("Server Started", `Express server listening on port ${port}`);
+      logger.server("Server Ready", "All systems operational ✅");
     });
 
     // Add error handling for the server
@@ -279,6 +262,9 @@ async function startServer() {
     initParentSubscriptionReminderScheduler();
     initAnalyticsSystem();
     initPartnerServices();
+
+    // Initialize subscription reconciliation job
+    startReconciliationJob();
   } catch (error) {
     logger.error("Failed to connect to the database", error as string);
     process.exit(1);

@@ -101,7 +101,7 @@ export const envSchema = z.object({
   ),
   EMAIL_SMTP_USERNAME: stringNonEmpty().default("emailapikey"),
   EMAIL_SMTP_PASSWORD: stringNonEmpty(),
-  
+
   // Legacy SMTP Configuration (Zoho - kept for backward compatibility)
   ZOHO_SMTP_HOST: stringNonEmpty().default("smtp.zoho.com").optional(),
   ZOHO_SMTP_PORT: z.preprocess(
@@ -111,10 +111,11 @@ export const envSchema = z.object({
   ZOHO_SMTP_USERNAME: stringNonEmpty().optional(),
   ZOHO_SMTP_PASSWORD: stringNonEmpty().optional(),
 
-  // Lemon Squeeze Keys
-  LEMON_KEY: stringNonEmpty(),
-  LEMON_WEBHOOK_PAYMENT_STATUS: stringNonEmpty(),
-  LEMON_WEBHOOK_SUBSCRIPTION_STATUS: stringNonEmpty(),
+  // Polar Payment Keys
+  POLAR_ACCESS_TOKEN: stringNonEmpty().optional(),
+  POLAR_WEBHOOK_SECRET: stringNonEmpty().optional(),
+  POLAR_API_KEY: stringNonEmpty().optional(),
+  POLAR_BASE_URL: z.string().url().default("https://api.polar.sh"),
 
   // Cookies Options Configurations
   COOKIE_MAX_AGE: z.preprocess(

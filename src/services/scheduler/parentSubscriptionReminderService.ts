@@ -13,19 +13,19 @@ import { validateNotificationType } from "@/types/notification.types";
 export const sendParentSubscriptionReminders = async (): Promise<void> => {
   try {
     logger.info("Starting parent subscription reminder email process");
-    
+
     // Current time
     const now = new Date();
-    
+
     // 2 days ago
     const twoDaysAgo = subDays(now, 2);
-    
+
     // Format dates for logging
     const formattedNow = format(now, "yyyy-MM-dd HH:mm:ss");
     const formattedTwoDaysAgo = format(twoDaysAgo, "yyyy-MM-dd HH:mm:ss");
-    
+
     logger.info(`Looking for users created between ${formattedTwoDaysAgo} and now (${formattedNow})`);
-      // Find users who:
+    // Find users who:
     // 1. Registered around 2 days ago (between 2 days ago and 1.9 days ago)
     // 2. Have a parent's email
     // 3. Are on the free plan
@@ -46,7 +46,7 @@ export const sendParentSubscriptionReminders = async (): Promise<void> => {
       where: {
         createdAt: {
           lte: subDays(now, 1.9),
-          gte: subDays(now, 2.1), 
+          gte: subDays(now, 2.1),
         },
         parentsEmail: {
           not: null,
@@ -66,9 +66,9 @@ export const sendParentSubscriptionReminders = async (): Promise<void> => {
         createdAt: true
       }
     });
-    
+
     logger.info(`Found ${eligibleUsers.length} eligible users for parent subscription reminders`);
-    
+
     // Process each eligible user
     for (const user of eligibleUsers) {
       try {
@@ -79,7 +79,7 @@ export const sendParentSubscriptionReminders = async (): Promise<void> => {
         }
 
         logger.info(`Processing user ${user.name} (${user.email}) - parent: ${user.parentsEmail}`);
-        
+
         // Send the reminder email
         await sendParentSubscriptionReminderEmail(user, user.parentsEmail);        // Create notification record
         await prisma.notifier.create({
@@ -90,16 +90,18 @@ export const sendParentSubscriptionReminders = async (): Promise<void> => {
             notify: now,
           }
         });
-        
+
         logger.info(`Successfully processed parent subscription reminder for ${user.email}`);
-      } catch (error: any) {
-        logger.error(`Error processing parent subscription reminder for user ${user.id} (${user.email}): ${error.message}`);
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+        logger.error(`Error processing parent subscription reminder for user ${user.id} (${user.email}): ${errorMessage}`);
       }
     }
-    
+
     logger.info("Completed parent subscription reminder email process");
-  } catch (error: any) {
-    logger.error(`Failed to process parent subscription reminders: ${error.message}`);
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+    logger.error(`Failed to process parent subscription reminders: ${errorMessage}`);
     console.error(error);
   }
 };
@@ -109,24 +111,23 @@ export const initParentSubscriptionReminderScheduler = (): NodeJS.Timeout | null
   // Only run in production environment
   if (ENV.NODE_ENV !== "production") {
     logger.info("Parent subscription reminder scheduler not started (not in production)");
-    console.log("Parent subscription reminder scheduler not started (not in production)");
     return null;
   }
-  
+
   logger.info("Starting parent subscription reminder scheduler");
-  
+
   // Run immediately once
   sendParentSubscriptionReminders()
     .then(() => logger.info("Initial parent subscription reminder check completed"))
     .catch(err => logger.error(`Initial parent subscription reminder check failed: ${err.message}`));
-  
+
   // Schedule to run once every 24 hours
   const schedulerId = setInterval(async () => {
     await sendParentSubscriptionReminders();
   }, 24 * 60 * 60 * 1000); // 24 hours
-  
+
   logger.info("Parent subscription reminder scheduler started successfully");
-  
+
   return schedulerId;
 };
 

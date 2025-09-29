@@ -148,7 +148,7 @@ export const processNonSubscribedUsersBatch = async (): Promise<number> => {
  */
 export const processAllNonSubscribedUsers = async (): Promise<number> => {
   let totalEmailsSent = 0;
-  let batchSize = BATCH_SIZE;
+  const batchSize = BATCH_SIZE;
   let offset = 0;
   let continueProcessing = true;
   
