@@ -22,6 +22,7 @@ import prisma from "./config/db/prisma";
 import { ENV } from "./validations/envSchema";
 import logger from "./utils/chalkLogger";
 import apiV2Routes from "@routes/api/v2";
+import paymentRoutes from "@routes/api/v2/payment";
 import { errorHandler } from "./middleware/errorHandler";
 import {
   morganErrorHandler,
@@ -202,8 +203,7 @@ app.get("/health", (req: Request, res: Response) => {
 });
 
 // API routes
-import polarWebhooksRoutes from "@routes/polar-webhooks";
-app.use("/webhooks", polarWebhooksRoutes);
+app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/api/v2", apiV2Routes);
 
 // Handle 404 - must be after all other routes

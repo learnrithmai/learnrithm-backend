@@ -1,37 +1,41 @@
 import { Router } from 'express';
 import { polarWebhookHandler, getWebhookStatus } from '@/controllers/polar-webhook-controller';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
-import { webhookSecurityMiddleware, polarSignatureVerification } from '@/middleware/webhookSecurity';
+import { polarSignatureVerification } from '@/middleware/webhookSecurity';
 import express from 'express';
 
 const router = Router();
 
 /**
- * POST /api/v2/payment/polar/webhook
- * 🛡️ SECURED POLAR WEBHOOK ENDPOINT 🛡️
+ * POST /polar/webhook (mounted at /v2/payment and /api/v2/payment)
+ * � MINIMAL POLAR WEBHOOK ENDPOINT �
  * 
- * Security features enabled:
- * ✅ Bot and hacker detection
- * ✅ Malicious user agent blocking
- * ✅ Rate limiting (30 req/min per IP)
- * ✅ Suspicious IP filtering
- * ✅ Content type validation
- * ✅ Payload size limits
- * ✅ Optional signature verification
+ * Available at:
+ * - /v2/payment/polar/webhook (for Polar webhook calls)
+ * - /api/v2/payment/polar/webhook (for API consistency)
  * 
- * Balanced approach: Security + Functionality!
+ * Minimal security approach:
+ * ✅ Basic JSON parsing
+ * ✅ Optional signature verification only
+ * ❌ Rate limiting removed for webhook reliability
+ * ❌ Bot detection disabled for webhook compatibility
+ * 
+ * Direct and fast webhook processing!
  */
 router.post(
     '/polar/webhook',
     express.raw({ type: 'application/json', limit: '1mb' }), // Parse body first
-    webhookSecurityMiddleware,                    // Security shield (now has access to raw body)
-    polarSignatureVerification,                  // Optional signature verification
+    polarSignatureVerification,                  // Optional signature verification only
     asyncWrapper(polarWebhookHandler)
 );
 
 /**
- * GET /api/v2/payment/polar/status/:eventId
+ * GET /polar/status/:eventId (mounted at /v2/payment and /api/v2/payment)
  * Get processing status of a webhook event (for debugging)
+ * 
+ * Available at:
+ * - /v2/payment/polar/status/:eventId
+ * - /api/v2/payment/polar/status/:eventId
  */
 router.get(
     '/polar/status/:eventId',
@@ -39,29 +43,37 @@ router.get(
 );
 
 /**
- * GET /api/v2/payment/polar/health
+ * GET /polar/health (mounted at /v2/payment and /api/v2/payment)
  * Simple health check for Polar payment integration
+ * 
+ * Available at:
+ * - /v2/payment/polar/health
+ * - /api/v2/payment/polar/health
  */
 router.get('/polar/health', (req, res) => {
     res.status(200).json({
         status: 'ok',
         service: 'polar-payments',
-        mode: 'secured-mode',
+        mode: 'minimal-security-mode',
         security: {
-            botProtection: true,
-            rateLimit: true,
+            botProtection: false,
+            rateLimit: false,
             signatureVerification: !!process.env.POLAR_WEBHOOK_SECRET,
             payloadSizeLimit: '1MB',
-            maliciousUABlocking: true
+            maliciousUABlocking: false
         },
         timestamp: new Date().toISOString(),
-        message: 'Polar webhook integration is running securely! 🛡️🚀'
+        message: 'Polar webhook integration running in minimal mode! 🚀⚡'
     });
 });
 
 /**
- * GET /api/v2/payment/security/status
+ * GET /security/status (mounted at /v2/payment and /api/v2/payment)
  * Security status and statistics endpoint
+ * 
+ * Available at:
+ * - /v2/payment/security/status
+ * - /api/v2/payment/security/status
  */
 router.get('/security/status', (req, res) => {
     res.status(200).json({
