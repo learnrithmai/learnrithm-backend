@@ -118,6 +118,53 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
         data: { plan: planType }
     });
 
+    // Referral system logic
+    try {
+        const userReferral = await prisma.userReferred.findFirst({
+            where: { userId: user.id },
+        });
+
+        if (userReferral) {
+            try {
+                const referrer = await prisma.partner.findUnique({
+                    where: { id: userReferral.partnerId },
+                });
+
+                if (referrer) {
+                    // Calculate 60% commission from the total amount (amount is already in dollars)
+                    const referralAmount = amount ? Number(amount) * 0.6 / 100 : 0; // 60% of the subscription price
+
+                    await prisma.partner.update({
+                        where: { id: referrer.id },
+                        data: {
+                            totalCashEarned: {
+                                increment: referralAmount
+                            },
+                            totalReferredUsers: referrer.totalReferredUsers + 1,
+                        },
+                    });
+
+                    await prisma.referralCode.update({
+                        where: { code: userReferral.refCodeUsed },
+                        data: {
+                            referredAmount: {
+                                increment: referralAmount
+                            },
+                        },
+                    });
+
+                    log.success(`Referral processed: $${referralAmount.toFixed(2)} for partner ${referrer.id}`);
+                }
+            } catch (err: unknown) {
+                log.error("Error processing partner referral:", err instanceof Error ? err.message : String(err));
+                // Continue execution despite partner error
+            }
+        }
+    } catch (err: unknown) {
+        log.error("Error in referral system:", err instanceof Error ? err.message : String(err));
+        // Continue execution despite referral error
+    }
+
     log.success(`Order paid processed for ${email} - Plan: ${planType}`);
 }
 
@@ -209,6 +256,41 @@ async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void
         where: { id: user.id },
         data: { plan: planType }
     });
+
+    // Referral system logic for subscription creation
+    try {
+        const userReferral = await prisma.userReferred.findFirst({
+            where: { userId: user.id },
+        });
+
+        if (userReferral) {
+            try {
+                const referrer = await prisma.partner.findUnique({
+                    where: { id: userReferral.partnerId },
+                });
+
+                if (referrer) {
+                    // For subscription creation, we might not have the amount directly
+                    // We can either set a default amount or skip until first payment
+                    // Let's increment the referred users count for now
+                    await prisma.partner.update({
+                        where: { id: referrer.id },
+                        data: {
+                            totalReferredUsers: referrer.totalReferredUsers + 1,
+                        },
+                    });
+
+                    log.success(`Referral user count updated for partner ${referrer.id}`);
+                }
+            } catch (err: unknown) {
+                log.error("Error processing partner referral:", err instanceof Error ? err.message : String(err));
+                // Continue execution despite partner error
+            }
+        }
+    } catch (err: unknown) {
+        log.error("Error in referral system:", err instanceof Error ? err.message : String(err));
+        // Continue execution despite referral error
+    }
 
     log.success(`Subscription created for ${email} - Plan: ${planType}`);
 }
