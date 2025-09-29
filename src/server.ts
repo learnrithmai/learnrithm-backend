@@ -181,6 +181,16 @@ app.get("/", (req: Request, res: Response) => {
   }
 });
 
+// Root endpoint for basic health check
+app.get("/", (req: Request, res: Response) => {
+  res.json({
+    message: "Learnrithm API Server is running",
+    status: "healthy",
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV || "unknown",
+  });
+});
+
 // Status endpoint for health checks
 app.get("/status", (req: Request, res: Response) => {
   res.json({
@@ -246,7 +256,7 @@ async function startServer() {
     }
 
     // Start the server
-    const server = app.listen(port, '127.0.0.1', () => {
+    const server = app.listen(port, '0.0.0.0', () => {
       logger.success("Server Started", `Express server listening on port ${port}`);
       logger.server("Server Ready", "All systems operational ✅");
     });
