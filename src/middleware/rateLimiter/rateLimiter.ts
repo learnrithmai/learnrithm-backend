@@ -1,5 +1,6 @@
 import { RateLimiterMemory, RateLimiterRes } from "rate-limiter-flexible";
 import { Request, Response, NextFunction } from "express";
+import logger from "../../utils/chalkLogger";
 
 // Increase points for production environment
 const points = process.env.NODE_ENV === "production" ? 30 : 10; // More lenient in production
@@ -31,7 +32,7 @@ export const rateLimiterMiddleware = async (
     next();
   } catch (error) {
     if (error instanceof Error) {
-      console.error(error);
+      logger.error("Rate Limiter Error", error.message);
       res.status(500).send("Internal Server Error");
     } else {
       const rateLimiterRes = error as RateLimiterRes; // Explicitly cast error
@@ -43,9 +44,7 @@ export const rateLimiterMiddleware = async (
         new Date(Date.now() + rateLimiterRes.msBeforeNext).toISOString(),
       );
       res.status(429).send("Too Many Requests");
-      console.warn(
-        `Rate limit exceeded for IP ${req.ip}. Retry after ${rateLimiterRes.msBeforeNext} ms.`,
-      );
+      logger.warning("Rate Limit Exceeded", `IP ${req.ip} exceeded limit. Retry after ${Math.round(rateLimiterRes.msBeforeNext / 1000)}s`);
       // Do NOT call next() here - it will cause the request to continue processing
       // after we've already sent a response
     }

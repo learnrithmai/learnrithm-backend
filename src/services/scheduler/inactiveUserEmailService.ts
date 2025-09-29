@@ -180,7 +180,7 @@ export const processInactiveUserBatch = async (): Promise<number> => {
  */
 export const processAllInactiveUsers = async (): Promise<number> => {
   let totalEmailsSent = 0;
-  let batchSize = BATCH_SIZE;
+  const batchSize = BATCH_SIZE;
   let offset = 0;
   let continueProcessing = true;
   

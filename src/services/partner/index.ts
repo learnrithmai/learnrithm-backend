@@ -1,5 +1,5 @@
 import { initPartnerReferralScheduler } from './partnerReferralScheduler';
-import { pinoLog as logger } from '../../config/logging/pinoConfig';
+import logger from '../../utils/chalkLogger';
 
 /**
  * Initialize the partner services
@@ -9,9 +9,9 @@ export function initPartnerServices(): void {
   try {
     // Start the scheduler for partner referral reports
     initPartnerReferralScheduler();
-    logger.info('Partner services initialized successfully');
+    logger.service('Partner Services', 'Initialized successfully ✓');
   } catch (error) {
-    logger.error(`Failed to initialize partner services: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    logger.error('Partner Services', error instanceof Error ? error.message : 'Failed to initialize partner services');
     // We don't want to crash the server if partner services fail to initialize
     // Just log the error and continue
   }

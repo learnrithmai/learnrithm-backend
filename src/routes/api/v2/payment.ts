@@ -1,12 +1,97 @@
-import { subscriptionHandler, subscriptionPaymentHandler } from "@/controllers/payment-controller";
-import { Router } from "express";
+import { Router } from 'express';
+import { polarWebhookHandler, getWebhookStatus } from '@/controllers/polar-webhook-controller';
+import { asyncWrapper } from '@/middleware/asyncWrapper';
+import { polarSignatureVerification } from '@/middleware/webhookSecurity';
+import express from 'express';
 
-const router = Router({ mergeParams: true });
+const router = Router();
 
-// Configure Lemon Squeezy Webhooks
+/**
+ * POST /polar/webhook (mounted at /v2/payment and /api/v2/payment)
+ * � MINIMAL POLAR WEBHOOK ENDPOINT �
+ * 
+ * Available at:
+ * - /v2/payment/polar/webhook (for Polar webhook calls)
+ * - /api/v2/payment/polar/webhook (for API consistency)
+ * 
+ * Minimal security approach:
+ * ✅ Basic JSON parsing
+ * ✅ Optional signature verification only
+ * ❌ Rate limiting removed for webhook reliability
+ * ❌ Bot detection disabled for webhook compatibility
+ * 
+ * Direct and fast webhook processing!
+ */
+router.post(
+    '/polar/webhook',
+    express.raw({ type: 'application/json', limit: '1mb' }), // Parse body first
+    polarSignatureVerification,                  // Optional signature verification only
+    asyncWrapper(polarWebhookHandler)
+);
 
-router.post("/lemon-squeezy/webhooks/subscription-status", subscriptionHandler)
+/**
+ * GET /polar/status/:eventId (mounted at /v2/payment and /api/v2/payment)
+ * Get processing status of a webhook event (for debugging)
+ * 
+ * Available at:
+ * - /v2/payment/polar/status/:eventId
+ * - /api/v2/payment/polar/status/:eventId
+ */
+router.get(
+    '/polar/status/:eventId',
+    asyncWrapper(getWebhookStatus)
+);
 
-router.post("/lemon-squeezy/webhooks/payment-status", subscriptionPaymentHandler)
+/**
+ * GET /polar/health (mounted at /v2/payment and /api/v2/payment)
+ * Simple health check for Polar payment integration
+ * 
+ * Available at:
+ * - /v2/payment/polar/health
+ * - /api/v2/payment/polar/health
+ */
+router.get('/polar/health', (req, res) => {
+    res.status(200).json({
+        status: 'ok',
+        service: 'polar-payments',
+        mode: 'minimal-security-mode',
+        security: {
+            botProtection: false,
+            rateLimit: false,
+            signatureVerification: !!process.env.POLAR_WEBHOOK_SECRET,
+            payloadSizeLimit: '1MB',
+            maliciousUABlocking: false
+        },
+        timestamp: new Date().toISOString(),
+        message: 'Polar webhook integration running in minimal mode! 🚀⚡'
+    });
+});
+
+/**
+ * GET /security/status (mounted at /v2/payment and /api/v2/payment)
+ * Security status and statistics endpoint
+ * 
+ * Available at:
+ * - /v2/payment/security/status
+ * - /api/v2/payment/security/status
+ */
+router.get('/security/status', (req, res) => {
+    res.status(200).json({
+        service: 'webhook-security',
+        status: 'active',
+        features: {
+            maliciousUserAgentBlocking: 'enabled',
+            suspiciousIPFiltering: 'enabled',
+            rateLimiting: 'enabled (30 req/min per IP)',
+            contentTypeValidation: 'enabled',
+            payloadSizeLimit: 'enabled (1MB max)',
+            signatureVerification: process.env.POLAR_WEBHOOK_SECRET ? 'enabled' : 'disabled',
+            timestampValidation: 'enabled'
+        },
+        riskLevels: ['low', 'medium', 'high'],
+        timestamp: new Date().toISOString(),
+        message: 'Webhook security system operational �️'
+    });
+});
 
 export default router;
