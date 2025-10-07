@@ -380,7 +380,62 @@ export async function generateAnalyticsReport(
         createdAt: feedback.createdAt
       }));
 
-    // Create report record - using a temporary approach until Prisma client is updated
+    // MESSAGING STATISTICS
+    // Get conversations created in the period
+    const newConversationsCount = await prisma.conversation.count({
+      where: {
+        createdAt: {
+          gte: startDate,
+          lte: endDate
+        },
+        isDeleted: false
+      }
+    });
+
+    // Get messages sent in the period
+    const messagesInPeriod = await prisma.message.findMany({
+      where: {
+        timestamp: {
+          gte: startDate,
+          lte: endDate
+        }
+      },
+      select: {
+        id: true,
+        role: true,
+        timestamp: true
+      }
+    });
+
+    const totalMessagesCount = messagesInPeriod.length;
+
+    // Count messages by role (user vs assistant)
+    const messagesByRole = new Map<string, number>();
+    messagesInPeriod.forEach((message: { id: string; role: string; timestamp: Date }) => {
+      const role = message.role || 'unknown';
+      messagesByRole.set(role, (messagesByRole.get(role) || 0) + 1);
+    });
+
+    // Get active conversations (conversations that had messages in the period)
+    const activeConversations = await prisma.conversation.findMany({
+      where: {
+        isDeleted: false,
+        messages: {
+          some: {
+            timestamp: {
+              gte: startDate,
+              lte: endDate
+            }
+          }
+        }
+      },
+      select: {
+        id: true,
+        userId: true,
+        title: true,
+        createdAt: true
+      }
+    });
     // Note: We're using a workaround due to the Prisma client not being updated yet
     // This will be stored in memory until the database is properly connected
     const report = {
@@ -407,6 +462,10 @@ export async function generateAnalyticsReport(
       feedbackByRating: Object.fromEntries(feedbackByRating.entries()),
       feedbackBySource: Object.fromEntries(feedbackBySource.entries()),
       recentFeedback,
+      newConversationsCount,
+      totalMessagesCount,
+      messagesByRole: Object.fromEntries(messagesByRole.entries()),
+      activeConversationsCount: activeConversations.length,
       recipientEmail: RECIPIENT_EMAILS.join(', ')
     };
 
@@ -432,7 +491,11 @@ export async function generateAnalyticsReport(
         averageRating,
         feedbackByRating: Object.fromEntries(feedbackByRating.entries()),
         feedbackBySource: Object.fromEntries(feedbackBySource.entries()),
-        recentFeedback
+        recentFeedback,
+        newConversationsCount,
+        totalMessagesCount,
+        messagesByRole: Object.fromEntries(messagesByRole.entries()),
+        activeConversationsCount: activeConversations.length
       }
     );
 
@@ -551,6 +614,18 @@ function generateEmailContent(
                 </div>
               `).join('')}
             ` : '<p>No recent feedback</p>'}
+          </div>
+          
+          <h2>💬 Messaging Activity</h2>
+          <div class="stat-box">
+            <p><strong>New Conversations:</strong> ${data.newConversationsCount}</p>
+            <p><strong>Total Messages:</strong> ${data.totalMessagesCount}</p>
+            <p><strong>Active Conversations:</strong> ${data.activeConversationsCount}</p>
+            ${data.messagesByRole && Object.keys(data.messagesByRole).length > 0 ? `
+              <p><strong>Messages by Role:</strong><br>
+                ${Object.entries(data.messagesByRole).map(([role, count]) => `${role}: ${count}`).join('<br>')}
+              </p>
+            ` : ''}
           </div>
           
           <div class="footer">
