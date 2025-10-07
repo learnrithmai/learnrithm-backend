@@ -304,11 +304,13 @@ export async function generateAnalyticsReport(
       }
     });
 
-    // Get new quiz questions in the period
-    const newQuestionsCount = await prisma.quizQuestion.count({
+    // Get quiz completions in the period (changed from quizQuestion to QuizResult)
+    const quizCompletionsCount = await prisma.quizResult.count({
       where: {
-        // This assumes there's a createdAt field, which isn't shown in the schema
-        // May need to adjust this query based on actual schema
+        createdAt: {
+          gte: startDate,
+          lte: endDate
+        }
       }
     });
 
@@ -324,6 +326,59 @@ export async function generateAnalyticsReport(
         }
       }
     });
+
+    // FEEDBACK STATISTICS
+    // Get feedback in the period
+    const feedbackInPeriod = await prisma.feedback.findMany({
+      where: {
+        createdAt: {
+          gte: startDate,
+          lte: endDate
+        }
+      },
+      select: {
+        id: true,
+        rating: true,
+        comment: true,
+        email: true,
+        userId: true,
+        country: true,
+        source: true,
+        createdAt: true
+      }
+    });
+
+    // Calculate feedback statistics
+    const totalFeedbackCount = feedbackInPeriod.length;
+    const averageRating = totalFeedbackCount > 0
+      ? feedbackInPeriod.reduce((sum, feedback) => sum + (feedback.rating || 0), 0) / totalFeedbackCount
+      : 0;
+
+    // Count feedback by rating
+    const feedbackByRating = new Map<number, number>();
+    feedbackInPeriod.forEach(feedback => {
+      const rating = feedback.rating || 0;
+      feedbackByRating.set(rating, (feedbackByRating.get(rating) || 0) + 1);
+    });
+
+    // Count feedback by source
+    const feedbackBySource = new Map<string, number>();
+    feedbackInPeriod.forEach(feedback => {
+      const source = feedback.source || 'unknown';
+      feedbackBySource.set(source, (feedbackBySource.get(source) || 0) + 1);
+    });
+
+    // Get recent feedback (last 5) for display in email
+    const recentFeedback = feedbackInPeriod
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, 5)
+      .map(feedback => ({
+        rating: feedback.rating,
+        comment: feedback.comment,
+        email: feedback.email,
+        source: feedback.source,
+        createdAt: feedback.createdAt
+      }));
 
     // Create report record - using a temporary approach until Prisma client is updated
     // Note: We're using a workaround due to the Prisma client not being updated yet
@@ -345,8 +400,13 @@ export async function generateAnalyticsReport(
       planDistribution: Object.fromEntries(planDistribution.entries()),
       totalRevenue,
       newCoursesCount,
-      newQuestionsCount,
+      quizCompletionsCount,
       returningUserCount,
+      totalFeedbackCount,
+      averageRating,
+      feedbackByRating: Object.fromEntries(feedbackByRating.entries()),
+      feedbackBySource: Object.fromEntries(feedbackBySource.entries()),
+      recentFeedback,
       recipientEmail: RECIPIENT_EMAILS.join(', ')
     };
 
@@ -366,8 +426,13 @@ export async function generateAnalyticsReport(
         planDistribution: Object.fromEntries(planDistribution.entries()),
         totalRevenue,
         newCoursesCount,
-        newQuestionsCount,
-        returningUserCount
+        quizCompletionsCount,
+        returningUserCount,
+        totalFeedbackCount,
+        averageRating,
+        feedbackByRating: Object.fromEntries(feedbackByRating.entries()),
+        feedbackBySource: Object.fromEntries(feedbackBySource.entries()),
+        recentFeedback
       }
     );
 
@@ -463,11 +528,29 @@ function generateEmailContent(
             <p><strong>Total Revenue:</strong> $${data.totalRevenue.toFixed(2)}</p>
           </div>
           
-          <h2>📊 Platform Engagement</h2>
+          <h2>📝 User Feedback</h2>
           <div class="stat-box">
-            <p><strong>New Courses Created:</strong> ${data.newCoursesCount}</p>
-            <p><strong>New Quiz Questions Created:</strong> ${data.newQuestionsCount}</p>
-            <p><strong>Returning Users:</strong> ${data.returningUserCount}</p>
+            <p><strong>Total Feedback:</strong> ${data.totalFeedbackCount}</p>
+            <p><strong>Average Rating:</strong> ${data.averageRating ? data.averageRating.toFixed(1) : 'No ratings'}</p>
+            ${data.feedbackByRating && Object.keys(data.feedbackByRating).length > 0 ? `
+              <p><strong>Rating Distribution:</strong><br>
+                ${Object.entries(data.feedbackByRating).map(([rating, count]) => `${rating}⭐: ${count}`).join('<br>')}
+              </p>
+            ` : ''}
+            ${data.feedbackBySource && Object.keys(data.feedbackBySource).length > 0 ? `
+              <p><strong>Feedback by Source:</strong><br>
+                ${Object.entries(data.feedbackBySource).map(([source, count]) => `${source}: ${count}`).join('<br>')}
+              </p>
+            ` : ''}
+            ${data.recentFeedback && data.recentFeedback.length > 0 ? `
+              <h3>Recent Feedback</h3>
+              ${data.recentFeedback.map((feedback: { rating: number; comment?: string; email: string; source: string; createdAt: Date }) => `
+                <div style="border: 1px solid #ddd; padding: 10px; margin: 5px 0; border-radius: 3px;">
+                  <p><strong>${feedback.rating}⭐</strong> - ${feedback.email} (${feedback.source})</p>
+                  ${feedback.comment ? `<p><em>"${feedback.comment}"</em></p>` : ''}
+                </div>
+              `).join('')}
+            ` : '<p>No recent feedback</p>'}
           </div>
           
           <div class="footer">

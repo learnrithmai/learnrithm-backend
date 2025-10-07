@@ -819,13 +819,19 @@ model AnalyticsReport {
   
   // Platform Engagement
   newCoursesCount      Int
-  newQuestionsCount    Int
+  quizCompletionsCount Int             // Changed from newQuestionsCount to track quiz completions
   returningUserCount   Int             // Users who logged back in
+  
+  // Feedback Statistics
+  totalFeedbackCount   Int             // Total feedback received in period
+  averageRating        Float?          // Average rating from feedback
+  feedbackByRating     Json            // Distribution of feedback by rating
+  feedbackBySource     Json            // Distribution of feedback by source
+  recentFeedback       Json            // Recent feedback entries for display
   
   // Metadata
   recipientEmail       String
   emailSent            Boolean         @default(false)
-  emailSentAt          DateTime?
   
   // Timestamps
   createdAt            DateTime        @default(now())

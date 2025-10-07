@@ -3,12 +3,9 @@ import { generatePartnerReferralReports, ReportFrequency } from './partnerReferr
 import { pinoLog as logger } from '../../config/logging/pinoConfig';
 import { ENV } from '../../validations/envSchema';
 
-// Cron expressions:
-// Daily report: Run every day at 18:00 (6 PM)
-const DAILY_CRON = '0 18 * * *';
-
-// Weekly report: Run every Monday at 9:00 AM
-const WEEKLY_CRON = '0 9 * * 1';
+//# Cron expressions:
+// Weekly report: Run every Sunday at 23:59 (11:59 PM)
+const WEEKLY_CRON = '59 23 * * 0';
 
 // Monthly report: Run on the 1st of each month at 10:00 AM
 const MONTHLY_CRON = '0 10 1 * *';
@@ -18,7 +15,7 @@ const YEARLY_CRON = '0 11 1 1 *';
 
 /**
  * Initialize partner referral report scheduler
- */
+ *# Initialize partner referral report scheduler
 export function initPartnerReferralScheduler(): void {
   try {
     // Skip scheduling if in development or test environment
@@ -27,20 +24,7 @@ export function initPartnerReferralScheduler(): void {
       return;
     }
 
-    // Schedule daily reports
-    new CronJob(
-      DAILY_CRON,
-      () => {
-        logger.info('Running daily partner referral report job');
-        generatePartnerReferralReports(ReportFrequency.daily)
-          .catch(err => logger.error(`Error in daily partner referral report job: ${err.message}`));
-      },
-      null,
-      true,
-      'UTC'
-    );
-
-    // Schedule weekly reports
+    // Schedule weekly reports (every Sunday at 23:59)
     new CronJob(
       WEEKLY_CRON,
       () => {
