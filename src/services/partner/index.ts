@@ -19,4 +19,4 @@ export function initPartnerServices(): void {
 
 // Export types and enums
 export * from './partnerReferralService';
-export * from './partnerReferralScheduler';
+// Note: initPartnerReferralScheduler is imported and used directly above

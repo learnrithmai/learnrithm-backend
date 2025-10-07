@@ -15,7 +15,7 @@ const YEARLY_CRON = '0 11 1 1 *';
 
 /**
  * Initialize partner referral report scheduler
- *# Initialize partner referral report scheduler
+ */
 export function initPartnerReferralScheduler(): void {
   try {
     // Skip scheduling if in development or test environment
