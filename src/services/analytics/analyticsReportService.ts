@@ -290,7 +290,7 @@ export async function generateAnalyticsReport(
 
     // Calculate total revenue
     const totalRevenue = subscriptionInvoices.reduce((sum, invoice) => {
-      return sum + (invoice.amount || 0);
+      return sum + (Number(invoice.amount) || 0);
     }, 0);
 
     // PLATFORM ENGAGEMENT
@@ -351,13 +351,13 @@ export async function generateAnalyticsReport(
     // Calculate feedback statistics
     const totalFeedbackCount = feedbackInPeriod.length;
     const averageRating = totalFeedbackCount > 0
-      ? feedbackInPeriod.reduce((sum, feedback) => sum + (feedback.rating || 0), 0) / totalFeedbackCount
+      ? feedbackInPeriod.reduce((sum, feedback) => sum + (Number(feedback.rating) || 0), 0) / totalFeedbackCount
       : 0;
 
     // Count feedback by rating
     const feedbackByRating = new Map<number, number>();
     feedbackInPeriod.forEach(feedback => {
-      const rating = feedback.rating || 0;
+      const rating = Number(feedback.rating) || 0;
       feedbackByRating.set(rating, (feedbackByRating.get(rating) || 0) + 1);
     });
 
@@ -393,7 +393,7 @@ export async function generateAnalyticsReport(
     });
 
     // Get messages sent in the period
-    const messagesInPeriod = await prisma.message.findMany({
+    const messagesInPeriod = await (prisma as any).message.findMany({
       where: {
         timestamp: {
           gte: startDate,
@@ -403,7 +403,8 @@ export async function generateAnalyticsReport(
       select: {
         id: true,
         role: true,
-        timestamp: true
+        timestamp: true,
+        conversationId: true
       }
     });
 
@@ -411,23 +412,22 @@ export async function generateAnalyticsReport(
 
     // Count messages by role (user vs assistant)
     const messagesByRole = new Map<string, number>();
-    messagesInPeriod.forEach((message: { id: string; role: string; timestamp: Date }) => {
+    messagesInPeriod.forEach((message: any) => {
       const role = message.role || 'unknown';
       messagesByRole.set(role, (messagesByRole.get(role) || 0) + 1);
     });
 
     // Get active conversations (conversations that had messages in the period)
-    const activeConversations = await prisma.conversation.findMany({
+    // Use the existing messagesInPeriod to extract unique conversation IDs
+    const conversationIds = [...new Set(messagesInPeriod.map((msg: any) => String(msg.conversationId)))];
+
+    // Get conversation details for active conversations
+    const activeConversations = await (prisma as any).conversation.findMany({
       where: {
-        isDeleted: false,
-        messages: {
-          some: {
-            timestamp: {
-              gte: startDate,
-              lte: endDate
-            }
-          }
-        }
+        id: {
+          in: conversationIds
+        },
+        isDeleted: false
       },
       select: {
         id: true,
