@@ -463,45 +463,70 @@ model PayoutRequest {
 //   Payment models     //
 //////////////////////////
 
+
 model Subscription {
   id                     String @id @map("_id") // Remove @default(auto()) @db.ObjectId to accept any string ID
-  
+
   // User Information
-  userId                 String @unique
-  email                  String @unique
-  
+  userId                 String // Remove @unique to allow multiple subscriptions per user
+  email                  String // Remove @unique to allow multiple subscriptions per user
+
   // Payment Method
   cardBrand              String?
   cardLastFour           String?
-  
+
   // Subscription Details
   status                 String
   product                String
   trialEndsAt            String?
-  
+
   // Dates
   subscriptionCreatedAt  String
   subscriptionStartAt    String
   subscriptionRenewsAt   String
 }
 
+model WebhookEvent {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  // Event Details
+  eventType   String   // e.g., 'charge.success', 'subscription.create'
+  eventId     String   @unique // Paystack's unique event identifier
+  processed   Boolean  @default(false)
+  processedAt DateTime?
+
+  // Event Data (store raw payload for debugging)
+  rawPayload  Json
+
+  // Error tracking
+  errorCount  Int      @default(0)
+  lastError   String?
+
+  // Timestamps
+  createdAt   DateTime @default(now())
+
+  @@index([eventType])
+  @@index([processed])
+  @@index([createdAt])
+}
+
 model SubscriptionInvoice {
-  id                   String @id @map("_id") // Remove @default(auto()) @db.ObjectId
-  
+  id                   String @id @map("_id")
+
   // Relationships
   subscriptionId       String
   userId               String
   email                String
-  
+
   // Invoice Details
   status               String
   product              String
   billingReason        String
-  
+
   // Payment Details
-  amount               Float?  // Total payment amount as decimal (e.g., 12.50)
-  currency             String? // Currency code (USD, EUR, etc.)
-  
+  amount               Float?
+  currency             String?
+
   // Period
   subscriptionStartAt  String
   subscriptionEndAt    String

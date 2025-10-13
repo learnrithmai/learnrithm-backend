@@ -288,31 +288,102 @@ export async function generateAnalyticsReport(
       }
     });
 
-    // Calculate total revenue
-    const totalRevenue = subscriptionInvoices.reduce((sum, invoice) => {
-      return sum + (Number(invoice.amount) || 0);
-    }, 0);
+    // Calculate total revenue by currency
+    const revenueByCurrency = new Map<string, number>();
+    subscriptionInvoices.forEach(invoice => {
+      const currency = invoice.currency || 'unknown';
+      const amount = Number(invoice.amount) || 0;
+      revenueByCurrency.set(currency, (revenueByCurrency.get(currency) || 0) + amount);
+    });
 
     // PLATFORM ENGAGEMENT
-    // Get new courses in the period
-    const newCoursesCount = await prisma.course.count({
+    // Get new courses in the period with user data for country stats
+    const newCourses = await prisma.course.findMany({
       where: {
         createdAt: {
           gte: startDate,
           lte: endDate
         }
+      },
+      select: {
+        id: true,
+        userId: true
       }
     });
 
-    // Get quiz completions in the period (changed from quizQuestion to QuizResult)
-    const quizCompletionsCount = await prisma.quizResult.count({
+    const newCoursesCount = newCourses.length;
+
+    // Get users for courses to aggregate by country
+    const courseUserIds = [...new Set(newCourses.map(course => course.userId).filter(Boolean))];
+    const courseUsers = await prisma.user.findMany({
+      where: {
+        id: { in: courseUserIds as string[] }
+      },
+      select: {
+        id: true,
+        country: true
+      }
+    });
+
+    const courseCountryMap = new Map<string, number>();
+    newCourses.forEach(course => {
+      const user = courseUsers.find(u => u.id === course.userId);
+      const country = user?.country || 'unknown';
+      courseCountryMap.set(country, (courseCountryMap.get(country) || 0) + 1);
+    });
+
+    let topCourseCountry = null;
+    let maxCourses = 0;
+    for (const [country, count] of courseCountryMap.entries()) {
+      if (count > maxCourses) {
+        maxCourses = count;
+        topCourseCountry = country;
+      }
+    }
+
+    // Get quiz completions in the period with user data for country stats
+    const quizResults = await prisma.quizResult.findMany({
       where: {
         createdAt: {
           gte: startDate,
           lte: endDate
         }
+      },
+      select: {
+        id: true,
+        userId: true
       }
     });
+
+    const quizCompletionsCount = quizResults.length;
+
+    // Get users for quiz results to aggregate by country
+    const quizUserIds = [...new Set(quizResults.map(quiz => quiz.userId).filter(Boolean))];
+    const quizUsers = await prisma.user.findMany({
+      where: {
+        id: { in: quizUserIds as string[] }
+      },
+      select: {
+        id: true,
+        country: true
+      }
+    });
+
+    const quizCountryMap = new Map<string, number>();
+    quizResults.forEach(quiz => {
+      const user = quizUsers.find(u => u.id === quiz.userId);
+      const country = user?.country || 'unknown';
+      quizCountryMap.set(country, (quizCountryMap.get(country) || 0) + 1);
+    });
+
+    let topQuizCountry = null;
+    let maxQuizzes = 0;
+    for (const [country, count] of quizCountryMap.entries()) {
+      if (count > maxQuizzes) {
+        maxQuizzes = count;
+        topQuizCountry = country;
+      }
+    }
 
     // Get returning users (users who logged in during the period, but weren't created during the period)
     const returningUserCount = await prisma.user.count({
@@ -392,7 +463,7 @@ export async function generateAnalyticsReport(
       }
     });
 
-    // Get messages sent in the period
+    // Get messages sent in the period with conversation and user data
     const messagesInPeriod = await (prisma as any).message.findMany({
       where: {
         timestamp: {
@@ -404,7 +475,12 @@ export async function generateAnalyticsReport(
         id: true,
         role: true,
         timestamp: true,
-        conversationId: true
+        conversationId: true,
+        conversation: {
+          select: {
+            userId: true
+          }
+        }
       }
     });
 
@@ -416,6 +492,36 @@ export async function generateAnalyticsReport(
       const role = message.role || 'unknown';
       messagesByRole.set(role, (messagesByRole.get(role) || 0) + 1);
     });
+
+    // Get country-wise message statistics
+    const userIds = [...new Set(messagesInPeriod.map((msg: any) => msg.conversation?.userId as string).filter((id: string) => Boolean(id)))] as string[];
+    const users = await prisma.user.findMany({
+      where: {
+        id: { in: userIds as string[] }
+      },
+      select: {
+        id: true,
+        country: true
+      }
+    });
+
+    const countryMessageMap = new Map<string, number>();
+    messagesInPeriod.forEach((message: any) => {
+      const userId = message.conversation?.userId;
+      const user = users.find(u => u.id === userId);
+      const country = user?.country || 'unknown';
+      countryMessageMap.set(country, (countryMessageMap.get(country) || 0) + 1);
+    });
+
+    // Find top country by message count
+    let topMessageCountry = null;
+    let maxMessages = 0;
+    for (const [country, count] of countryMessageMap.entries()) {
+      if (count > maxMessages) {
+        maxMessages = count;
+        topMessageCountry = country;
+      }
+    }
 
     // Get active conversations (conversations that had messages in the period)
     // Use the existing messagesInPeriod to extract unique conversation IDs
@@ -453,9 +559,13 @@ export async function generateAnalyticsReport(
       partnersWithReferrals: partnersWithReferralsData,
       newSubscriptionCount: newSubscriptions.length,
       planDistribution: Object.fromEntries(planDistribution.entries()),
-      totalRevenue,
+      revenueByCurrency: Object.fromEntries(revenueByCurrency.entries()),
       newCoursesCount,
+      courseCountryData: Object.fromEntries(courseCountryMap.entries()),
+      topCourseCountry,
       quizCompletionsCount,
+      quizCountryData: Object.fromEntries(quizCountryMap.entries()),
+      topQuizCountry,
       returningUserCount,
       totalFeedbackCount,
       averageRating,
@@ -465,6 +575,8 @@ export async function generateAnalyticsReport(
       newConversationsCount,
       totalMessagesCount,
       messagesByRole: Object.fromEntries(messagesByRole.entries()),
+      countryMessageData: Object.fromEntries(countryMessageMap.entries()),
+      topMessageCountry,
       activeConversationsCount: activeConversations.length,
       recipientEmail: RECIPIENT_EMAILS.join(', ')
     };
@@ -483,9 +595,13 @@ export async function generateAnalyticsReport(
         partnersWithReferrals: partnersWithReferralsData,
         newSubscriptionCount: newSubscriptions.length,
         planDistribution: Object.fromEntries(planDistribution.entries()),
-        totalRevenue,
+        revenueByCurrency: Object.fromEntries(revenueByCurrency.entries()),
         newCoursesCount,
+        courseCountryData: Object.fromEntries(courseCountryMap.entries()),
+        topCourseCountry,
         quizCompletionsCount,
+        quizCountryData: Object.fromEntries(quizCountryMap.entries()),
+        topQuizCountry,
         returningUserCount,
         totalFeedbackCount,
         averageRating,
@@ -495,6 +611,8 @@ export async function generateAnalyticsReport(
         newConversationsCount,
         totalMessagesCount,
         messagesByRole: Object.fromEntries(messagesByRole.entries()),
+        countryMessageData: Object.fromEntries(countryMessageMap.entries()),
+        topMessageCountry,
         activeConversationsCount: activeConversations.length
       }
     );
@@ -588,7 +706,12 @@ function generateEmailContent(
             <p><strong>Plan Distribution:</strong><br>
               ${formatPlanDistribution(data.planDistribution)}
             </p>
-            <p><strong>Total Revenue:</strong> $${data.totalRevenue.toFixed(2)}</p>
+            <p><strong>Total Revenue by Currency:</strong><br>
+              ${Object.entries(data.revenueByCurrency).map(([currency, amount]) => {
+                const symbol = currency === 'NGN' ? '₦' : '$';
+                return `${currency}: ${symbol}${(amount as number).toFixed(2)}`;
+              }).join('<br>')}
+            </p>
           </div>
           
           <h2>📝 User Feedback</h2>
@@ -614,8 +737,24 @@ function generateEmailContent(
                 </div>
               `).join('')}
             ` : '<p>No recent feedback</p>'}
+          <h2>📚 Course and Quiz Statistics</h2>
+          <div class="stat-box">
+            <p><strong>New Courses Generated:</strong> ${data.newCoursesCount}</p>
+            <p><strong>Quiz Completions:</strong> ${data.quizCompletionsCount}</p>
+            <p><strong>Top Country by Courses:</strong> ${data.topCourseCountry || 'No data'}</p>
+            ${data.courseCountryData && Object.keys(data.courseCountryData).length > 0 ? `
+              <p><strong>Courses by Country:</strong><br>
+                ${Object.entries(data.courseCountryData).map(([country, count]) => `${country}: ${count}`).join('<br>')}
+              </p>
+            ` : ''}
+            <p><strong>Top Country by Quizzes:</strong> ${data.topQuizCountry || 'No data'}</p>
+            ${data.quizCountryData && Object.keys(data.quizCountryData).length > 0 ? `
+              <p><strong>Quizzes by Country:</strong><br>
+                ${Object.entries(data.quizCountryData).map(([country, count]) => `${country}: ${count}`).join('<br>')}
+              </p>
+            ` : ''}
           </div>
-          
+
           <h2>💬 Messaging Activity</h2>
           <div class="stat-box">
             <p><strong>New Conversations:</strong> ${data.newConversationsCount}</p>
@@ -624,6 +763,12 @@ function generateEmailContent(
             ${data.messagesByRole && Object.keys(data.messagesByRole).length > 0 ? `
               <p><strong>Messages by Role:</strong><br>
                 ${Object.entries(data.messagesByRole).map(([role, count]) => `${role}: ${count}`).join('<br>')}
+              </p>
+            ` : ''}
+            <p><strong>Top Country by Messages:</strong> ${data.topMessageCountry || 'No data'}</p>
+            ${data.countryMessageData && Object.keys(data.countryMessageData).length > 0 ? `
+              <p><strong>Messages by Country:</strong><br>
+                ${Object.entries(data.countryMessageData).map(([country, count]) => `${country}: ${count}`).join('<br>')}
               </p>
             ` : ''}
           </div>
