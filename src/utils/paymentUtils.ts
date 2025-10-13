@@ -118,14 +118,33 @@ type PromisedPlan =
  * @throws Error if the product type does not start with a recognized billing period.
  */
 export function formattedPlan(
-  product: ProductType,
+  product: ProductType | string,
   onTrial: boolean
-): PromisedPlan {
+): PromisedPlan | string {
   // Extract the billing period by taking the first word and converting it to lowercase.
-  const period = product.split(" ")[0].toLowerCase();
+  const parts = product.split(" ");
+  let period = parts[0].toLowerCase();
+
+  // If the first part is "charged" or "trial", split on "_" and take the second part
+  if (period === "charged" || period === "trial") {
+    const subParts = product.split("_");
+    if (subParts.length > 1) {
+      period = subParts[1].toLowerCase();
+    }
+  }
 
   if (!["yearly", "monthly", "weekly"].includes(period)) {
-    throw new Error("Invalid product type: unrecognized billing period");
+    // Fallback: try to extract from the end or other patterns
+    const possiblePeriods = ["yearly", "monthly", "weekly"];
+    for (const p of possiblePeriods) {
+      if (product.toLowerCase().includes(p)) {
+        period = p;
+        break;
+      }
+    }
+    if (!possiblePeriods.includes(period)) {
+      throw new Error("Invalid product type: unrecognized billing period");
+    }
   }
 
   const prefix = onTrial ? "trial" : "charged";
