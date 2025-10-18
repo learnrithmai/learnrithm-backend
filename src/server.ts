@@ -1,5 +1,9 @@
-import express, { Application, Request, Response } from "express";
 import dotenv from "dotenv";
+
+// Load environment variables FIRST, before any other imports
+dotenv.config();
+
+import express, { Application, Request, Response } from "express";
 import path, { join } from "node:path";
 import fs from "node:fs";
 import passport from "passport";
@@ -34,8 +38,6 @@ import { startReconciliationJob } from "./jobs/reconcile";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
-
-dotenv.config();
 
 // Use process.cwd() for the project root directory
 const projectRoot = process.cwd();

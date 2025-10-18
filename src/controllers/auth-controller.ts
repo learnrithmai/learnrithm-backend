@@ -21,6 +21,8 @@ import {
 } from "@/utils/tokenUtils";
 import { toUserInterface } from "@/utils/userUtils";
 import { createOrUpdateContact } from "@/services/brevoService";
+import { convertKitService } from "@/services/convertkit.service";
+import { pinoLog as logger } from "@/config/logging/pinoConfig";
 import {
   ForgotPasswordBody,
   LoginBody,
@@ -185,6 +187,17 @@ export const registerUser = asyncWrapper(
             age: age ? Number(age) : undefined,
             signupMethod: method || 'unknown'
           });
+
+          // Non-blocking ConvertKit newsletter subscription
+          convertKitService.addSubscriberToNewsletter(normalizedEmail, firstName, 'https://learnrithm.ai/signup')
+            .catch(error => {
+              logger.warn('ConvertKit newsletter subscription failed:', {
+                error: error instanceof Error ? error.message : String(error),
+                email: normalizedEmail,
+                firstName: firstName,
+              });
+              // Don't throw - allow signup to complete even if newsletter subscription fails
+            });
           
           // Prepare user object for emails
           const userObject = {

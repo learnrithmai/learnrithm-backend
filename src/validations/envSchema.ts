@@ -40,6 +40,11 @@ export const envSchema = z.object({
   BREVO_API_KEY: z.string().optional().describe('Brevo API key for email marketing integration'),
   BREVO_CONTACT_LIST_ID: z.string().optional().describe('Brevo contact list ID for new user signups'),
 
+  // ConvertKit configuration
+  CONVERTKIT_API_KEY: z.string().optional().describe('ConvertKit API key for newsletter integration'),
+  CONVERTKIT_FORM_ID: z.string().optional().describe('ConvertKit form ID for newsletter subscription'),
+  CONVERTKIT_SEQUENCE_ID: z.string().optional().describe('ConvertKit sequence ID for automated email sequences'),
+
   // Environment
   NODE_ENV: z.enum(["development", "production"]).default("development"),
   ALLOWED_ORIGINS: z.preprocess((val) => {
