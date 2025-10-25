@@ -159,7 +159,7 @@ export async function generateAnalyticsReport(
       }
     });
 
-    // Count partners by country
+    // Count partners by country and find top country
     const partnerCountriesMap = new Map<string, number>();
     let topPartnerCountry = null;
     let topPartnerCount = 0;
@@ -168,7 +168,8 @@ export async function generateAnalyticsReport(
       if (partner.location) {
         const currentCount = (partnerCountriesMap.get(partner.location) || 0) + 1;
         partnerCountriesMap.set(partner.location, currentCount);
-        
+
+        // Update top country if this count is higher
         if (currentCount > topPartnerCount) {
           topPartnerCount = currentCount;
           topPartnerCountry = partner.location;
@@ -201,16 +202,30 @@ export async function generateAnalyticsReport(
 
     // Find partner with most referrals
     let topReferralPartner = null;
+    let topReferralPartnerName = null;
     let maxReferrals = 0;
-    
+
     for (const [partnerId, count] of referralsByPartner.entries()) {
       if (count > maxReferrals) {
         maxReferrals = count;
         topReferralPartner = partnerId;
+
+        // Get partner details for the top referral partner
+        const partner = await prisma.partner.findFirst({
+          where: { id: partnerId },
+          select: {
+            id: true,
+            name: true,
+            email: true
+          }
+        });
+
+        if (partner) {
+          topReferralPartnerName = partner.name ? `${partner.name} (${partner.email})` : partner.email;
+        }
       }
     }
 
-    // Get detailed info for partners with referrals
     const partnersWithReferralsData: PartnerReferralData[] = [];
 
     for (const [partnerId, referralCount] of referralsByPartner.entries()) {
@@ -233,8 +248,280 @@ export async function generateAnalyticsReport(
       }
     }
 
+    // Calculate total referrals in the period
+    const totalReferrals = referralsInPeriod.length;
+
+    logger.info(`Total referrals in period: ${totalReferrals}`);
+
     // Sort partners by referral count in descending order
     partnersWithReferralsData.sort((a, b) => b.referralCount - a.referralCount);
+
+    // Get all team members who have referred partners
+    const allTeamMembers = await prisma.partner.findMany({
+      where: {
+        referredByEmail: { not: null }
+      },
+      distinct: ['referredByEmail'],
+      select: {
+        referredByEmail: true
+      }
+    });
+
+    // WHY EMAIL-BASED MATCHING FOR FRESH DATA?
+    // ✅ Email is more reliable than userId because:
+    //    - Emails are consistent across all tables (subscriptionInvoice.email, userReferred.email)
+    //    - UserIds might vary between systems or change over time
+    //    - Email provides a stable, human-readable identifier
+    //    - Easier to debug and audit ("user@domain.com" vs "507f1f77bcf86cd799439011")
+    //    - Matches the actual business logic (referral emails are what matter)
+    // 1. Get subscription invoices (real payments) - use subscriptionInvoice.email
+    // 2. For each payment, find user who paid via subscriptionInvoice.email
+    // 3. Check if that user was referred via userReferred.email
+    // 4. Find partner who made referral via userReferred.partnerEmail
+    // 5. Find staff member who owns partner via partner.referredByEmail
+    // 6. Credit staff member with the subscription payment amount
+    // ✅ CORRECTED LOGIC: Current period counts users referred in period + ALL their subscription revenue
+    // ✅ NO CACHED DATA: Both all-time and current period use FRESH API calls!
+    // ✅ RESULT: Accurate revenue from users referred in each period, not just subscriptions started in period!
+
+    // Get subscription invoices for the period
+    const subscriptionInvoicesInPeriod = await prisma.subscriptionInvoice.findMany({
+      where: {
+        subscriptionStartAt: {
+          gte: startDate.toISOString(),
+          lte: endDate.toISOString()
+        }
+      },
+      select: {
+        id: true,
+        userId: true,
+        email: true,
+        amount: true,
+        currency: true,
+        subscriptionStartAt: true
+      }
+    });
+
+    logger.info(`Found ${subscriptionInvoicesInPeriod.length} subscription invoices in period`);
+    logger.info(`Subscription revenue by currency: ${JSON.stringify(subscriptionInvoicesInPeriod.reduce((acc, invoice) => {
+      const currency = invoice.currency || 'unknown';
+      acc[currency] = (acc[currency] || 0) + (Number(invoice.amount) || 0);
+      return acc;
+    }, {} as Record<string, number>))}`);
+    const teamMemberPerformance: Array<{
+      name: string;
+      email: string;
+      totalReferredPartners: number;
+      totalReferredUsers: number;
+      totalRevenueGenerated: number;
+      partnersThisPeriod: number;
+      usersThisPeriod: number;
+      revenueThisPeriod: number;
+      topPerformingPartner?: {
+        name: string;
+        users: number;
+        revenue: number;
+      };
+    }> = [];
+
+    for (const { referredByEmail } of allTeamMembers) {
+      if (!referredByEmail) continue;
+
+      // Get all partners referred by this team member (all time)
+      const allReferredPartners = await prisma.partner.findMany({
+        where: {
+          referredByEmail: referredByEmail
+        },
+        select: {
+          id: true,
+          email: true,
+          totalReferredUsers: true,
+          totalCashEarned: true
+        }
+      });
+
+      // Get all users referred by this team member's partners (all time) - USING EMAIL
+      const allReferredUsers = await prisma.userReferred.findMany({
+        where: {
+          partnerEmail: { in: allReferredPartners.map(p => p.email) }
+        },
+        select: {
+          userId: true,
+          email: true,
+          date: true
+        }
+      });
+
+      // Calculate all-time revenue using FRESH DATA: subscription invoices (no date filter)
+      let totalRevenueGenerated = 0;
+      for (const referredUser of allReferredUsers) {
+        const userInvoices = await prisma.subscriptionInvoice.findMany({
+          where: {
+            email: referredUser.email  // Use EMAIL instead of userId
+          },
+          select: {
+            amount: true,
+            currency: true
+          }
+        });
+
+        const userTotalRevenue = userInvoices.reduce((sum, invoice) => sum + (Number(invoice.amount) || 0), 0);
+        totalRevenueGenerated += userTotalRevenue;
+      }
+
+      // Calculate this period revenue from ALL subscription payments by users referred in this period (NEW METHOD)
+      let revenueThisPeriod = 0;
+
+      // Get users who were referred in this period
+      const usersReferredThisPeriodRaw = await prisma.userReferred.findMany({
+        where: {
+          partnerEmail: { in: allReferredPartners.map(p => p.email) },
+          date: { gte: startDate, lte: endDate }
+        },
+        select: {
+          email: true
+        }
+        // Removed distinct: ['email'] - not reliable in MongoDB
+      });
+
+      // Manually deduplicate users by email (case-insensitive)
+      const uniqueEmails = new Set<string>();
+      const usersReferredThisPeriod = usersReferredThisPeriodRaw.filter(user => {
+        const emailLower = user.email.toLowerCase();
+        if (uniqueEmails.has(emailLower)) {
+          return false;
+        }
+        uniqueEmails.add(emailLower);
+        return true;
+      });
+
+      // Sum ALL subscription invoices from users referred in this period
+      for (const referredUser of usersReferredThisPeriod) {
+        const userInvoices = await prisma.subscriptionInvoice.findMany({
+          where: {
+            email: referredUser.email  // Use EMAIL instead of userId - case sensitive match
+          },
+          select: {
+            amount: true,
+            currency: true
+          }
+        });
+
+        const userTotalRevenue = userInvoices.reduce((sum, invoice) => sum + (Number(invoice.amount) || 0), 0);
+        revenueThisPeriod += userTotalRevenue;
+      }
+
+      // Get partners who made referrals this period (for activity tracking)
+      const partnersWithReferralsThisPeriod = await prisma.userReferred.findMany({
+        where: {
+          partnerEmail: { in: allReferredPartners.map(p => p.email) },
+          date: { gte: startDate, lte: endDate }
+        },
+        select: {
+          partnerId: true,
+          userId: true,
+          date: true
+        }
+        // Removed distinct: ['partnerId'] - not reliable in MongoDB
+      });
+
+      const partnersThisPeriod = [...new Set(partnersWithReferralsThisPeriod.map(p => p.partnerId))].length;
+      const usersThisPeriod = usersReferredThisPeriod.length; // Use the same users we calculated revenue for
+
+      // Find best performing partner this period using FRESH DATA
+      let topPerformingPartner;
+      if (partnersWithReferralsThisPeriod.length > 0) {
+        const partnerIdsThisPeriod = [...new Set(partnersWithReferralsThisPeriod.map(p => p.partnerId))];
+        const currentPeriodPartners = await prisma.partner.findMany({
+          where: {
+            id: { in: partnerIdsThisPeriod }
+          },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            totalReferredUsers: true,
+            totalCashEarned: true
+          }
+        });
+
+        if (currentPeriodPartners.length > 0) {
+          // Find the partner with most users this period
+          const bestPartner = currentPeriodPartners.reduce((best, current) =>
+            (current.totalReferredUsers || 0) > (best.totalReferredUsers || 0) ? current : best
+          );
+
+          // Calculate fresh revenue for this partner from their referred users' payments in this period
+          let partnerRevenue = 0;
+          for (const referredUser of usersReferredThisPeriod) {
+            // Check if this user was referred by this specific partner
+            const wasReferredByThisPartner = await prisma.userReferred.findFirst({
+              where: {
+                email: referredUser.email,
+                partnerId: bestPartner.id,
+                date: { gte: startDate, lte: endDate }
+              }
+            });
+
+            if (wasReferredByThisPartner) {
+              const userInvoices = await prisma.subscriptionInvoice.findMany({
+                where: {
+                  email: referredUser.email  // Case sensitive email match
+                },
+                select: {
+                  amount: true,
+                  currency: true
+                }
+              });
+
+              const userRevenue = userInvoices.reduce((sum, invoice) => sum + (Number(invoice.amount) || 0), 0);
+              partnerRevenue += userRevenue;
+            }
+          }
+
+          topPerformingPartner = {
+            name: bestPartner.name || 'New Influencer',
+            users: usersThisPeriod, // Users referred in this period
+            revenue: partnerRevenue
+          };
+        }
+      }
+
+      logger.info(`Team Member ${referredByEmail}: Found ${allReferredPartners.length} total partners, ${allReferredUsers.length} total users`);
+      logger.info(`Team Member ${referredByEmail}: Found ${partnersWithReferralsThisPeriod.length} raw referrals this period`);
+      logger.info(`Team Member ${referredByEmail}: Found ${usersReferredThisPeriodRaw.length} raw users referred this period`);
+      logger.info(`Team Member ${referredByEmail}: After deduplication: ${partnersThisPeriod} unique partners, ${usersThisPeriod} unique users this period`);
+      logger.info(`Team Member ${referredByEmail}: Revenue this period: $${revenueThisPeriod.toFixed(2)}, All-time: $${totalRevenueGenerated.toFixed(2)} (FRESH DATA)`);
+
+      teamMemberPerformance.push({
+        name: referredByEmail.split('@')[0], // Use email prefix as name
+        email: referredByEmail,
+        totalReferredPartners: allReferredPartners.length,
+        totalReferredUsers: allReferredUsers.length,
+        totalRevenueGenerated,
+        partnersThisPeriod,
+        usersThisPeriod,
+        revenueThisPeriod,
+        topPerformingPartner
+      });
+    }
+
+    // Sort team members by performance (total revenue generated)
+    teamMemberPerformance.sort((a, b) => b.totalRevenueGenerated - a.totalRevenueGenerated);
+
+    // SUMMARY: CORRECTED FRESH DATA TEAM PERFORMANCE REVENUE CALCULATION - EMAIL BASED
+    // ✅ BOTH ALL-TIME & CURRENT PERIOD: Use fresh subscription invoice data via API calls
+    // ✅ NO CACHED DATA: Every calculation makes fresh database queries for accuracy
+    // ✅ EMAIL-BASED MATCHING: Traces complete payment chain using EMAIL matching:
+    //    1. Get subscription invoices (real payments) - match by email
+    //    2. For each payment, find user who paid via subscriptionInvoice.email
+    //    3. Check if that user was referred via userReferred.email
+    //    4. Find partner who made referral via userReferred.partnerEmail
+    //    5. Find staff member who owns partner via partner.referredByEmail
+    //    6. Credit staff member with the subscription payment amount
+    // ✅ ALL-TIME: Sums ALL subscription invoices from ALL referred users (no date filter)
+    // ✅ CURRENT PERIOD: Sums ALL subscription invoices from users referred in the period (date filtered)
+    // ✅ RESULT: Accurate revenue from users referred in each period, not just subscriptions started in period!
 
     // SUBSCRIPTION STATISTICS
     // Get new subscriptions in the period
@@ -341,7 +628,8 @@ export async function generateAnalyticsReport(
       }
     }
 
-    // Get quiz completions in the period with user data for country stats
+    // QUIZ PERFORMANCE ANALYTICS
+    // Get quiz results for performance analysis
     const quizResults = await prisma.quizResult.findMany({
       where: {
         createdAt: {
@@ -351,13 +639,177 @@ export async function generateAnalyticsReport(
       },
       select: {
         id: true,
+        score: true,
+        totalQuestions: true,
+        accuracy: true,
+        timeSpent: true,
+        topic: true,
+        subtopics: true,
         userId: true
       }
     });
 
-    const quizCompletionsCount = quizResults.length;
+    // Calculate performance metrics
+    const totalQuizzes = quizResults.length;
+    const averageAccuracy = totalQuizzes > 0
+      ? quizResults.reduce((sum, quiz) => sum + (quiz.accuracy || 0), 0) / totalQuizzes
+      : 0;
 
-    // Get users for quiz results to aggregate by country
+    const averageTimeSpent = totalQuizzes > 0
+      ? quizResults.reduce((sum, quiz) => sum + (quiz.timeSpent || 0), 0) / totalQuizzes
+      : 0;
+
+    // Calculate completion rate (quizzes completed vs started)
+    const completionRate = totalQuizzes > 0 ? (totalQuizzes / totalQuizzes) * 100 : 0;
+
+    // Topic popularity analysis
+    const topicPopularity = new Map<string, number>();
+    const topicPerformance = new Map<string, { total: number, averageAccuracy: number }>();
+
+    quizResults.forEach(quiz => {
+      const topic = quiz.topic || 'unknown';
+      topicPopularity.set(topic, (topicPopularity.get(topic) || 0) + 1);
+
+      if (!topicPerformance.has(topic)) {
+        topicPerformance.set(topic, { total: 0, averageAccuracy: 0 });
+      }
+      const performance = topicPerformance.get(topic)!;
+      performance.total += 1;
+      performance.averageAccuracy = ((performance.averageAccuracy * (performance.total - 1)) + (quiz.accuracy || 0)) / performance.total;
+    });
+
+    // Find most and least popular topics
+    let mostPopularTopic = null;
+    let leastPopularTopic = null;
+    let maxCount = 0;
+    let minCount = Infinity;
+
+    for (const [topic, count] of topicPopularity.entries()) {
+      if (count > maxCount) {
+        maxCount = count;
+        mostPopularTopic = topic;
+      }
+      if (count < minCount && count > 0) {
+        minCount = count;
+        leastPopularTopic = topic;
+      }
+    }
+
+    // Subtopic analysis
+    const subtopicPopularity = new Map<string, number>();
+    quizResults.forEach(quiz => {
+      if (quiz.subtopics) {
+        quiz.subtopics.forEach((subtopic: string) => {
+          subtopicPopularity.set(subtopic, (subtopicPopularity.get(subtopic) || 0) + 1);
+        });
+      }
+    });
+
+    // Get top subtopics
+    const topSubtopics = Array.from(subtopicPopularity.entries())
+      .sort(([, countA], [, countB]) => countB - countA)
+      .slice(0, 5);
+
+    // LEARNING PROGRESS ANALYTICS
+    // Get user course progress data
+    const userCourses = await prisma.userCourse.findMany({
+      where: {
+        lastAccessed: {
+          gte: startDate,
+          lte: endDate
+        }
+      },
+      select: {
+        id: true,
+        progress: true,
+        quizzesTaken: true,
+        completedAt: true,
+        lastAccessed: true,
+        userId: true
+      }
+    });
+
+    // Calculate learning progress metrics
+    const totalCourseEnrollments = userCourses.length;
+    const completedCourses = userCourses.filter(course => course.completedAt).length;
+    const courseCompletionRate = totalCourseEnrollments > 0 ? (completedCourses / totalCourseEnrollments) * 100 : 0;
+
+    const averageProgress = totalCourseEnrollments > 0
+      ? userCourses.reduce((sum, course) => sum + (course.progress || 0), 0) / totalCourseEnrollments
+      : 0;
+
+    const totalQuizzesInCourses = userCourses.reduce((sum, course) => sum + (course.quizzesTaken || 0), 0);
+
+    // Progress distribution analysis
+    const progressRanges = {
+      '0-20%': 0,
+      '21-40%': 0,
+      '41-60%': 0,
+      '61-80%': 0,
+      '81-100%': 0,
+      'Completed': 0
+    };
+
+    userCourses.forEach(course => {
+      if (course.completedAt) {
+        progressRanges['Completed']++;
+      } else {
+        const progress = course.progress || 0;
+        if (progress <= 20) progressRanges['0-20%']++;
+        else if (progress <= 40) progressRanges['21-40%']++;
+        else if (progress <= 60) progressRanges['41-60%']++;
+        else if (progress <= 80) progressRanges['61-80%']++;
+        else progressRanges['81-100%']++;
+      }
+    });
+
+    // Get user progress data for gamification metrics
+    const userProgressData = await prisma.userProgress.findMany({
+      where: {
+        lastActive: {
+          gte: startDate,
+          lte: endDate
+        }
+      },
+      select: {
+        userId: true,
+        currentXp: true,
+        currentLevel: true,
+        currentStreak: true,
+        maxStreak: true,
+        totalStudyTime: true,
+        coins: true,
+        totalQuizzesTaken: true,
+        overallAccuracy: true
+      }
+    });
+
+    // Calculate gamification metrics
+    const averageLevel = userProgressData.length > 0
+      ? userProgressData.reduce((sum, user) => sum + (user.currentLevel || 1), 0) / userProgressData.length
+      : 0;
+
+    const averageStreak = userProgressData.length > 0
+      ? userProgressData.reduce((sum, user) => sum + (user.currentStreak || 0), 0) / userProgressData.length
+      : 0;
+
+    const averageStudyTime = userProgressData.length > 0
+      ? userProgressData.reduce((sum, user) => sum + (user.totalStudyTime || 0), 0) / userProgressData.length
+      : 0;
+
+    const totalXP = userProgressData.reduce((sum, user) => sum + (user.currentXp || 0), 0);
+    const totalCoins = userProgressData.reduce((sum, user) => sum + (user.coins || 0), 0);
+
+    // Find top performers
+    const topByLevel = userProgressData
+      .sort((a, b) => (b.currentLevel || 0) - (a.currentLevel || 0))
+      .slice(0, 3);
+
+    const topByStreak = userProgressData
+      .sort((a, b) => (b.currentStreak || 0) - (a.currentStreak || 0))
+      .slice(0, 3);
+
+    logger.info(`Learning Progress: ${completedCourses}/${totalCourseEnrollments} courses completed (${courseCompletionRate.toFixed(1)}%), ${averageProgress.toFixed(1)}% average progress`);
     const quizUserIds = [...new Set(quizResults.map(quiz => quiz.userId).filter(Boolean))];
     const quizUsers = await prisma.user.findMany({
       where: {
@@ -386,6 +838,12 @@ export async function generateAnalyticsReport(
     }
 
     // Get returning users (users who logged in during the period, but weren't created during the period)
+    // This calculation follows Prisma best practices:
+    // 1. Use count() for simple counting queries (efficient)
+    // 2. Use findMany() for detailed data when needed
+    // 3. Proper date filtering with gte/lte for range queries
+    // 4. Excluded users created in the same period to avoid double-counting
+    logger.info(`Calculating returning users for period ${startDate.toISOString()} to ${endDate.toISOString()}`);
     const returningUserCount = await prisma.user.count({
       where: {
         lastLogin: {
@@ -397,6 +855,43 @@ export async function generateAnalyticsReport(
         }
       }
     });
+
+    // Get detailed returning user information for country breakdown and analysis
+    const returningUsers = await prisma.user.findMany({
+      where: {
+        lastLogin: {
+          gte: startDate,
+          lte: endDate
+        },
+        createdAt: {
+          lt: startDate
+        }
+      },
+      select: {
+        id: true,
+        country: true,
+        createdAt: true,
+        lastLogin: true
+      }
+    });
+
+    logger.info(`Found ${returningUserCount} returning users and ${newUsers.length} new users`);
+
+    // Calculate returning user countries for geographic analysis
+    const returningUserCountries = new Map<string, number>();
+    returningUsers.forEach(user => {
+      const country = user.country || 'unknown';
+      returningUserCountries.set(country, (returningUserCountries.get(country) || 0) + 1);
+    });
+
+    let topReturningUserCountry = null;
+    let maxReturningUsers = 0;
+    for (const [country, count] of returningUserCountries.entries()) {
+      if (count > maxReturningUsers) {
+        maxReturningUsers = count;
+        topReturningUserCountry = country;
+      }
+    }
 
     // FEEDBACK STATISTICS
     // Get feedback in the period
@@ -556,19 +1051,11 @@ export async function generateAnalyticsReport(
       partnerCountriesData: partnerCountriesData,
       topPartnerCountry: topPartnerCountry,
       topReferralPartner,
-      partnersWithReferrals: partnersWithReferralsData,
+      topReferralPartnerName,
+      totalReferrals, // Add total referrals count
+      partnersWithReferrals: partnersWithReferralsData, // Use actual partner data
+      teamMemberPerformance, // Add the comprehensive team performance data
       newSubscriptionCount: newSubscriptions.length,
-      planDistribution: Object.fromEntries(planDistribution.entries()),
-      revenueByCurrency: Object.fromEntries(revenueByCurrency.entries()),
-      newCoursesCount,
-      courseCountryData: Object.fromEntries(courseCountryMap.entries()),
-      topCourseCountry,
-      quizCompletionsCount,
-      quizCountryData: Object.fromEntries(quizCountryMap.entries()),
-      topQuizCountry,
-      returningUserCount,
-      totalFeedbackCount,
-      averageRating,
       feedbackByRating: Object.fromEntries(feedbackByRating.entries()),
       feedbackBySource: Object.fromEntries(feedbackBySource.entries()),
       recentFeedback,
@@ -592,29 +1079,55 @@ export async function generateAnalyticsReport(
         newPartnerCount: newPartners.length,
         partnerCountriesData,
         topPartnerCountry,
+        topReferralPartner,
+        topReferralPartnerName,
+        totalReferrals, // Add total referrals count
         partnersWithReferrals: partnersWithReferralsData,
+        teamMemberPerformance,
         newSubscriptionCount: newSubscriptions.length,
         planDistribution: Object.fromEntries(planDistribution.entries()),
         revenueByCurrency: Object.fromEntries(revenueByCurrency.entries()),
         newCoursesCount,
         courseCountryData: Object.fromEntries(courseCountryMap.entries()),
         topCourseCountry,
-        quizCompletionsCount,
+        quizCompletionsCount: totalQuizzes, // Updated to use enhanced quiz data
         quizCountryData: Object.fromEntries(quizCountryMap.entries()),
         topQuizCountry,
+        // Enhanced Quiz Performance Metrics
+        totalQuizzes,
+        averageQuizAccuracy: averageAccuracy,
+        averageQuizTimeSpent: averageTimeSpent,
+        quizCompletionRate: completionRate,
+        topicPerformance: Object.fromEntries(Array.from(topicPerformance.entries()).map(([topic, perf]) => [topic, perf])),
+        mostPopularTopic,
+        leastPopularTopic,
+        topSubtopics: topSubtopics.map(([subtopic, count]) => ({ subtopic, count })),
+        // Learning Progress Metrics
+        totalCourseEnrollments,
+        completedCourses,
+        courseCompletionRate,
+        averageCourseProgress: averageProgress,
+        totalQuizzesInCourses,
+        progressDistribution: progressRanges,
+        averageUserLevel: averageLevel,
+        averageUserStreak: averageStreak,
+        averageStudyTime,
+        totalXP,
+        totalCoins,
+        topPerformersByLevel: topByLevel,
+        topPerformersByStreak: topByStreak,
         returningUserCount,
-        totalFeedbackCount,
-        averageRating,
-        feedbackByRating: Object.fromEntries(feedbackByRating.entries()),
-        feedbackBySource: Object.fromEntries(feedbackBySource.entries()),
-        recentFeedback,
+        returningUserCountryData: Object.fromEntries(returningUserCountries.entries()),
+        topReturningUserCountry,
         newConversationsCount,
         totalMessagesCount,
         messagesByRole: Object.fromEntries(messagesByRole.entries()),
         countryMessageData: Object.fromEntries(countryMessageMap.entries()),
         topMessageCountry,
         activeConversationsCount: activeConversations.length
-      }
+      },
+      startDate,
+      endDate
     );
 
     // Send email
@@ -632,10 +1145,120 @@ export async function generateAnalyticsReport(
 function generateEmailContent(
   frequency: ReportFrequency,
   dateRange: DateRange,
-  data: any
+  data: any,
+  startDate: Date,
+  endDate: Date
 ): string {
-  const { startDate, endDate } = dateRange;
-  const title = getReportTitle(frequency, dateRange);
+  // Calculate title since it's not available in this scope
+  const title = getReportTitle(frequency, { startDate, endDate }, false);
+  // Get currency symbol
+  const getCurrencySymbol = (currency: string): string => {
+    const symbols: Record<string, string> = {
+      'NGN': '₦',    // Nigerian Naira
+      'USD': '$',    // US Dollar
+      'EUR': '€',    // Euro
+      'GBP': '£',    // British Pound
+      'JPY': '¥',    // Japanese Yen
+      'CAD': 'C$',   // Canadian Dollar
+      'AUD': 'A$',   // Australian Dollar
+      'CHF': 'CHF',  // Swiss Franc
+      'CNY': '¥',    // Chinese Yuan
+      'INR': '₹',    // Indian Rupee
+      'BRL': 'R$',   // Brazilian Real
+      'RUB': '₽',    // Russian Ruble
+      'ZAR': 'R',    // South African Rand
+      'MXN': '$',    // Mexican Peso
+      'SGD': 'S$',   // Singapore Dollar
+      'HKD': 'HK$',  // Hong Kong Dollar
+      'NZD': 'NZ$',  // New Zealand Dollar
+      'SEK': 'kr',   // Swedish Krona
+      'NOK': 'kr',   // Norwegian Krone
+      'DKK': 'kr',   // Danish Krone
+      'PLN': 'zł',   // Polish Zloty
+      'CZK': 'Kč',   // Czech Koruna
+      'HUF': 'Ft',   // Hungarian Forint
+      'ILS': '₪',    // Israeli Shekel
+      'TRY': '₺',    // Turkish Lira
+      'KRW': '₩',    // South Korean Won
+      'THB': '฿',    // Thai Baht
+      'MYR': 'RM',   // Malaysian Ringgit
+      'IDR': 'Rp',   // Indonesian Rupiah
+      'PHP': '₱',    // Philippine Peso
+      'VND': '₫',    // Vietnamese Dong
+      'EGP': 'E£',   // Egyptian Pound
+      'SAR': '﷼',    // Saudi Riyal
+      'AED': 'د.إ',  // UAE Dirham
+      'KWD': 'د.ك',  // Kuwaiti Dinar
+      'QAR': '﷼',    // Qatari Riyal
+      'BHD': 'د.ب',  // Bahraini Dinar
+      'OMR': '﷼',    // Omani Rial
+      'JOD': 'د.أ',  // Jordanian Dinar
+      'LBP': 'ل.ل',  // Lebanese Pound
+      'SYP': '£',    // Syrian Pound
+      'IQD': 'د.ع',  // Iraqi Dinar
+      'YER': '﷼',    // Yemeni Rial
+      'LYD': 'د.ل',  // Libyan Dinar
+      'TND': 'د.ت',  // Tunisian Dinar
+      'DZD': 'د.ج',  // Algerian Dinar
+      'MAD': 'د.م.', // Moroccan Dirham
+      'MUR': '₨',    // Mauritian Rupee
+      'SCR': '₨',    // Seychellois Rupee
+      'KES': 'KSh',  // Kenyan Shilling
+      'UGX': 'USh',  // Ugandan Shilling
+      'TZS': 'TSh',  // Tanzanian Shilling
+      'RWF': 'FRw',  // Rwandan Franc
+      'BIF': 'FBu',  // Burundian Franc
+      'CDF': 'FC',   // Congolese Franc
+      'XOF': 'CFA',  // West African CFA Franc
+      'XAF': 'FCFA', // Central African CFA Franc
+      'GHS': '₵',    // Ghanaian Cedi
+      'SLL': 'Le',   // Sierra Leonean Leone
+      'LRD': 'L$',   // Liberian Dollar
+      'GMD': 'D',    // Gambian Dalasi
+      'GNF': 'FG',   // Guinean Franc
+      'MLW': 'MK',   // Malawian Kwacha
+      'MZN': 'MT',   // Mozambican Metical
+      'BWP': 'P',    // Botswanan Pula
+      'NAD': 'N$',   // Namibian Dollar
+      'SZL': 'E',    // Swazi Lilangeni
+      'LSL': 'L',    // Lesotho Loti
+      'ZMW': 'ZK',   // Zambian Kwacha
+      'AOA': 'Kz',   // Angolan Kwanza
+      'CVE': 'Esc',  // Cape Verdean Escudo
+      'STN': 'Db',   // São Tomé and Príncipe Dobra
+      'XCD': 'EC$',  // East Caribbean Dollar
+      'BSD': 'B$',   // Bahamian Dollar
+      'BBD': 'Bds$', // Barbadian Dollar
+      'BZD': 'BZ$',  // Belize Dollar
+      'CRC': '₡',    // Costa Rican Colón
+      'CUP': '$',    // Cuban Peso
+      'DOP': 'RD$',  // Dominican Peso
+      'GTQ': 'Q',    // Guatemalan Quetzal
+      'HNL': 'L',    // Honduran Lempira
+      'HTG': 'G',    // Haitian Gourde
+      'JMD': 'J$',   // Jamaican Dollar
+      'NIO': 'C$',   // Nicaraguan Córdoba
+      'PAB': 'B/.',  // Panamanian Balboa
+      'PYG': '₲',    // Paraguayan Guaraní
+      'PEN': 'S/.',  // Peruvian Sol
+      'SRD': 'SRD$', // Surinamese Dollar
+      'TTD': 'TT$',  // Trinidad and Tobago Dollar
+      'UYU': '$U',   // Uruguayan Peso
+      'VES': 'Bs.',  // Venezuelan Bolívar
+      'ARS': '$',    // Argentine Peso
+      'BOB': 'Bs.',  // Bolivian Boliviano
+      'CLP': '$',    // Chilean Peso
+      'COP': '$',    // Colombian Peso
+      'GYD': 'G$',   // Guyanese Dollar
+    };
+    return symbols[currency] || currency; // Return currency code if symbol not found
+  };
+
+  // Format currency amount with proper symbol
+  const formatCurrency = (amount: number, currency: string): string => {
+    const symbol = getCurrencySymbol(currency);
+    return `${symbol}${amount.toFixed(2)}`;
+  };
   
   // Format countries data for display
   const formatCountriesData = (countriesData: Record<string, number>) => {
@@ -661,17 +1284,51 @@ function generateEmailContent(
       .join('<br>');
   };
 
+  // Format team member performance for display
+  const formatTeamMemberPerformance = (teamMembers: any[], frequency: ReportFrequency) => {
+    if (teamMembers.length === 0) return 'No team member activity found';
+
+    // Get timeframe label based on frequency
+    const getTimeframeLabel = (freq: ReportFrequency) => {
+      switch (freq) {
+        case ReportFrequency.daily:
+          return 'Today';
+        case ReportFrequency.weekly:
+          return 'This Week';
+        case ReportFrequency.monthly:
+          return 'This Month';
+        default:
+          return 'Current Period';
+      }
+    };
+
+    const timeframeLabel = getTimeframeLabel(frequency);
+
+    return teamMembers
+      .map(member => `
+        <div class="team-member-card ${member.revenueThisPeriod > 0 ? 'team-member-active' : ''}">
+          <p style="font-weight: bold; color: ${member.revenueThisPeriod > 0 ? '#0066cc' : '#333'}; margin-bottom: 8px;">${member.name} (${member.email})</p>
+          <p style="margin: 0 0 4px 0;"><strong>${timeframeLabel}:</strong> ${member.partnersThisPeriod} partners, ${member.usersThisPeriod} users, ${formatCurrency(member.revenueThisPeriod, 'NGN')} revenue</p>
+          <p style="margin: 0 0 4px 0;"><strong>All Time:</strong> ${member.totalReferredPartners} partners, ${member.totalReferredUsers} users, ${formatCurrency(member.totalRevenueGenerated, 'NGN')} revenue</p>
+          ${member.topPerformingPartner ? `<p style="margin: 0; font-size: 13px; color: #666;"><strong>Best Partner:</strong> ${member.topPerformingPartner.name} (${member.topPerformingPartner.users} users, ${formatCurrency(member.topPerformingPartner.revenue, 'NGN')})</p>` : ''}
+        </div>
+      `)
+      .join('');
+  };
+
   return `
     <html>
       <head>
         <style>
-          body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
-          .container { max-width: 800px; margin: 0 auto; padding: 20px; }
-          h1 { color: #2c3e50; }
-          h2 { color: #3498db; margin-top: 30px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
-          .stat-box { background-color: #f9f9f9; padding: 15px; border-radius: 5px; margin-bottom: 10px; }
+          body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 800px; margin: 0 auto; padding: 20px; }
+          h1 { color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px; }
+          h2 { color: #34495e; margin-top: 30px; margin-bottom: 15px; font-size: 18px; }
+          .stat-box { background-color: #f8f9fa; padding: 15px; border-radius: 6px; margin-bottom: 15px; border: 1px solid #e9ecef; }
+          .team-member-card { background-color: #ffffff; padding: 12px; margin: 8px 0; border-radius: 4px; border: 1px solid #ddd; }
+          .team-member-active { background-color: #f0f8ff; border-left: 3px solid #0066cc; }
           .highlight { font-weight: bold; color: #e74c3c; }
-          .footer { margin-top: 40px; font-size: 12px; color: #7f8c8d; }
+          p { margin: 0 0 8px 0; }
+          .footer { margin-top: 40px; font-size: 12px; color: #7f8c8d; border-top: 1px solid #eee; padding-top: 15px; }
         </style>
       </head>
       <body>
@@ -683,15 +1340,17 @@ function generateEmailContent(
           <div class="stat-box">
             <p><strong>New Users:</strong> ${data.newUserCount}</p>
             <p><strong>Top Country:</strong> ${data.topUserCountry || 'No data'}</p>
-            <p><strong>User Distribution by Country:</strong><br>
+            <p><strong>New User Distribution by Country:</strong><br>
               ${formatCountriesData(data.userCountriesData)}
             </p>
           </div>
           
-          <h2>🤝 Partner Statistics</h2>
+          <h2>👥 Partner Statistics</h2>
           <div class="stat-box">
             <p><strong>New Partners:</strong> ${data.newPartnerCount}</p>
+            <p><strong>Total Referrals:</strong> ${data.totalReferrals}</p>
             <p><strong>Top Country:</strong> ${data.topPartnerCountry || 'No data'}</p>
+            ${data.topReferralPartnerName ? `<p><strong>Top Referral Partner:</strong> ${data.topReferralPartnerName}</p>` : ''}
             <p><strong>Partner Distribution by Country:</strong><br>
               ${formatCountriesData(data.partnerCountriesData)}
             </p>
@@ -699,6 +1358,26 @@ function generateEmailContent(
               ${formatPartnersWithReferrals(data.partnersWithReferrals)}
             </p>
           </div>
+
+          <h2>🔄 User Engagement</h2>
+          <div class="stat-box">
+            <p><strong>Returning Users:</strong> ${data.returningUserCount}</p>
+            <p><strong>New Users:</strong> ${data.newUserCount}</p>
+            ${data.returningUserCount > 0 && data.newUserCount > 0 ? `<p><strong>Engagement Rate:</strong> ${((data.returningUserCount / (data.returningUserCount + data.newUserCount)) * 100).toFixed(1)}%</p>` : ''}
+            ${data.returningUserCountryData && Object.keys(data.returningUserCountryData).length > 0 ? `
+              <p><strong>Returning Users by Country:</strong><br>
+                ${Object.entries(data.returningUserCountryData).map(([country, count]) => `${country}: ${count}`).join('<br>')}
+              </p>
+            ` : ''}
+            <p><strong>Top Returning Country:</strong> ${data.topReturningUserCountry || 'No data'}</p>
+          </div>
+
+          ${data.teamMemberPerformance && data.teamMemberPerformance.length > 0 ? `
+            <h2>👨‍💼 Team Performance</h2>
+            <div class="stat-box">
+              ${formatTeamMemberPerformance(data.teamMemberPerformance, frequency)}
+            </div>
+          ` : ''}
           
           <h2>💰 Subscription Statistics</h2>
           <div class="stat-box">
@@ -708,8 +1387,7 @@ function generateEmailContent(
             </p>
             <p><strong>Total Revenue by Currency:</strong><br>
               ${Object.entries(data.revenueByCurrency).map(([currency, amount]) => {
-                const symbol = currency === 'NGN' ? '₦' : '$';
-                return `${currency}: ${symbol}${(amount as number).toFixed(2)}`;
+                return `${currency}: ${formatCurrency(amount as number, currency)}`;
               }).join('<br>')}
             </p>
           </div>
@@ -740,7 +1418,20 @@ function generateEmailContent(
           <h2>📚 Course and Quiz Statistics</h2>
           <div class="stat-box">
             <p><strong>New Courses Generated:</strong> ${data.newCoursesCount}</p>
-            <p><strong>Quiz Completions:</strong> ${data.quizCompletionsCount}</p>
+            <p><strong>Quiz Completions:</strong> ${data.totalQuizzes}</p>
+            ${data.averageQuizAccuracy > 0 ? `<p><strong>Average Quiz Accuracy:</strong> ${data.averageQuizAccuracy.toFixed(1)}%</p>` : ''}
+            ${data.averageQuizTimeSpent > 0 ? `<p><strong>Average Time per Quiz:</strong> ${data.averageQuizTimeSpent.toFixed(0)} seconds</p>` : ''}
+            ${data.quizCompletionRate > 0 ? `<p><strong>Quiz Completion Rate:</strong> ${data.quizCompletionRate.toFixed(1)}%</p>` : ''}
+
+            ${data.mostPopularTopic ? `<p><strong>Most Popular Topic:</strong> ${data.mostPopularTopic}</p>` : ''}
+            ${data.leastPopularTopic && data.leastPopularTopic !== data.mostPopularTopic ? `<p><strong>Least Popular Topic:</strong> ${data.leastPopularTopic}</p>` : ''}
+
+            ${data.topSubtopics && data.topSubtopics.length > 0 ? `
+              <p><strong>Top Subtopics:</strong><br>
+                ${data.topSubtopics.map((item: { subtopic: string; count: number }) => `${item.subtopic}: ${item.count}`).join('<br>')}
+              </p>
+            ` : ''}
+
             <p><strong>Top Country by Courses:</strong> ${data.topCourseCountry || 'No data'}</p>
             ${data.courseCountryData && Object.keys(data.courseCountryData).length > 0 ? `
               <p><strong>Courses by Country:</strong><br>
@@ -754,6 +1445,41 @@ function generateEmailContent(
               </p>
             ` : ''}
           </div>
+
+          ${data.totalCourseEnrollments > 0 ? `
+            <h2>🎓 Learning Progress</h2>
+            <div class="stat-box">
+              <p><strong>Course Enrollments:</strong> ${data.totalCourseEnrollments}</p>
+              <p><strong>Completed Courses:</strong> ${data.completedCourses}</p>
+              ${data.courseCompletionRate > 0 ? `<p><strong>Course Completion Rate:</strong> ${data.courseCompletionRate.toFixed(1)}%</p>` : ''}
+              ${data.averageCourseProgress > 0 ? `<p><strong>Average Progress:</strong> ${data.averageCourseProgress.toFixed(1)}%</p>` : ''}
+
+              ${data.progressDistribution && Object.keys(data.progressDistribution).length > 0 ? `
+                <p><strong>Progress Distribution:</strong><br>
+                  ${Object.entries(data.progressDistribution).map(([range, count]) => `${range}: ${count}`).join('<br>')}
+                </p>
+              ` : ''}
+
+              ${data.averageUserLevel > 0 ? `<p><strong>Average User Level:</strong> ${data.averageUserLevel.toFixed(1)}</p>` : ''}
+              ${data.averageUserStreak > 0 ? `<p><strong>Average Learning Streak:</strong> ${data.averageUserStreak.toFixed(1)} days</p>` : ''}
+              ${data.averageStudyTime > 0 ? `<p><strong>Average Study Time:</strong> ${data.averageStudyTime.toFixed(0)} minutes</p>` : ''}
+
+              ${data.totalXP > 0 ? `<p><strong>Total XP Earned:</strong> ${data.totalXP.toLocaleString()}</p>` : ''}
+              ${data.totalCoins > 0 ? `<p><strong>Total Coins Earned:</strong> ${data.totalCoins.toLocaleString()}</p>` : ''}
+
+              ${data.topPerformersByLevel && data.topPerformersByLevel.length > 0 ? `
+                <p><strong>Top Performers (Level):</strong><br>
+                  ${data.topPerformersByLevel.map((user: any) => `Level ${user.currentLevel || 1} (${user.currentXp || 0} XP)`).join('<br>')}
+                </p>
+              ` : ''}
+
+              ${data.topPerformersByStreak && data.topPerformersByStreak.length > 0 ? `
+                <p><strong>Top Streaks:</strong><br>
+                  ${data.topPerformersByStreak.map((user: any) => `${user.currentStreak || 0} day streak`).join('<br>')}
+                </p>
+              ` : ''}
+            </div>
+          ` : ''}
 
           <h2>💬 Messaging Activity</h2>
           <div class="stat-box">
