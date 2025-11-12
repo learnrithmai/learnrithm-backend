@@ -3,7 +3,7 @@ import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { isPasswordMatch } from "@/utils/authUtils";
 import log from "@/utils/chalkLogger";
-import { AuthType, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import {
   sendRegisterEmail,
   sendResetPasswordEmail,
@@ -83,16 +83,12 @@ export const registerUser = asyncWrapper(
         hashedPassword = await bcrypt.hash(password, 10);
       }
 
-      const result = await prisma.$transaction(async (tx) => {
+      const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
 
-        if (age && Number(age) < 19 && !parentsEmail) {
-          throw new Error("Parent's email is required for users under 19 years of age");
-        }
-
-        const userData: Prisma.UserCreateInput = {
+        const userData = {
           email: normalizedEmail,
           image,
-          method: method as AuthType,
+          method: method as any,
           password: method === "normal" ? hashedPassword : null,
           name,
           country: country,
@@ -219,7 +215,7 @@ export const registerUser = asyncWrapper(
           });
 
           // For local registration method, send verification email
-          if (method === "normal" as AuthType) {
+          if (method === "normal") {
             console.log("Attempting to send verification email to:", email);
             try {
               // Generate a verification token
@@ -336,7 +332,7 @@ export const login = asyncWrapper(
     try {
       // Find user by email
       const user = await prisma.user.findUnique({
-        where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
+        where: { email: normalizedIdentifier, method: method as any, archived: false },
       });
 
       if (!user) {
@@ -344,14 +340,14 @@ export const login = asyncWrapper(
         return;
       }
 
-      if (user?.method === 'normal' as AuthType) {
+      if (user?.method === "normal") {
         if (!email || !password) {
           res.status(404).json({ error: "User with that email not found" });
           return;
         }
 
         const userPassword = await prisma.user.findUnique({
-          where: { email: normalizedIdentifier, method: 'normal' as AuthType },
+          where: { email: normalizedIdentifier, method: "normal" as any },
           select: { password: true },
         });
 
@@ -365,7 +361,7 @@ export const login = asyncWrapper(
           res.status(401).json({ error: "Invalid password" });
           return;
         }
-      } else if (user?.method === 'google' as AuthType) {
+      } else if (user?.method === "google") {
         if (!email) {
           res.status(404).json({ error: "User with that email not found" });
           return;
@@ -398,11 +394,11 @@ export const login = asyncWrapper(
         success: `Login successful: ${user.name}!`,
         userData: clientUser,
       });
-    } catch (error) {
-      console.error("Error in login:", error);
+      } catch (error: unknown) {
+        console.error("Error in login:", error);
 
-      // Check if this is the specific Prisma error for null howDidYouFindUs
-      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+      // Check if this error relates to null howDidYouFindUs
+      if (error instanceof Error &&
         error.message.includes('howDidYouFindUs') &&
         error.message.includes('null')) {
 
@@ -418,13 +414,13 @@ export const login = asyncWrapper(
           });
           // Try the login again
           return login(req, res, () => { });
-        } catch (updateError) {
+        } catch (updateError: unknown) {
           console.error("Error fixing user record:", updateError);
           res.status(500).json({
             error: "An error occurred during login. Please try again later."
           });
         }
-      } else if (error instanceof Prisma.PrismaClientKnownRequestError &&
+      } else if (error instanceof Error &&
         error.message.includes('lastLogin')) {
         // If there's an issue updating lastLogin, log it but still allow login
         console.error("Error updating lastLogin, but continuing with login process:", error);
@@ -432,7 +428,7 @@ export const login = asyncWrapper(
         // Proceed with login without the lastLogin update
         try {
           const user = await prisma.user.findUnique({
-            where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
+            where: { email: normalizedIdentifier, method: method as any, archived: false },
             select: {
               id: true,
               method: true,
@@ -485,7 +481,7 @@ export const login = asyncWrapper(
             userData: clientUser,
           });
           return;
-        } catch (secondError) {
+        } catch (secondError: unknown) {
           console.error("Error in fallback login process:", secondError);
           res.status(500).json({
             error: "An error occurred during login. Please try again later."
@@ -560,7 +556,7 @@ export const refreshTokens = asyncWrapper(
     try {
       refreshTokenDoc = await verifyToken(refreshToken, TokenType.refresh);
       const user = await prisma.user.findUnique({
-        where: { id: refreshTokenDoc.userId, method: "normal" as AuthType },
+        where: { id: refreshTokenDoc.userId, method: "normal" as any },
       });
       if (!user) {
         res.status(404).json({ error: "User with that email not found" });
@@ -711,7 +707,7 @@ export const sendVerificationEmail = asyncWrapper(
 
       // Look for the user with 'normal' authtype
       const user = await prisma.user.findUnique({
-        where: { email, method: "normal" as AuthType },
+        where: { email, method: "normal" as any },
       });
 
       if (!user) {
@@ -763,7 +759,7 @@ export const verifyEmail = asyncWrapper(
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: verifyEmailTokenDoc.userId, method: "normal" as AuthType },
+      where: { id: verifyEmailTokenDoc.userId, method: "normal" as any },
     });
     if (!user) {
       res.status(404).json({ error: "No user found with that token" });

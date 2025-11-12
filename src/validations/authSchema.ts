@@ -45,7 +45,7 @@ export const registerUserSchema = {
      *     format: email
      *     description: Required for users under 19 years of age. Parent's or guardian's email address.
      *     example: parent@example.com
-     */    /**
+    */    /**
     * Parent's email field for users under 19 years of age
     * @swagger
     * schema:
@@ -54,7 +54,7 @@ export const registerUserSchema = {
     *     format: email
     *     description: Required for users under 19 years of age
     */
-    parentsEmail: z.string().email({ message: "Parent's email must be a valid email address" }).optional(),
+    parentsEmail: z.string().optional(),
 
     /**
      * @swagger
@@ -67,15 +67,6 @@ export const registerUserSchema = {
     privacyPolicy: z.boolean().refine(val => val === true, {
       message: "You must agree to the Privacy Policy",
     }),
-  }).refine((data) => {
-    // If age is under 19, parent email is required
-    if (data.age !== undefined && data.age < 19 && !data.parentsEmail) {
-      return false;
-    }
-    return true;
-  }, {
-    message: "Parent's email is required for users under 19 years of age",
-    path: ["parentsEmail"]
   }),
 };
 
