@@ -14,11 +14,11 @@ export enum ReportFrequency {
 // Daily report: Run every day at 23:59 PM
 const DAILY_CRON = '59 23 * * *';
 
-// Weekly report: Run every Sunday at 2:00 AM
-const WEEKLY_CRON = '0 2 * * 0';
+// Weekly report: Run every Sunday at 11:00 PM
+const WEEKLY_CRON = '0 23 * * 0';
 
-// Monthly report: Run on the 1st day of each month at 3:00 AM
-const MONTHLY_CRON = '0 3 1 * *';
+// Monthly report: Run on the 30th/31st of each month at 10:00 PM
+const MONTHLY_CRON = '0 22 28-31 * *';
 
 /**
  * Initialize analytics report scheduler
@@ -55,9 +55,17 @@ export function initAnalyticsReportScheduler(): void {
     new CronJob(
       MONTHLY_CRON,
       () => {
-        logger.info('Running monthly analytics report job');
-        generateAnalyticsReport(ReportFrequency.monthly, false)
-          .catch(err => logger.error(`Error in monthly analytics report job: ${err.message}`));
+        // Only run on the actual last day of the month
+        const today = new Date();
+        const tomorrow = new Date(today);
+        tomorrow.setDate(today.getDate() + 1);
+        if (tomorrow.getDate() === 1) {
+          logger.info('Running monthly analytics report job');
+          generateAnalyticsReport(ReportFrequency.monthly, false)
+            .catch(err => logger.error(`Error in monthly analytics report job: ${err.message}`));
+        } else {
+          logger.info('Skipped monthly analytics report job (not the last day of the month)');
+        }
       },
       null,
       true,
