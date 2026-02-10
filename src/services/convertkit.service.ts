@@ -16,18 +16,8 @@ interface ConvertKitSubscriberResponse {
     first_name?: string;
     state: string;
     created_at: string;
-    fields?: Record<string, any>;
+    fields?: Record<string, string>;
   };
-}
-
-interface ConvertKitFormResponse {
-  success: boolean;
-  message?: string;
-}
-
-interface ConvertKitError {
-  message: string;
-  status?: number;
 }
 
 class ConvertKitService {
@@ -83,7 +73,7 @@ class ConvertKitService {
 
         // Don't retry on certain errors
         if (error instanceof Error) {
-          const status = (error as any).status;
+          const status = (error as Error & { status?: number }).status;
           if (status === 401 || status === 403 || status === 422) {
             throw error; // Invalid API key, forbidden, or bad request - don't retry
           }
@@ -141,7 +131,7 @@ class ConvertKitService {
         if (!response.ok) {
           const errorData = await response.json().catch(() => ({}));
           const error = new Error(`ConvertKit API error: ${response.status} ${response.statusText} - ${errorData.message || 'Unknown error'}`);
-          (error as any).status = response.status;
+          (error as Error & { status?: number }).status = response.status;
           throw error;
         }
 
@@ -192,11 +182,11 @@ class ConvertKitService {
         if (!response.ok) {
           const errorData = await response.json().catch(() => ({}));
           const error = new Error(`ConvertKit API error: ${response.status} ${response.statusText} - ${errorData.message || 'Unknown error'}`);
-          (error as any).status = response.status;
+          (error as Error & { status?: number }).status = response.status;
           throw error;
         }
 
-        const data: ConvertKitFormResponse = await response.json();
+        await response.json();
         logger.info(`ConvertKit - Subscriber added to form successfully: ${email}`);
       } catch (error) {
         logger.error(`ConvertKit - Error adding subscriber to form ${email}:`, error);
@@ -239,11 +229,11 @@ class ConvertKitService {
         if (!response.ok) {
           const errorData = await response.json().catch(() => ({}));
           const error = new Error(`ConvertKit API error: ${response.status} ${response.statusText} - ${errorData.message || 'Unknown error'}`);
-          (error as any).status = response.status;
+          (error as Error & { status?: number }).status = response.status;
           throw error;
         }
 
-        const data: ConvertKitFormResponse = await response.json();
+        await response.json();
         logger.info(`ConvertKit - Subscriber added to sequence successfully: ${email}`);
       } catch (error) {
         logger.error(`ConvertKit - Error adding subscriber to sequence ${email}:`, error);
