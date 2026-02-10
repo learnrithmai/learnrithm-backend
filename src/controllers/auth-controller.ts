@@ -3,7 +3,7 @@ import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { isPasswordMatch } from "@/utils/authUtils";
 import log from "@/utils/chalkLogger";
-import { Prisma } from "@prisma/client";
+import { Prisma, AuthType } from "@prisma/client";
 import {
   sendRegisterEmail,
   sendResetPasswordEmail,
@@ -88,12 +88,12 @@ export const registerUser = asyncWrapper(
         const userData = {
           email: normalizedEmail,
           image,
-          method: method as any,
+          method: method as AuthType,
           password: method === "normal" ? hashedPassword : null,
           name,
           country: country,
           lastLogin: new Date(),
-          plan: "free",
+          plan: "free" as const,
           language: "english",
           // Schema validation will already handle null/empty values with default
           howDidYouFindUs: howDidYouFindUs || "Not specified",
@@ -332,7 +332,7 @@ export const login = asyncWrapper(
     try {
       // Find user by email
       const user = await prisma.user.findUnique({
-        where: { email: normalizedIdentifier, method: method as any, archived: false },
+        where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
       });
 
       if (!user) {
@@ -347,7 +347,7 @@ export const login = asyncWrapper(
         }
 
         const userPassword = await prisma.user.findUnique({
-          where: { email: normalizedIdentifier, method: "normal" as any },
+          where: { email: normalizedIdentifier, method: "normal" as AuthType },
           select: { password: true },
         });
 
@@ -428,7 +428,7 @@ export const login = asyncWrapper(
         // Proceed with login without the lastLogin update
         try {
           const user = await prisma.user.findUnique({
-            where: { email: normalizedIdentifier, method: method as any, archived: false },
+            where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
             select: {
               id: true,
               method: true,
@@ -556,7 +556,7 @@ export const refreshTokens = asyncWrapper(
     try {
       refreshTokenDoc = await verifyToken(refreshToken, TokenType.refresh);
       const user = await prisma.user.findUnique({
-        where: { id: refreshTokenDoc.userId, method: "normal" as any },
+        where: { id: refreshTokenDoc.userId, method: "normal" as AuthType },
       });
       if (!user) {
         res.status(404).json({ error: "User with that email not found" });
@@ -707,7 +707,7 @@ export const sendVerificationEmail = asyncWrapper(
 
       // Look for the user with 'normal' authtype
       const user = await prisma.user.findUnique({
-        where: { email, method: "normal" as any },
+        where: { email, method: "normal" as AuthType },
       });
 
       if (!user) {
@@ -759,7 +759,7 @@ export const verifyEmail = asyncWrapper(
     }
 
     const user = await prisma.user.findUnique({
-      where: { id: verifyEmailTokenDoc.userId, method: "normal" as any },
+      where: { id: verifyEmailTokenDoc.userId, method: "normal" as AuthType },
     });
     if (!user) {
       res.status(404).json({ error: "No user found with that token" });
