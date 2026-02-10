@@ -149,7 +149,6 @@ export const processNonSubscribedUsersBatch = async (): Promise<number> => {
 export const processAllNonSubscribedUsers = async (): Promise<number> => {
   let totalEmailsSent = 0;
   const batchSize = BATCH_SIZE;
-  let offset = 0;
   let continueProcessing = true;
   
   while (continueProcessing) {
@@ -160,9 +159,6 @@ export const processAllNonSubscribedUsers = async (): Promise<number> => {
       // If we processed fewer users than the batch size, we're done
       continueProcessing = false;
     } else {
-      // Otherwise, increment the offset and process the next batch
-      offset += batchSize;
-      
       // Add a delay between batches to avoid overwhelming the system
       logger.info(`Waiting before processing next batch of non-subscribed users...`);
       await new Promise(resolve => {
