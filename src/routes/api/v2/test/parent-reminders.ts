@@ -15,11 +15,12 @@ router.post(
         success: true,
         message: "Parent subscription reminders triggered successfully",
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const err = error as Error;
       res.status(500).json({
         success: false,
         message: "Failed to trigger parent subscription reminders",
-        error: error.message,
+        error: err.message,
       });
     }
   })
