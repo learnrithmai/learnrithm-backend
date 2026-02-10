@@ -5,7 +5,6 @@ import { checkEmailConfig, sendTestEmail } from "@/controllers/email-test-contro
 import { processAllInactiveUsers, processInactiveUserBatch, getInactiveUsers } from "@/services/scheduler/inactiveUserEmailService";
 import { sendReengagementEmail } from "@/utils/emailUtils";
 import prisma from "@/config/db/prisma";
-import { Prisma } from "@prisma/client";
 import { generatePartnerReferralReports, ReportFrequency } from "@/services/partner";
 
 const router = Router();
@@ -242,6 +241,7 @@ router.post("/email/reengagement", asyncWrapper(async (req: Request, res: Respon
 router.post("/inactive-users/start-scheduler", asyncWrapper(async (req: Request, res: Response) => {
   try {
     // Import directly here to avoid circular dependencies
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { initInactiveUserEmailScheduler } = require("@/services/scheduler/inactiveUserEmailService");
     
     // Force start the scheduler
@@ -267,6 +267,7 @@ router.post("/inactive-users/start-scheduler", asyncWrapper(async (req: Request,
 router.get("/subscription-followup/count", asyncWrapper(async (req: Request, res: Response) => {
   try {
     // Import directly here to avoid circular dependencies
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { getNonSubscribedUsers } = require("@/services/scheduler/subscriptionFollowUpService");
     
     // Use a higher limit to get a good overview
@@ -293,6 +294,7 @@ router.get("/subscription-followup/count", asyncWrapper(async (req: Request, res
 router.post("/subscription-followup/process-batch", asyncWrapper(async (req: Request, res: Response) => {
   try {
     // Import directly here to avoid circular dependencies
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { processNonSubscribedUsersBatch } = require("@/services/scheduler/subscriptionFollowUpService");
     
     const emailsSent = await processNonSubscribedUsersBatch();
@@ -349,6 +351,7 @@ router.post("/email/subscription-followup", asyncWrapper(async (req: Request, re
     }
     
     // Import directly here to avoid circular dependencies
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { sendSubscriptionFollowUpEmail } = require("@/utils/emailUtils");
     
     await sendSubscriptionFollowUpEmail(dbUser, daysSinceRegistration);
@@ -373,6 +376,7 @@ router.post("/email/subscription-followup", asyncWrapper(async (req: Request, re
 router.post("/subscription-followup/start-scheduler", asyncWrapper(async (req: Request, res: Response) => {
   try {
     // Import directly here to avoid circular dependencies
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { initSubscriptionFollowUpScheduler } = require("@/services/scheduler/subscriptionFollowUpService");
     
     // Force start the scheduler
