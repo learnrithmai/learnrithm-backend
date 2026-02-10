@@ -1,8 +1,8 @@
 import { PrismaClient } from '@prisma/client';
-import { format, subDays, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
+import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
 import { formattedPlan } from '../../utils/paymentUtils';
 
-enum ReportFrequency {
+export enum ReportFrequency {
   daily = 'daily',
   weekly = 'weekly',
   monthly = 'monthly'
@@ -560,14 +560,14 @@ export async function generateAnalyticsReport(
     newSubscriptions.forEach(subscription => {
       try {
         // Determine if the subscription is on trial based on product name
-        const product = subscription.product as any;
+        const product = subscription.product;
         const isOnTrial = product?.toLowerCase().includes('trial');
         
         // Convert raw product name to standardized plan type using the formattedPlan function
         // This uses the same function as the rest of the app for consistency
         const plan = formattedPlan(product, isOnTrial);
         planDistribution.set(plan, (planDistribution.get(plan) || 0) + 1);
-      } catch (error) {
+      } catch {
         // If we can't parse the plan type, use the raw product name as fallback
         const plan = subscription.product || 'unknown';
         planDistribution.set(plan, (planDistribution.get(plan) || 0) + 1);
@@ -916,7 +916,9 @@ export async function generateAnalyticsReport(
 
     // Calculate feedback statistics
     const totalFeedbackCount = feedbackInPeriod.length;
-    const averageRating = totalFeedbackCount > 0
+    // Average rating for potential future use in report data
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const _avgRating = totalFeedbackCount > 0
       ? feedbackInPeriod.reduce((sum, feedback) => sum + (Number(feedback.rating) || 0), 0) / totalFeedbackCount
       : 0;
 
@@ -959,6 +961,7 @@ export async function generateAnalyticsReport(
     });
 
     // Get messages sent in the period with conversation and user data
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const messagesInPeriod = await (prisma as any).message.findMany({
       where: {
         timestamp: {
@@ -983,12 +986,14 @@ export async function generateAnalyticsReport(
 
     // Count messages by role (user vs assistant)
     const messagesByRole = new Map<string, number>();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     messagesInPeriod.forEach((message: any) => {
       const role = message.role || 'unknown';
       messagesByRole.set(role, (messagesByRole.get(role) || 0) + 1);
     });
 
     // Get country-wise message statistics
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const userIds = [...new Set(messagesInPeriod.map((msg: any) => msg.conversation?.userId as string).filter((id: string) => Boolean(id)))] as string[];
     const users = await prisma.user.findMany({
       where: {
@@ -1001,6 +1006,7 @@ export async function generateAnalyticsReport(
     });
 
     const countryMessageMap = new Map<string, number>();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     messagesInPeriod.forEach((message: any) => {
       const userId = message.conversation?.userId;
       const user = users.find(u => u.id === userId);
@@ -1020,9 +1026,11 @@ export async function generateAnalyticsReport(
 
     // Get active conversations (conversations that had messages in the period)
     // Use the existing messagesInPeriod to extract unique conversation IDs
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const conversationIds = [...new Set(messagesInPeriod.map((msg: any) => String(msg.conversationId)))];
 
     // Get conversation details for active conversations
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const activeConversations = await (prisma as any).conversation.findMany({
       where: {
         id: {
@@ -1145,6 +1153,7 @@ export async function generateAnalyticsReport(
 function generateEmailContent(
   frequency: ReportFrequency,
   dateRange: DateRange,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any,
   startDate: Date,
   endDate: Date
@@ -1285,6 +1294,7 @@ function generateEmailContent(
   };
 
   // Format team member performance for display
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const formatTeamMemberPerformance = (teamMembers: any[], frequency: ReportFrequency) => {
     if (teamMembers.length === 0) return 'No team member activity found';
 
@@ -1469,13 +1479,13 @@ function generateEmailContent(
 
               ${data.topPerformersByLevel && data.topPerformersByLevel.length > 0 ? `
                 <p><strong>Top Performers (Level):</strong><br>
-                  ${data.topPerformersByLevel.map((user: any) => `Level ${user.currentLevel || 1} (${user.currentXp || 0} XP)`).join('<br>')}
+                  ${data.topPerformersByLevel.map((user: { currentLevel?: number; currentXp?: number }) => `Level ${user.currentLevel || 1} (${user.currentXp || 0} XP)`).join('<br>')}
                 </p>
               ` : ''}
 
               ${data.topPerformersByStreak && data.topPerformersByStreak.length > 0 ? `
                 <p><strong>Top Streaks:</strong><br>
-                  ${data.topPerformersByStreak.map((user: any) => `${user.currentStreak || 0} day streak`).join('<br>')}
+                  ${data.topPerformersByStreak.map((user: { currentStreak?: number }) => `${user.currentStreak || 0} day streak`).join('<br>')}
                 </p>
               ` : ''}
             </div>
