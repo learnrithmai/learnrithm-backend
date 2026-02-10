@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { format, subDays, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear } from 'date-fns';
+import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear } from 'date-fns';
 import { pinoLog as logger } from '../../config/logging/pinoConfig';
 import { sendEmail } from '../../utils/emailUtils';
 
@@ -63,34 +63,38 @@ interface PartnerReferralData {
  */
 function getPreviousPeriodDateRange(frequency: ReportFrequency, currentStartDate: Date): DateRange {
   switch (frequency) {
-    case ReportFrequency.daily:
+    case ReportFrequency.daily: {
       const prevDay = new Date(currentStartDate);
       prevDay.setDate(prevDay.getDate() - 1);
       return {
         startDate: startOfDay(prevDay),
         endDate: endOfDay(prevDay)
       };
-    case ReportFrequency.weekly:
+    }
+    case ReportFrequency.weekly: {
       const prevWeek = new Date(currentStartDate);
       prevWeek.setDate(prevWeek.getDate() - 7);
       return {
         startDate: startOfWeek(prevWeek, { weekStartsOn: 1 }),
         endDate: endOfWeek(prevWeek, { weekStartsOn: 1 })
       };
-    case ReportFrequency.monthly:
+    }
+    case ReportFrequency.monthly: {
       const prevMonth = new Date(currentStartDate);
       prevMonth.setMonth(prevMonth.getMonth() - 1);
       return {
         startDate: startOfMonth(prevMonth),
         endDate: endOfMonth(prevMonth)
       };
-    case ReportFrequency.yearly:
+    }
+    case ReportFrequency.yearly: {
       const prevYear = new Date(currentStartDate);
       prevYear.setFullYear(prevYear.getFullYear() - 1);
       return {
         startDate: startOfYear(prevYear),
         endDate: endOfYear(prevYear)
       };
+    }
     default:
       throw new Error(`Unsupported frequency: ${frequency}`);
   }
@@ -338,9 +342,6 @@ function generateEmailContent(
   dateRange: DateRange,
   data: PartnerReferralData
 ): string {
-  const { startDate, endDate } = dateRange;
-  const dateRangeStr = formatDateRange(frequency, startDate, endDate);
-
   const period = formatDateRange(frequency, dateRange.startDate, dateRange.endDate);
   const hasReferrals = data.totalReferredPartners > 0;
   
