@@ -8,19 +8,20 @@ import net from 'net';
 
 // Logger implementation
 const logger = {
-  debug: (message: string, ...args: any[]) => {
+  debug: (message: string, ...args: unknown[]) => {
     // Only log in development and only if message is meaningful
     if (process.env.NODE_ENV === 'development' && message && message !== '[object Object]') {
       console.debug(`[DEBUG] ${message}`, ...args);
     }
   },
-  info: (message: string, ...args: any[]) => console.info(`[INFO] ${message}`, ...args),
-  warn: (message: string, ...args: any[]) => console.warn(`[WARN] ${message}`, ...args),
-  error: (message: string, ...args: any[]) => console.error(`[ERROR] ${message}`, ...args),
+  info: (message: string, ...args: unknown[]) => console.info(`[INFO] ${message}`, ...args),
+  warn: (message: string, ...args: unknown[]) => console.warn(`[WARN] ${message}`, ...args),
+  error: (message: string, ...args: unknown[]) => console.error(`[ERROR] ${message}`, ...args),
 
   // Nodemailer logger implementation
   mailLogger: {
-    level: (level: string) => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    level: (_level: string) => {
       // Set log level if needed
     },
     debug: (message: string) => {
@@ -57,7 +58,8 @@ const logger = {
 };
 
 // Alias for mailLogger to maintain compatibility
-const mailLogger = logger.mailLogger;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const _mailLogger = logger.mailLogger;
 
 // Enhanced SMTP Configuration for ZeptoMail
 type ExtendedSMTPOptions = SMTPTransport.Options & {
@@ -81,8 +83,10 @@ type ExtendedSMTPOptions = SMTPTransport.Options & {
 };
 
 // Enhanced DNS resolution with retry and cache
-const resolveWithRetry = async (hostname: string, maxRetries = 3): Promise<string> => {
-  const { lookup } = require('dns').promises;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const _resolveWithRetry = async (hostname: string, maxRetries = 3): Promise<string> => {
+  const dnsPromises = await import('dns');
+  const lookup = promisify(dnsPromises.default.lookup);
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
@@ -188,8 +192,9 @@ const testDnsResolution = async (hostname: string, port: string | number, maxRet
 
           socket.connect(portNumber, address.address);
         });
-      } catch (err: any) {
-        logger.error(`DNS resolution failed for ${hostname}: ${err.message}`);
+      } catch (err: unknown) {
+        const resolveErr = err as Error;
+        logger.error(`DNS resolution failed for ${hostname}: ${resolveErr.message}`);
         return false;
       }
     } catch (err) {
@@ -202,7 +207,8 @@ const testDnsResolution = async (hostname: string, port: string | number, maxRet
 };
 
 // Function to send email with retry logic
-const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, maxRetries = 3): Promise<SentMessageInfo> => {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const _sendEmailWithRetry = async (transporter: Transporter, mailOptions: Record<string, unknown>, maxRetries = 3): Promise<SentMessageInfo> => {
   let lastError: Error | null = null;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
@@ -211,11 +217,12 @@ const sendEmailWithRetry = async (transporter: Transporter, mailOptions: any, ma
       const info = await transporter.sendMail(mailOptions);
       logger.info(`Email sent successfully to ${mailOptions.to} (attempt ${attempt})`);
       return info;
-    } catch (error: any) {
-      lastError = error;
-      logger.error(`Email send failed (attempt ${attempt}/${maxRetries}): ${error.message}`, {
-        code: error.code,
-        command: error.command,
+    } catch (error: unknown) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      const errMsg = lastError as Error & { code?: string; command?: string };
+      logger.error(`Email send failed (attempt ${attempt}/${maxRetries}): ${errMsg.message}`, {
+        code: errMsg.code,
+        command: errMsg.command,
         to: mailOptions.to
       });
 
@@ -299,8 +306,8 @@ const verifyConnection = async () => {
         process.exit(1);
       }
       logger.info('SMTP connection verified successfully');
-    } catch (err: any) {
-      logger.error(`Error verifying SMTP connection: ${err.message}`);
+    } catch (err: unknown) {
+      logger.error(`Error verifying SMTP connection: ${(err as Error).message}`);
       process.exit(1);
     }
   }
@@ -313,9 +320,11 @@ verifyConnection();
 export const transporter = nodemailer.createTransport(transportOptions);
 
 // Monkey patch the socket creation to add our options
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const originalCreateSocket = (transporter.transporter as any).createSocket;
 if (originalCreateSocket) {
-  (transporter.transporter as any).createSocket = function (...args: any[]) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (transporter.transporter as any).createSocket = function (...args: unknown[]) {
     const socket = originalCreateSocket.apply(this, args);
     if (socket) {
       socket.setKeepAlive(true, 10000);
