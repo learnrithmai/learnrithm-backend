@@ -15,8 +15,9 @@ export const updateUserLastLogin = async (userId: string): Promise<boolean> => {
       }
     });
       return true;
-  } catch (error: any) {
-    logger.error(`Failed to update lastLogin for user ${userId}:`, error?.message || "Unknown error");
+  } catch (error: unknown) {
+    const err = error as Error;
+    logger.error(`Failed to update lastLogin for user ${userId}:`, err?.message || "Unknown error");
     return false;
   }
 };
