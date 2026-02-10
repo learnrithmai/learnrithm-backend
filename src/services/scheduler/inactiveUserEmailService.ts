@@ -18,7 +18,6 @@ import logger from "@/utils/chalkLogger";
 import { ENV } from "@/validations/envSchema";
 import { schedule } from "node-cron";
 import { User } from "@prisma/client";
-import { validateNotificationType } from "@/types/notification.types";
 import { subDays } from "date-fns";
 
 // Configuration for reengagement emails
@@ -181,7 +180,6 @@ export const processInactiveUserBatch = async (): Promise<number> => {
 export const processAllInactiveUsers = async (): Promise<number> => {
   let totalEmailsSent = 0;
   const batchSize = BATCH_SIZE;
-  let offset = 0;
   let continueProcessing = true;
   
   while (continueProcessing) {
@@ -192,9 +190,6 @@ export const processAllInactiveUsers = async (): Promise<number> => {
       // If we processed fewer users than the batch size, we're done
       continueProcessing = false;
     } else {
-      // Otherwise, increment the offset and process the next batch
-      offset += batchSize;
-      
       // Add a delay between batches to avoid overwhelming the system
       logger.info(`Waiting before processing next batch of inactive users...`);
       await new Promise(resolve => {
