@@ -15,6 +15,8 @@ type User = {
   age?: number | null;
   password?: string | null;
   method?: string;
+  lastLogin?: Date | string | null;
+  createdAt?: Date | string | null;
 };
 
 // @ts-expect-error : test is not defined in process.env
@@ -35,10 +37,11 @@ if (ENV.NODE_ENV !== "test") {
 /**
  * Send an email using the transporter
  * @param {SendMailOptions} mailOptions
- * @returns {Promise<any>}
+ * @returns {Promise<SentMessageInfo>}
  */
 export const sendEmail = async (
   mailOptions: SendMailOptions,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> => {
   try {
     console.log(`[EMAIL] Attempting to send email to ${mailOptions.to} with subject: ${mailOptions.subject}`);
@@ -69,30 +72,31 @@ export const sendEmail = async (
     const result = await transporter.sendMail(mailOptions);
     console.log(`[EMAIL] ✅ Email sent successfully to ${mailOptions.to} (messageId: ${result.messageId})`);
     return result;
-  } catch (error: any) {
-    console.error(`[EMAIL] ❌ Failed to send email to ${mailOptions.to}: ${error.message}`);
+  } catch (error: unknown) {
+    const err = error as Error & { code?: string; command?: string; responseCode?: number; response?: string; stack?: string };
+    console.error(`[EMAIL] ❌ Failed to send email to ${mailOptions.to}: ${err.message}`);
     console.error('[EMAIL] Error details:', {
-      error: error.message,
-      code: error.code,
-      command: error.command,
-      responseCode: error.responseCode,
-      response: error.response
+      error: err.message,
+      code: err.code,
+      command: err.command,
+      responseCode: err.responseCode,
+      response: err.response
     });
-    console.error('[EMAIL] Stack trace:', error.stack);
+    console.error('[EMAIL] Stack trace:', err.stack);
     
     // For development, don't fail the application when emails don't send
     if (ENV.NODE_ENV === 'development') {
       console.log('[EMAIL] In development mode. Continuing despite email failure.');
       return { 
         messageId: 'error-dev-mode-continue', 
-        error: error.message,
+        error: err.message,
         accepted: [], 
         rejected: [mailOptions.to] 
       };
     }
     
     // Re-throw the error to be handled by the caller
-    throw error;
+    throw err;
   }
 };
 
@@ -473,7 +477,7 @@ export const sendParentNotificationEmail = async (
  * @returns {Promise<void>}
  */
 export const sendParentSubscriptionReminderEmail = async (
-  user: any,
+  user: User,
   parentEmail: string,
 ): Promise<void> => {
   const subject = `Special limited-time offer for ${user.name}'s Learnrithm AI account`;
@@ -672,7 +676,7 @@ export const sendSocialChannelsInvitationEmail = async (
  * @returns {Promise<void>}
  */
 export const sendSubscriptionFollowUpEmail = async (
-  user: any,
+  user: User,
 ): Promise<void> => {
   const subject = "Unlock Your Full Learning Potential";
   const userName = user.name?.split(' ')[0] || "there"; // Get first name or fallback
@@ -725,14 +729,14 @@ export const sendSubscriptionFollowUpEmail = async (
  * @returns {Promise<void>}
  */
 export const sendReengagementEmail = async (
-  user: any
+  user: User
 ): Promise<void> => {
   // Personalize the subject line
   const firstName = user.name?.split(' ')[0] || "there";
   const subject = `${firstName}, we miss you at Learnrithm AI!`;
   
   // Calculate days since last login if available
-  const lastActivity = user.lastLogin || user.createdAt;
+  const lastActivity = user.lastLogin || user.createdAt || new Date();
   const daysSince = Math.floor((Date.now() - new Date(lastActivity).getTime()) / (1000 * 3600 * 24));
   
   // Personalize the message based on country if available
