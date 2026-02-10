@@ -1,10 +1,10 @@
 import { ContactsApi, CreateContact, AddContactToList } from '@getbrevo/brevo';
 import { ENV } from '@/validations/envSchema';
-import logger from '@/utils/chalkLogger';
 
 // Initialize Brevo API client
 const contactsApi = new ContactsApi();
 // Set API key for authentication
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 (contactsApi as any).authentications.apiKey.apiKey = ENV.BREVO_API_KEY || '';
 
 interface CreateContactParams {
@@ -44,7 +44,7 @@ export const createOrUpdateContact = async (params: CreateContactParams): Promis
     // Set contact attributes
     createContact.email = params.email.toLowerCase();
     // Format attributes according to Brevo's expected format
-    const attributes: Record<string, any> = {
+    const attributes: Record<string, string> = {
       FIRSTNAME: params.firstName || '',
       LASTNAME: params.lastName || '',
       COUNTRY: params.country || '',
@@ -82,7 +82,7 @@ export const createOrUpdateContact = async (params: CreateContactParams): Promis
     // Log the error but don't throw - we don't want to break the signup flow
     console.error('Brevo - Error syncing contact:', error);
     if (error instanceof Error && 'response' in error) {
-      const brevoError = error as any;
+      const brevoError = error as Error & { status?: number; statusText?: string; body?: unknown; response?: { data?: unknown } };
       console.error('Brevo - Error details:', {
         status: brevoError.status,
         statusText: brevoError.statusText,
@@ -93,7 +93,7 @@ export const createOrUpdateContact = async (params: CreateContactParams): Promis
     
     // Log detailed error information if available
     if (error instanceof Error && 'response' in error) {
-      const response = (error as any).response;
+      const response = (error as Error & { response?: { body?: unknown } }).response;
       if (response && response.body) {
         console.error('Brevo API error details:', JSON.stringify(response.body, null, 2));
       }
