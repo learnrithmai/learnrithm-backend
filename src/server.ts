@@ -4,8 +4,6 @@ import dotenv from "dotenv";
 dotenv.config();
 
 import express, { Application, Request, Response } from "express";
-import path, { join } from "node:path";
-import fs from "node:fs";
 import passport from "passport";
 import { swaggerOptions } from "./config/swagger-docs/swaggerConfig";
 import swaggerUi from "swagger-ui-express";
@@ -39,24 +37,10 @@ import { initParentSubscriptionReminderScheduler } from "./services/scheduler/pa
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
 
-// Use process.cwd() for the project root directory
-const projectRoot = process.cwd();
-
 const app: Application = express();
 
 // Trust Proxy for Proxies (Heroku, Render.com, Docker behind Nginx, etc)
 app.set("trust proxy", true);
-
-// Serve static files from the public directory
-app.use(express.static(path.join(projectRoot, 'public'), {
-  maxAge: '1y', // Cache static assets for 1 year
-  setHeaders: (res, path) => {
-    // Set proper cache headers for images
-    if (path.endsWith('.png') || path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.gif')) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000');
-    }
-  }
-}));
 
 // Set security HTTP headers
 app.use(helmet(helmetOptions));
@@ -97,30 +81,6 @@ app.use(attachMetadata);
 // Compress response bodies
 app.use(compression());
 
-// Configure static file serving
-const publicDirPath = join(projectRoot, "public");
-const publicStaticDirPath = path.join(projectRoot, "public/static");
-
-logger.startup("Static Files", "Configuring static file directories");
-logger.system("Directory Check", `Public dir (${publicDirPath}): ${fs.existsSync(publicDirPath) ? "✓" : "✗"}`);
-logger.system("Directory Check", `Static dir (${publicStaticDirPath}): ${fs.existsSync(publicStaticDirPath) ? "✓" : "✗"}`);
-
-// Serve static files - ordered from most specific to least specific
-if (fs.existsSync(publicStaticDirPath)) {
-  logger.success("Static Server", `Serving static files from ${publicStaticDirPath}`);
-  app.use("/static", express.static(publicStaticDirPath));
-  app.use(express.static(publicStaticDirPath));
-}
-
-if (fs.existsSync(publicDirPath)) {
-  logger.success("Static Server", `Serving public files from ${publicDirPath}`);
-  app.use(express.static(publicDirPath));
-}
-
-// Add fallback static paths that will be used in production
-app.use(express.static(path.join(projectRoot, "public")));
-app.use(express.static(path.join(projectRoot, "public")));
-
 // Disable "x-powered-by Express" in the request header
 app.disable("x-powered-by");
 
@@ -137,60 +97,9 @@ app.use((req: Request, res: Response, next) => {
   next();
 });
 
-// Default route - serve the HTML page with the image and text
+// Default route - redirect to frontend app
 app.get("/", (req: Request, res: Response) => {
-  const indexPath = path.join(projectRoot, "public/static/index.html");
-
-  logger.debug("Root Route", `Attempting to serve index.html from: ${indexPath}`);
-  logger.debug("Root Route", `File exists: ${fs.existsSync(indexPath)}`);
-
-  if (fs.existsSync(indexPath)) {
-    res.sendFile(indexPath);
-  } else {
-    // Try alternate paths
-    const altPaths = [
-      path.join(projectRoot, "public/static/index.html"),
-      path.join(projectRoot, "public/index.html"),
-      path.join(projectRoot, "public/index.html"),
-    ];
-
-    for (const altPath of altPaths) {
-      logger.debug("Root Route", `Trying alternate path: ${altPath}`);
-      if (fs.existsSync(altPath)) {
-        logger.debug("Root Route", `Found index.html at alternate path: ${altPath}`);
-        return res.sendFile(altPath);
-      }
-    }
-
-    // If all fails, serve a fallback HTML
-    logger.debug("Root Route", "No index.html found, serving fallback HTML");
-    res.send(`
-      <html>
-        <head>
-          <title>Learnrithm API</title>
-          <style>
-            body { font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
-            h1 { color: #333; }
-          </style>
-        </head>
-        <body>
-          <h1>Learnrithm API Server</h1>
-          <p>The server is running, but the static files were not found.</p>
-          <p>Please check the deployment configuration and ensure all static files are included.</p>
-        </body>
-      </html>
-    `);
-  }
-});
-
-// Root endpoint for basic health check
-app.get("/", (req: Request, res: Response) => {
-  res.json({
-    message: "Learnrithm API Server is running",
-    status: "healthy",
-    timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV || "unknown",
-  });
+  res.redirect(301, "https://app.learnrithm.com");
 });
 
 // Status endpoint for health checks
@@ -218,10 +127,10 @@ app.get("/health", (req: Request, res: Response) => {
 app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/api/v2", apiV2Routes);
 
-// Handle 404 - must be after all other routes
+// Catch-all: redirect any unmatched routes to the frontend app
 app.use((req: Request, res: Response) => {
-  logger.warning("404 Error", `${req.method} ${req.url}`);
-  res.status(404).json({ message: "Resource not found" });
+  logger.warning("Redirect", `Unmatched route: ${req.method} ${req.url} → app.learnrithm.com`);
+  res.redirect(301, "https://app.learnrithm.com");
 });
 
 // Global error handling
@@ -245,17 +154,6 @@ async function startServer() {
     logger.startup("Server Configuration", "Initializing Express server");
     logger.system("Environment", process.env.NODE_ENV || 'development');
     logger.system("Port", port.toString());
-    logger.system("Static Path", path.join(projectRoot, "public/static"));
-    logger.system("Public Directory", fs.existsSync(path.join(projectRoot, "public")) ? '✓ exists' : '✗ missing');
-
-    // Check specific required files for the root route
-    const indexHtmlPath = path.join(projectRoot, "public/static/index.html");
-    const indexHtmlExists = fs.existsSync(indexHtmlPath);
-    logger.system("Index HTML", indexHtmlExists ? `✓ found at ${indexHtmlPath}` : `✗ missing at ${indexHtmlPath}`);
-
-    if (!indexHtmlExists) {
-      logger.warning("Static Files", `index.html not found - root route may not work properly`);
-    }
 
     // Start the server
     const server = app.listen(port, '0.0.0.0', () => {
