@@ -21,12 +21,13 @@ router.get(
         count: inactiveUsers.length,
         message: `Found ${inactiveUsers.length} inactive users eligible for re-engagement emails`
       });
-    } catch (error: any) {
-      logger.error(`Failed to count inactive users: ${error.message}`);
+    } catch (error: unknown) {
+      const err = error as Error;
+      logger.error(`Failed to count inactive users: ${err.message}`);
       res.status(500).json({
         success: false,
         message: "Failed to count inactive users",
-        error: error.message
+        error: err.message
       });
     }
   })
@@ -45,12 +46,13 @@ router.post(
         users: inactiveUsers.map(u => ({ id: u.id, email: u.email, name: u.name })),
         message: `Found ${inactiveUsers.length} inactive users to process`
       });
-    } catch (error: any) {
-      logger.error(`Failed to process inactive users batch: ${error.message}`);
+    } catch (error: unknown) {
+      const err = error as Error;
+      logger.error(`Failed to process inactive users batch: ${err.message}`);
       res.status(500).json({
         success: false,
         message: "Failed to process inactive users batch",
-        error: error.message
+        error: err.message
       });
     }
   })
