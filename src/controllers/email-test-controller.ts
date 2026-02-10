@@ -29,17 +29,18 @@ export const checkEmailConfig = asyncWrapper(async (req: Request, res: Response)
       message: "Email configuration is valid!",
       config: emailConfig
     });
-  } catch (error: any) {
-    logger.error("EMAIL CONFIG", `Email config test failed: ${error.message}`);
+  } catch (error: unknown) {
+    const err = error as Error & { code?: string; command?: string; response?: string };
+    logger.error("EMAIL CONFIG", `Email config test failed: ${err.message}`);
     
     // Return useful error information
     return res.status(500).json({
       success: false,
       message: "Email configuration failed verification",
-      error: error.message,
-      errorCode: error.code,
-      errorCommand: error.command,
-      errorResponse: error.response,      config: {
+      error: err.message,
+      errorCode: err.code,
+      errorCommand: err.command,
+      errorResponse: err.response,      config: {
         host: ENV.EMAIL_SMTP_HOST,
         port: ENV.EMAIL_SMTP_PORT,
         secure: ENV.EMAIL_SMTP_PORT === 465,
@@ -91,16 +92,17 @@ export const sendTestEmail = asyncWrapper(async (req: Request, res: Response) =>
       details: result
     });
     
-  } catch (error: any) {
-    logger.error("EMAIL TEST", `Test email failed: ${error.message}`);
+  } catch (error: unknown) {
+    const err = error as Error & { code?: string; command?: string; response?: string };
+    logger.error("EMAIL TEST", `Test email failed: ${err.message}`);
     
     return res.status(500).json({
       success: false,
       message: "Failed to send test email",
-      error: error.message,
-      errorCode: error.code,
-      errorCommand: error.command,
-      errorResponse: error.response
+      error: err.message,
+      errorCode: err.code,
+      errorCommand: err.command,
+      errorResponse: err.response
     });
   }
 });
