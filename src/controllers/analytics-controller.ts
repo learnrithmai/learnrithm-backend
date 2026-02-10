@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { generateAnalyticsReport } from '../services/analytics/analyticsReportService';
+import { generateAnalyticsReport, ReportFrequency } from '../services/analytics/analyticsReportService';
 import { pinoLog as logger } from '../config/logging/pinoConfig';
 
 /**
@@ -7,7 +7,7 @@ import { pinoLog as logger } from '../config/logging/pinoConfig';
  */
 export const generateReport = async (req: Request, res: Response) => {
   try {
-    const { frequency = 'daily', additionalRecipients } = req.body;
+    const { frequency = 'daily' } = req.body;
 
     if (!['daily', 'weekly', 'monthly'].includes(frequency)) {
       return res.status(400).json({ 
@@ -17,7 +17,7 @@ export const generateReport = async (req: Request, res: Response) => {
     }
 
     // Generate and send the report with current day data (manual trigger)
-    await generateAnalyticsReport(frequency as any, true);
+    await generateAnalyticsReport(frequency as ReportFrequency, true);
 
     logger.info(`Analytics ${frequency} report manually triggered via API`);
     
