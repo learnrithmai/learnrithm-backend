@@ -21,4 +21,4 @@ export function initAnalyticsSystem(): void {
  * Export all analytics services
  */
 export * from './analyticsReportService';
-export * from './analyticsReportScheduler';
+export { initAnalyticsReportScheduler } from './analyticsReportScheduler';
