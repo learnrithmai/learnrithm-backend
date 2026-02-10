@@ -11,8 +11,9 @@ export const testEmailConfig = async (): Promise<boolean> => {  try {
     await transporter.verify();
     logger.info("EMAIL CONFIG", "Email configuration is valid and connection is working");
     return true;
-  } catch (error: any) {
-    logger.error("EMAIL CONFIG", `Email configuration error: ${error?.message || 'Unknown error'}`);
+  } catch (error: unknown) {
+    const err = error as Error;
+    logger.error("EMAIL CONFIG", `Email configuration error: ${err?.message || 'Unknown error'}`);
       // Log more detailed diagnostics
     logger.warning("EMAIL CONFIG", "Current email settings:");
     logger.warning("EMAIL CONFIG", `Host: ${ENV.EMAIL_SMTP_HOST || 'Not set'}`);
@@ -41,8 +42,9 @@ export const sendTestEmail = async (testEmailAddress: string): Promise<boolean> 
     
     logger.info("EMAIL TEST", `Test email sent successfully: ${JSON.stringify(result)}`);
     return true;
-  } catch (error: any) {
-    logger.error("EMAIL TEST", `Failed to send test email: ${error?.message || 'Unknown error'}`);
+  } catch (error: unknown) {
+    const err = error as Error;
+    logger.error("EMAIL TEST", `Failed to send test email: ${err?.message || 'Unknown error'}`);
     return false;
   }
 };
