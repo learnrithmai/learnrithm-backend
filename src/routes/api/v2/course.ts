@@ -1,0 +1,74 @@
+/**
+ * Course Routes
+ *
+ * CRUD + progress + sharing + certificates:
+ *  GET    /course                          — list user courses
+ *  POST   /course                          — create/upsert course
+ *  GET    /course/public/:publicId         — public course (no auth)
+ *  GET    /course/share/:publicId          — shared course with topics (no auth)
+ *  POST   /course/fix-completion-status    — fix courses stuck at 100%
+ *  POST   /course/certificate/claim        — claim certificate (auth)
+ *  GET    /course/certificate/verify       — verify certificate (no auth)
+ *  GET    /course/stats                    — course + quiz stats
+ *  GET    /course/:id                      — get single course
+ *  PUT    /course/:id                      — update course
+ *  DELETE /course/:id                      — delete course
+ *  POST   /course/:id/progress             — update progress
+ *  POST   /course/:id/share                — toggle sharing
+ *  GET    /course/:id/subtopics            — subtopic completions w/ certs
+ *  GET    /course/:id/subtopic/completions — lightweight completions
+ *  POST   /course/:id/subtopic/complete    — mark subtopic complete
+ *  POST   /course/:id/complete             — mark course complete
+ */
+
+import { Router } from "express";
+import { asyncWrapper } from "@/middleware/asyncWrapper";
+import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
+import {
+  listCourses,
+  createCourse,
+  getCourse,
+  updateCourse,
+  deleteCourse,
+  updateProgress,
+  toggleShare,
+  getSubtopicCompletions,
+  getSubtopicCompletionList,
+  completeSubtopic,
+  completeCourse,
+  fixCompletionStatus,
+  getPublicCourse,
+  getSharedCourse,
+  getCourseStats,
+  claimCertificate,
+  verifyCertificate,
+  submitFeedback,
+} from "@/controllers/course-controller";
+
+const router = Router();
+
+// ─── Public routes (no auth) ──────────────────────────────────
+router.get("/public/:publicId", asyncWrapper(getPublicCourse));
+router.get("/share/:publicId", asyncWrapper(getSharedCourse));
+router.get("/certificate/verify", asyncWrapper(verifyCertificate));
+
+// ─── Protected routes (require auth) ──────────────────────────
+router.get("/", frontendSessionAuth, asyncWrapper(listCourses));
+router.post("/", frontendSessionAuth, asyncWrapper(createCourse));
+router.post("/fix-completion-status", frontendSessionAuth, asyncWrapper(fixCompletionStatus));
+router.post("/certificate/claim", frontendSessionAuth, asyncWrapper(claimCertificate));
+router.get("/stats", frontendSessionAuth, asyncWrapper(getCourseStats));
+router.post("/feedback", frontendSessionAuth, asyncWrapper(submitFeedback));
+
+// ─── Single course operations (require auth) ─────────────────
+router.get("/:id", frontendSessionAuth, asyncWrapper(getCourse));
+router.put("/:id", frontendSessionAuth, asyncWrapper(updateCourse));
+router.delete("/:id", frontendSessionAuth, asyncWrapper(deleteCourse));
+router.post("/:id/progress", frontendSessionAuth, asyncWrapper(updateProgress));
+router.post("/:id/share", frontendSessionAuth, asyncWrapper(toggleShare));
+router.get("/:id/subtopics", frontendSessionAuth, asyncWrapper(getSubtopicCompletions));
+router.get("/:id/subtopic/completions", frontendSessionAuth, asyncWrapper(getSubtopicCompletionList));
+router.post("/:id/subtopic/complete", frontendSessionAuth, asyncWrapper(completeSubtopic));
+router.post("/:id/complete", frontendSessionAuth, asyncWrapper(completeCourse));
+
+export default router;
