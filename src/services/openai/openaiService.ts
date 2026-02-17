@@ -381,6 +381,62 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
     );
   }
 
+  // -----------------------------------------------------------------------
+  // Domain: Generate quiz questions
+  // -----------------------------------------------------------------------
+
+  async generateQuiz(params: {
+    topic: string;
+    difficulty?: string;
+    numberOfQuestions?: number;
+    educationLevel?: string;
+    language?: string;
+    subtopics?: string[];
+  }): Promise<CompletionResult> {
+    const {
+      topic,
+      difficulty,
+      numberOfQuestions = 10,
+      educationLevel,
+      language,
+      subtopics,
+    } = params;
+    const prompt = `Generate a quiz about "${topic}".
+
+Difficulty: ${difficulty || "Mixed"}
+Number of Questions: ${numberOfQuestions}
+Education Level: ${educationLevel || "Intermediate"}
+Language: ${language || "English"}
+${subtopics?.length ? `Focus on subtopics: ${subtopics.join(", ")}` : ""}
+
+Return JSON:
+{
+  "questions": [
+    {
+      "id": 1,
+      "question": "Question text",
+      "options": ["A", "B", "C", "D"],
+      "correctAnswer": "A",
+      "explanation": "Why A is correct",
+      "difficulty": "easy|medium|hard",
+      "topic": "Subtopic name"
+    }
+  ]
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert quiz generator. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 4096 },
+    );
+  }
+
 }
 
 export default new OpenAIService();
