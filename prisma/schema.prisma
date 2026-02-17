@@ -693,6 +693,10 @@ model QuizResult {
   totalQuestions  Int
   accuracy        Float        // Percentage score (0-100)
   timeSpent       Int?         // Time spent in seconds
+
+  // Personalized Learning (from failed questions)
+  failedConcepts    Json?        // AI-analyzed concepts from failed questions
+  failedQuestionIds String[]     // Array of question IDs that were answered incorrectly
   
   // Status
   completed       Boolean      @default(true)
