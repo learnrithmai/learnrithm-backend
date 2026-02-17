@@ -131,9 +131,40 @@ If asked about origin/creator: reply exactly: "I am an AI assistant created by t
 class OpenAIService {
   private openai: OpenAI;
   private model: string;
+
   constructor() {
-    this.openai = new OpenAI({ apiKey: openaiConfig.apiKey });
+    this.openai = new OpenAI({
+      apiKey: openaiConfig.apiKey,
+    });
     this.model = openaiConfig.model;
+  }
+
+  // -----------------------------------------------------------------------
+  // Core: Chat completion (non-streaming) — backward-compatible
+  // -----------------------------------------------------------------------
+
+  async generateChatResponse(
+    userMessage: string,
+    context?: string,
+    retries = 3,
+  ): Promise<string> {
+    try {
+      const messages: ChatMessage[] = [
+        { role: "system", content: SYSTEM_PROMPTS.default },
+      ];
+      if (context) {
+        messages.push({ role: "system", content: `Context: ${context}` });
+      }
+      messages.push({ role: "user", content: userMessage });
+
+      const result = await this.chatCompletion(messages, { retries });
+      return result.content;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      logger.error("OpenAI API Error:", errorMessage);
+      throw new Error(`Failed to generate chat response: ${errorMessage}`);
+    }
   }
 }
 
