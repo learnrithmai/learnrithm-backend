@@ -176,6 +176,10 @@ model Course {
   active            Boolean  @default(true)
   completed         Boolean  @default(false)
   progress          Int      @default(0)
+  isPublic          Boolean  @default(false)
+  publicId          String?
+  sharedAt          DateTime?
+  viewCount         Int      @default(0)
   
   // User Association
   userId            String?  @db.ObjectId
@@ -225,6 +229,10 @@ model UserCourse {
   // Progress Tracking
   quizzesTaken Int       @default(0)
   progress     Int       @default(0)
+  isPublic          Boolean  @default(false)
+  publicId          String?
+  sharedAt          DateTime?
+  viewCount         Int      @default(0)
   notes        String?
   
   // Timestamps
