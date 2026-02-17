@@ -169,6 +169,8 @@ model Course {
   // Course Content
   content           String?
   contentType       String?
+  videoId           String?
+  metadata          Json?
   
   // Course Status
   active            Boolean  @default(true)
