@@ -615,6 +615,107 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
   // Domain: Chain-of-thought generation
   // -----------------------------------------------------------------------
 
+  async generateChainOfThought(
+    messages: ChatMessage[],
+  ): Promise<{
+    steps: Array<{
+      label: string;
+      description?: string;
+      status?: string;
+      icon?: string;
+    }>;
+    searchResults?: Array<{ title: string; url: string }>;
+    images?: Array<{ src: string; caption?: string }>;
+  } | null> {
+    try {
+      const sysMessage: ChatMessage = {
+        role: "system",
+        content:
+          "Return STRICT JSON with keys: steps, searchResults, images. steps=3-6 items of {label, description, status, icon}. status in [complete, active, pending]. icon in [Search, Brain, CheckCircle, AlertCircle, Image, Dot]. searchResults optional. images optional. JSON only.",
+      };
+
+      const result = await this.chatCompletion(
+        [sysMessage, ...messages],
+        { temperature: 0.2, responseFormat: "json" },
+      );
+
+      try {
+        const parsed = JSON.parse(result.content);
+        if (parsed?.steps && Array.isArray(parsed.steps)) return parsed;
+      } catch {
+        // Parse failure — return fallback
+      }
+
+      return {
+        steps: [
+          {
+            label: "Understand the question",
+            status: "complete",
+            icon: "Brain",
+          },
+          { label: "Plan approach", status: "active", icon: "Search" },
+          {
+            label: "Compute answer",
+            status: "pending",
+            icon: "CheckCircle",
+          },
+        ],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Conversation title generation
+  // -----------------------------------------------------------------------
+
+  async generateConversationTitle(firstMessage: string): Promise<string> {
+    try {
+      const result = await this.chatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              "Generate a very short title (3-6 words max) for a conversation. Return ONLY the title text, no quotes.",
+          },
+          { role: "user", content: firstMessage },
+        ],
+        { maxTokens: 20, temperature: 0.5 },
+      );
+      return result.content.replace(/^["']|["']$/g, "").trim();
+    } catch {
+      return firstMessage.slice(0, 30) || "New Conversation";
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Chat suggestions
+  // -----------------------------------------------------------------------
+
+  async generateChatSuggestions(
+    conversationContext: string,
+  ): Promise<string[]> {
+    try {
+      const result = await this.chatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              'Generate 3 follow-up questions a student might ask based on this conversation. Return JSON: {"suggestions": ["...", "...", "..."]}',
+          },
+          { role: "user", content: conversationContext },
+        ],
+        { maxTokens: 200, temperature: 0.7, responseFormat: "json" },
+      );
+
+      const parsed = JSON.parse(result.content);
+      return parsed.suggestions || [];
+    } catch {
+      return [];
+    }
+  }
+
 }
 
 export default new OpenAIService();
