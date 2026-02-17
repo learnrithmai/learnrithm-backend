@@ -109,6 +109,7 @@
     "@types/nodemailer": "^6.4.17",
     "@types/passport-google-oauth20": "^2.0.16",
     "@types/passport-jwt": "^4.0.1",
+    "@types/pdf-parse": "^1.1.5",
     "@types/safe-regex": "^1.1.6",
     "@types/sha1": "^1.1.5",
     "@types/supertest": "^6.0.3",
