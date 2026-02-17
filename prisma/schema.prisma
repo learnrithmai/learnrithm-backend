@@ -711,6 +711,9 @@ model QuizResult {
   @@index([userEmail])
   @@index([userId])
   @@index([topic])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([userEmail, topic])
 }
 
 model QuizAnalysis {
@@ -823,6 +826,9 @@ model QuizQuestion {
   sourceModel    String?
 
   @@index([topic])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([userEmail, topic])
   @@index([difficulty])
 }
 
