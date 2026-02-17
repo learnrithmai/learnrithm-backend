@@ -228,6 +228,72 @@ class OpenAIService {
       500,
     );
   }
+
+  // -----------------------------------------------------------------------
+  // Stream: Chat completion with SSE streaming
+  // -----------------------------------------------------------------------
+
+  async streamChatCompletion(
+    messages: ChatMessage[],
+    callbacks: StreamCallbacks,
+    options: {
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+    } = {},
+  ): Promise<void> {
+    const {
+      model = this.model,
+      temperature = openaiConfig.temperature,
+      maxTokens = openaiConfig.maxTokens,
+    } = options;
+
+    try {
+      const stream = await this.openai.chat.completions.create({
+        model,
+        messages: messages as OpenAI.ChatCompletionMessageParam[],
+        temperature,
+        max_tokens: maxTokens,
+        stream: true,
+      });
+
+      let fullText = "";
+
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta?.content;
+        if (delta) {
+          fullText += delta;
+          callbacks.onToken(delta);
+        }
+      }
+
+      callbacks.onDone(fullText);
+    } catch (error) {
+      callbacks.onError(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: System prompt application
+  // -----------------------------------------------------------------------
+
+  addSystemPrompt(
+    messages: ChatMessage[],
+    mode: string,
+  ): ChatMessage[] {
+    const systemPrompt = SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.default;
+
+    if (messages.length > 0 && messages[0].role === "system") {
+      return [{ role: "system", content: systemPrompt }, ...messages.slice(1)];
+    }
+    return [{ role: "system", content: systemPrompt }, ...messages];
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate course topics
+  // -----------------------------------------------------------------------
 }
 
 export default new OpenAIService();
