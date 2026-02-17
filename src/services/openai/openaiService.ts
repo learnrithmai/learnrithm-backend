@@ -437,6 +437,114 @@ Return JSON:
     );
   }
 
+  // -----------------------------------------------------------------------
+  // Domain: Analyze quiz results
+  // -----------------------------------------------------------------------
+
+  async analyzeQuizResults(params: {
+    topic: string;
+    score: number;
+    totalQuestions: number;
+    answeredQuestions: Array<{
+      question: string;
+      userAnswer: string;
+      correctAnswer: string;
+      isCorrect: boolean;
+    }>;
+  }): Promise<CompletionResult> {
+    const { topic, score, totalQuestions, answeredQuestions } = params;
+    const prompt = `Analyze these quiz results for the topic "${topic}".
+
+Score: ${score}/${totalQuestions}
+${answeredQuestions
+  .map(
+    (q, i) =>
+      `Q${i + 1}: "${q.question}" — User: "${q.userAnswer}" — Correct: "${q.correctAnswer}" — ${q.isCorrect ? "✓" : "✗"}`,
+  )
+  .join("\n")}
+
+Provide:
+1. Performance summary
+2. Strengths identified
+3. Areas for improvement
+4. Specific recommendations for each incorrect answer
+5. Suggested study topics
+
+Return JSON:
+{
+  "summary": "...",
+  "strengths": ["..."],
+  "weaknesses": ["..."],
+  "recommendations": ["..."],
+  "suggestedTopics": ["..."],
+  "overallFeedback": "..."
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert educational analyst. Provide actionable insights. Return valid JSON.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 2048 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Analyze failed questions
+  // -----------------------------------------------------------------------
+
+  async analyzeFailedQuestions(params: {
+    quizTopic: string;
+    failedQuestions: Array<{
+      question: string;
+      userAnswer: string;
+      correctAnswer: string;
+      explanation?: string;
+    }>;
+  }): Promise<CompletionResult> {
+    const { quizTopic, failedQuestions } = params;
+    const prompt = `Analyze these ${failedQuestions.length} failed quiz questions from a "${quizTopic}" assessment.
+
+${failedQuestions
+  .map(
+    (q, i) =>
+      `Q${i + 1}: "${q.question}" — User answered: "${q.userAnswer}" — Correct: "${q.correctAnswer}"${q.explanation ? ` — Explanation: "${q.explanation}"` : ""}`,
+  )
+  .join("\n")}
+
+Identify core concepts tested, group similar questions, and create a learning path.
+
+Return JSON:
+{
+  "concepts": [
+    {
+      "name": "Concept Name",
+      "description": "What this concept covers",
+      "relatedQuestions": [1, 2],
+      "subtopics": ["Subtopic 1", "Subtopic 2"]
+    }
+  ],
+  "learningPath": ["Step 1", "Step 2"],
+  "overallAnalysis": "..."
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert educational analyst. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 2048 },
+    );
+  }
+
 }
 
 export default new OpenAIService();
