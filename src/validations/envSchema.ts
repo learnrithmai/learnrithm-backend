@@ -122,6 +122,8 @@ export const envSchema = z.object({
   POLAR_API_KEY: stringNonEmpty().optional(),
   POLAR_BASE_URL: z.string().url().default("https://api.polar.sh"),
 
+  PAYSTACK_SECRET_KEY: stringNonEmpty().optional(),
+
   // Cookies Options Configurations
   COOKIE_MAX_AGE: z.preprocess(
     (x) => (x ? Number(x) : undefined),
