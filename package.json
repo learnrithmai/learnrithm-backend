@@ -87,7 +87,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",
-    "@prisma/client": "^6.10.1",
+    "@prisma/client": "6.19.0",
     "@types/bcrypt": "^5.0.2",
     "@types/bcryptjs": "^2.4.6",
     "@types/compression": "^1.7.5",
@@ -131,7 +131,7 @@
     "nodemon": "^3.1.9",
     "pino-pretty": "^13.0.0",
     "prettier": "^3.5.3",
-    "prisma": "^6.10.1",
+    "prisma": "6.19.0",
     "rimraf": "^6.0.1",
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
