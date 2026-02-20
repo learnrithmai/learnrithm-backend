@@ -112,3 +112,59 @@ export default router;
  *         institution:
  *           type: string
  *         phoneNumber:
+ *           type: string
+ *         linkedin:
+ *           type: string
+ *         instagram:
+ *           type: string
+ *         facebook:
+ *           type: string
+ *         x:
+ *           type: string
+ *         imgThumbnail:
+ *           type: string
+ *         plan:
+ *           type: string
+ *           enum:
+ *             - trial_monthly
+ *             - trial_yearly
+ *             - charged_monthly
+ *             - charged_yearly
+ *         ExpirationSubscription:
+ *           type: string
+ *           format: date-time
+ *         createdAt:
+ *           type: string
+ *           format: date-time
+ *       required:
+ *         - id
+ *         - email
+ *         - isVerified
+ *         - Name
+ *         - country
+ *
+ *     AuthTokens:
+ *       type: object
+ *       properties:
+ *         access:
+ *           type: object
+ *           properties:
+ *             token:
+ *               type: string
+ *             expires:
+ *               type: string
+ *               format: date-time
+ *         refresh:
+ *           type: object
+ *           properties:
+ *             token:
+ *               type: string
+ *             expires:
+ *               type: string
+ *               format: date-time
+ *       required:
+ *         - access
+ *         - refresh
+ *
+ *     Error:
+ *       type: object
