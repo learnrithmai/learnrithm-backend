@@ -753,3 +753,19 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
       }
     };
     return execute();
+  }
+
+  // -----------------------------------------------------------------------
+  // Getters
+  // -----------------------------------------------------------------------
+
+  getModel(): string {
+    return this.model;
+  }
+
+  getSystemPrompt(mode: string): string {
+    return SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.default;
+  }
+}
+
+export default new OpenAIService();
