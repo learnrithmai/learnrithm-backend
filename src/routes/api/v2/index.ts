@@ -38,3 +38,32 @@ if (isDev) {
       explorer: true,
     }),);
 }
+
+//*  --------- Public routes ---------------
+router.use("/auth", authRouter);
+router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhooks
+
+//* ---------- Protected routes ------------
+router.use("/user", user);
+router.use("/streak", streakRouter);
+router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
+router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
+router.use("/upload", frontendSessionAuth, uploadRouter);
+router.use("/quiz", quizRouter);
+router.use("/course", courseRouter);
+router.use("/cron", cronRouter);
+router.use("/admin/notifications", notificationRouter);
+router.use("/admin", adminRouter);
+router.use("/analytics", analyticsRouter);
+
+// Test routes (only accessible in development)
+if (isDev) {
+  router.use("/test", testRouter);
+  router.use("/email-test", emailTestRouter);
+}
+
+router
+  .route("/upload")
+  .post(uploadPDF.single("files"), multerErrorHandler(uploadPDFOptions));
+
+export default router;
