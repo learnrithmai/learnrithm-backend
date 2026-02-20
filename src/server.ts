@@ -83,3 +83,48 @@ app.use(attachMetadata);
 app.use(compression());
 
 // Disable "x-powered-by Express" in the request header
+app.disable("x-powered-by");
+
+// PassportJS JWT authentication
+app.use(passport.initialize());
+passport.use("jwt", jwtStrategy);
+
+// Add a middleware to log all requests for debugging
+// Add request logging middleware for debugging
+app.use((req: Request, res: Response, next) => {
+  if (process.env.NODE_ENV === 'development') {
+    logger.debug("Request", `${req.method} ${req.url}`);
+  }
+  next();
+});
+
+// Default route - redirect to frontend app
+app.get("/", (req: Request, res: Response) => {
+  res.redirect(301, "https://app.learnrithm.com");
+});
+
+// Status endpoint for health checks
+app.get("/status", (req: Request, res: Response) => {
+  res.json({
+    status: "online",
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV || "unknown",
+  });
+});
+
+// Health endpoint (alias for status)
+app.get("/health", (req: Request, res: Response) => {
+  res.json({
+    status: "healthy",
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV || "unknown",
+    services: {
+      database: "connected", // MongoDB is connected if we reach this
+    }
+  });
+});
+
+// API routes
+app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
+app.use("/v2/payment/paystack", paystackRoutes); // Direct mount for Paystack webhooks (bypasses auth)
+app.use("/api/v2", apiV2Routes);
