@@ -78,3 +78,43 @@ export default router;
 
 /**
  * @swagger
+ * tags:
+ *   - name: Users
+ *     description: Endpoints for user management.
+ *
+ * components:
+ *   securitySchemes:
+ *     bearerAuth:
+ *       type: http
+ *       scheme: bearer
+ *       bearerFormat: JWT
+ *
+ *   schemas:
+ *     User:
+ *       type: object
+ *       properties:
+ *         id:
+ *           type: string
+ *         email:
+ *           type: string
+ *           format: email
+ *         isVerified:
+ *           type: boolean
+ *         name:
+ *           type: string
+ *         birthDate:
+ *           type: string
+ *           format: date-time
+ *         country:
+ *           type: string
+ *         lastLogin:
+ *           type: string
+ *           format: date-time
+ *         institution:
+ *           type: string
+ *         phoneNumber:
+ *           type: string
+ *         linkedin:
+ *           type: string
+ *         instagram:
+ *           type: string
