@@ -517,3 +517,54 @@ ${failedQuestions
   .join("\n")}
 
 Identify core concepts tested, group similar questions, and create a learning path.
+
+Return JSON:
+{
+  "concepts": [
+    {
+      "name": "Concept Name",
+      "description": "What this concept covers",
+      "relatedQuestions": [1, 2],
+      "subtopics": ["Subtopic 1", "Subtopic 2"]
+    }
+  ],
+  "learningPath": ["Step 1", "Step 2"],
+  "overallAnalysis": "..."
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert educational analyst. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 2048 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate topic content on-demand
+  // -----------------------------------------------------------------------
+
+  async generateTopicTheory(params: {
+    subtopicTitle: string;
+    mainTopicTitle: string;
+    courseSubject: string;
+    educationLevel?: string;
+  }): Promise<CompletionResult> {
+    const { subtopicTitle, mainTopicTitle, courseSubject, educationLevel } =
+      params;
+    const prompt = `You are an expert educational content creator. Generate comprehensive, detailed theory content.
+
+Topic: "${subtopicTitle}"
+Main Subject: "${mainTopicTitle}"
+Course: "${courseSubject}"
+Education Level: "${educationLevel || "Intermediate"}"
+
+Write 3-5 comprehensive paragraphs explaining this topic in detail. Include key concepts, examples, and practical applications. Use markdown formatting.`;
+
+    return this.chatCompletion(
+      [
