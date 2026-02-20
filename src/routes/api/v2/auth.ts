@@ -508,3 +508,53 @@ export default router;
  *       async function resetPassword(newPassword, token) {
  *         const res = await fetch(`/api/auth/reset-password?token=${token}`, {
  *           method: 'POST',
+ *           headers: { 'Content-Type': 'application/json' },
+ *           body: JSON.stringify({ password: newPassword }),
+ *         });
+ *         return res.status;
+ *       }
+ *       ```
+ *     parameters:
+ *       - in: query
+ *         name: token
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: The reset password token
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - password
+ *             properties:
+ *               password:
+ *                 type: string
+ *                 format: password
+ *                 minLength: 6
+ *                 description: At least 6 characters
+ *             example:
+ *               password: password1
+ *     responses:
+ *       "204":
+ *         description: No content
+ *       "401":
+ *         description: Password reset failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *
+ * /auth/send-verification-email:
+ *   post:
+ *     summary: Send verification email
+ *     tags: [Auth]
+ *     description: |
+ *       Sends an email to verify the user's email address. Requires an authenticated user.
+ *       Example (Next.js):
+ *
+ *       ```js
+ *       async function sendVerificationEmail() {
+ *         const token = localStorage.getItem('token');
