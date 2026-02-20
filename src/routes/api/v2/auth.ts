@@ -558,3 +558,33 @@ export default router;
  *       ```js
  *       async function sendVerificationEmail() {
  *         const token = localStorage.getItem('token');
+ *         const res = await fetch('/api/auth/send-verification-email', {
+ *           method: 'POST',
+ *           headers: {
+ *             'Content-Type': 'application/json',
+ *             'Authorization': `Bearer ${token}`,
+ *           },
+ *         });
+ *         return res.status;
+ *       }
+ *       ```
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       "204":
+ *         description: No content
+ *       "401":
+ *         $ref: '#/components/responses/Unauthorized'
+ *
+ * /auth/verify-email:
+ *   post:
+ *     summary: Verify email address
+ *     tags: [Auth]
+ *     description: |
+ *       Verifies the user's email using a token provided as a query parameter.
+ *       Example (Next.js):
+ *
+ *       ```js
+ *       async function verifyEmail(token) {
+ *         const res = await fetch(`/api/auth/verify-email?token=${token}`, {
+ *           method: 'POST',
