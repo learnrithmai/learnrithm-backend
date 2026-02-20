@@ -228,3 +228,93 @@ export default router;
  *
  * /auth/register:
  *   post:
+ *     summary: Register as a new user
+ *     tags: [Auth]
+ *     description: |
+ *       Create a new user account. On success, returns the user data and authentication tokens.
+ *       Example (Next.js):
+ *
+ *       ```js
+ *       async function registerUser(name, email, password, country) {
+ *         const res = await fetch('/api/auth/register', {
+ *           method: 'POST',
+ *           headers: { 'Content-Type': 'application/json' },
+ *           body: JSON.stringify({
+ *             Name: name,
+ *             email,
+ *             password,
+ *             country,
+ *             // Optional fields:
+ *             birthDate: "2000-01-01T00:00:00.000Z",
+ *             institution: "",
+ *             phoneNumber: "",
+ *             linkedin: "",
+ *             instagram: "",
+ *             facebook: "",
+ *             x: "",
+ *             imgThumbnail: ""
+ *           }),
+ *         });
+ *         return await res.json();
+ *       }
+ *       ```
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - Name
+ *               - email
+ *               - password
+ *               - country
+ *             properties:
+ *               Name:
+ *                 type: string
+ *               email:
+ *                 type: string
+ *                 format: email
+ *                 description: must be unique
+ *               password:
+ *                 type: string
+ *                 format: password
+ *                 minLength: 6
+ *                 description: At least 6 characters
+ *               country:
+ *                 type: string
+ *               birthDate:
+ *                 type: string
+ *                 format: date-time
+ *               institution:
+ *                 type: string
+ *               phoneNumber:
+ *                 type: string
+ *               linkedin:
+ *                 type: string
+ *               instagram:
+ *                 type: string
+ *               facebook:
+ *                 type: string
+ *               x:
+ *                 type: string
+ *               imgThumbnail:
+ *                 type: string
+ *             example:
+ *               Name: fake name
+ *               email: fake@example.com
+ *               password: password1
+ *               country: US
+ *               birthDate: 2000-01-01T00:00:00.000Z
+ *     responses:
+ *       "201":
+ *         description: Created - returns user and tokens
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 user:
+ *                   $ref: '#/components/schemas/User'
+ *                 tokens:
+ *                   $ref: '#/components/schemas/AuthTokens'
