@@ -238,3 +238,63 @@ export default router;
  *               properties:
  *                 success:
  *                   type: string
+ *                 user:
+ *                   $ref: '#/components/schemas/User'
+ *       "404":
+ *         description: User not found.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *
+ * /users/update-password:
+ *   post:
+ *     summary: Update user password
+ *     description: Update the password of an existing user.
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/UpdateUserPassword'
+ *     responses:
+ *       "200":
+ *         description: Password updated successfully.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: string
+ *       "400":
+ *         description: Bad Request - invalid input or password incorrect.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       "404":
+ *         description: User not found.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *
+ * /users/update-plan:
+ *   post:
+ *     summary: Update user plan
+ *     description: Update the subscription plan and expiration of an existing user.
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/UpdateUserPlan'
+ *     responses:
+ *       "200":
