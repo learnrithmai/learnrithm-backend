@@ -12,6 +12,13 @@ import {
   verifyEmail,
 } from "@controllers/auth-controller";
 import {
+  validateSignupEmail,
+  validateReferralGet,
+  validateReferralPost,
+  checkAuthMethod,
+} from "@/controllers/auth-support-controller";
+import { asyncWrapper } from "@/middleware/asyncWrapper";
+import {
   registerUserSchema,
   loginSchema,
   forgotPasswordSchema,
@@ -59,6 +66,12 @@ router.post("/send-verification-email", sendVerificationEmail);
 
 // Verify email using the token from query parameters
 router.post("/verify-email", validate(verifyEmailSchema), verifyEmail);
+
+// â”€â”€â”€ Pre-auth validation (public) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+router.post("/validate-signup-email", asyncWrapper(validateSignupEmail));
+router.get("/validate-referral", asyncWrapper(validateReferralGet));
+router.post("/validate-referral", asyncWrapper(validateReferralPost));
+router.post("/check-auth-method", asyncWrapper(checkAuthMethod));
 
 export default router;
 

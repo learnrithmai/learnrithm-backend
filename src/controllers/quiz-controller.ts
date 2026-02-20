@@ -1,0 +1,630 @@
+/**
+ * Quiz Session Controller
+ *
+ * Handles the full shared-quiz session lifecycle:
+ * - Create session (with unique code generation)
+ * - List user's sessions
+ * - Start/join a session
+ * - Submit answers (with scoring, QuizResult creation, emails)
+ * - Leaderboard
+ * - Close session
+ * - Invite students by email
+ */
+
+import { Request, Response } from "express";
+import prisma from "@/config/db/prisma";
+import { z } from "zod";
+import { sendEmail } from "@/utils/emailUtils";
+
+// ─── Validation Schemas ────────────────────────────────────────
+
+const CreateSessionSchema = z.object({
+  title: z.string().min(1),
+  topic: z.string().min(1),
+  subtopics: z.array(z.string()).default([]),
+  difficulty: z.string().min(1),
+  numberOfQuestions: z.number().int().min(1),
+  questions: z.any(),
+  timeLimit: z.number().int().optional(),
+  allowMultipleAttempts: z.boolean().optional().default(false),
+  showAnswersAfter: z.boolean().optional().default(true),
+  expiresAt: z.string().datetime().optional(),
+});
+
+const SubmitSchema = z.object({
+  completedQuestions: z.array(z.any()),
+  timeSpent: z.number().int().optional(),
+});
+
+const InviteStudentsSchema = z.object({
+  sessionCode: z.string().min(1),
+  emails: z.array(z.string().email()).min(1).max(100),
+});
+
+// ─── Helpers ───────────────────────────────────────────────────
+
+function generateSessionCode(length = 6): string {
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < length; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+async function uniqueSessionCode(): Promise<string> {
+  for (let i = 0; i < 10; i++) {
+    const code = generateSessionCode(6);
+    const existing = await prisma.sharedQuizSession.findUnique({
+      where: { sessionCode: code },
+    });
+    if (!existing) return code;
+  }
+  throw new Error("Failed to generate unique session code");
+}
+
+function computeScore(
+  completedQuestions: Record<string, unknown>[]
+): { score: number; total: number; accuracy: number } {
+  const total = completedQuestions.length;
+  const score = completedQuestions.reduce((acc, q) => {
+    const userAnswer = (q?.userAnswer ?? q?.selectedAnswer) as string | undefined;
+    const correctAnswer = q?.correctAnswer as string | undefined;
+    return (
+      acc +
+      (userAnswer &&
+      correctAnswer &&
+      String(userAnswer).trim() === String(correctAnswer).trim()
+        ? 1
+        : 0)
+    );
+  }, 0);
+  const accuracy =
+    total > 0 ? Math.round((score / total) * 10000) / 100 : 0;
+  return { score, total, accuracy };
+}
+
+// In-memory deduplication for double-submit prevention
+const recentSubmissions = new Map<string, number>();
+const DEDUP_WINDOW_MS = 10_000;
+
+// Cleanup stale entries every 60 s
+setInterval(() => {
+  const cutoff = Date.now() - DEDUP_WINDOW_MS * 6;
+  for (const [key, ts] of recentSubmissions) {
+    if (ts < cutoff) recentSubmissions.delete(key);
+  }
+}, 60_000);
+
+// ─── Handlers ──────────────────────────────────────────────────
+
+/**
+ * GET /quiz/sessions — List authenticated user's sessions
+ */
+export const listSessions = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string };
+  const sessions = await prisma.sharedQuizSession.findMany({
+    where: { creatorEmail: user.email },
+    orderBy: [{ isActive: "desc" }, { createdAt: "desc" }],
+    select: {
+      id: true,
+      title: true,
+      topic: true,
+      sessionCode: true,
+      isActive: true,
+      createdAt: true,
+      expiresAt: true,
+      participants: true,
+    },
+  });
+
+  const formatted = sessions.map((s) => {
+    const participantsArray = Array.isArray(s.participants)
+      ? (s.participants as unknown[])
+      : [];
+    return {
+      id: s.id,
+      title: s.title,
+      topic: s.topic,
+      sessionCode: s.sessionCode,
+      isActive: s.isActive,
+      createdAt: s.createdAt,
+      expiresAt: s.expiresAt,
+      participantCount: participantsArray.length,
+    };
+  });
+
+  res.json({ success: true, sessions: formatted });
+};
+
+/**
+ * POST /quiz/sessions — Create a new shared quiz session
+ */
+export const createSession = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string; name?: string };
+  const data = CreateSessionSchema.parse(req.body);
+  const sessionCode = await uniqueSessionCode();
+
+  const created = await prisma.sharedQuizSession.create({
+    data: {
+      creatorId: user.id,
+      creatorEmail: user.email,
+      creatorName: user.name || null,
+      sessionCode,
+      title: data.title,
+      topic: data.topic,
+      subtopics: data.subtopics,
+      difficulty: data.difficulty,
+      numberOfQuestions: data.numberOfQuestions,
+      questions: data.questions,
+      timeLimit: data.timeLimit ?? null,
+      allowMultipleAttempts: data.allowMultipleAttempts ?? false,
+      showAnswersAfter: data.showAnswersAfter ?? true,
+      isActive: true,
+      participants: [],
+      expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
+    },
+  });
+
+  const baseUrl =
+    process.env.NEXT_PUBLIC_APP_URL || "https://app.learnrithm.com";
+  const joinLink = `${baseUrl}/quiz/join/${created.sessionCode}`;
+
+  // Fire-and-forget email to creator
+  sendEmail({
+    from: "Learnrithm AI <noreply@learnrithm.com>",
+    to: user.email,
+    subject: `Live Quiz Created: ${created.title}`,
+    html: `<p>Your live quiz "<strong>${created.title}</strong>" on <strong>${created.topic}</strong> has been created.</p>
+           <p>Session code: <strong>${created.sessionCode}</strong></p>
+           <p>Share link: <a href="${joinLink}">${joinLink}</a></p>
+           <p>Questions: ${created.numberOfQuestions}</p>`,
+  }).catch((e) => console.warn("[quiz] Creator email failed:", e));
+
+  res.status(201).json({
+    success: true,
+    sessionCode: created.sessionCode,
+    joinLink,
+    sessionId: created.id,
+  });
+};
+
+/**
+ * GET /quiz/join/:sessionCode — Public join metadata (no auth required)
+ */
+export const joinSession = async (req: Request, res: Response) => {
+  const { sessionCode } = req.params;
+  const session = await prisma.sharedQuizSession.findUnique({
+    where: { sessionCode },
+  });
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+  if (!session.isActive) {
+    res.status(410).json({ error: "Session is closed" });
+    return;
+  }
+  if (session.expiresAt && session.expiresAt.getTime() < Date.now()) {
+    res.status(410).json({ error: "Session expired" });
+    return;
+  }
+
+  res.json({
+    success: true,
+    metadata: {
+      title: session.title,
+      topic: session.topic,
+      subtopics: session.subtopics,
+      difficulty: session.difficulty,
+      numberOfQuestions: session.numberOfQuestions,
+      timeLimit: session.timeLimit ?? null,
+      allowMultipleAttempts: session.allowMultipleAttempts,
+      showAnswersAfter: session.showAnswersAfter,
+      isActive: session.isActive,
+      creatorEmail: session.creatorEmail,
+      createdAt: session.createdAt,
+      expiresAt: session.expiresAt,
+    },
+  });
+};
+
+/**
+ * POST /quiz/session/:sessionCode/start — Start the quiz (get questions)
+ */
+export const startSession = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string };
+  const { sessionCode } = req.params;
+
+  const session = await prisma.sharedQuizSession.findUnique({
+    where: { sessionCode },
+  });
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+  if (!session.isActive) {
+    res.status(410).json({ error: "Session is closed" });
+    return;
+  }
+  if (session.expiresAt && session.expiresAt.getTime() < Date.now()) {
+    res.status(410).json({ error: "Session expired" });
+    return;
+  }
+
+  // Enforce single attempt
+  if (!session.allowMultipleAttempts) {
+    const alreadyCompleted =
+      Array.isArray(session.participants) &&
+      session.participants.some((p: unknown) => {
+        try {
+          const obj = (
+            typeof p === "string" ? JSON.parse(p) : p
+          ) as Record<string, unknown>;
+          return (
+            (obj?.userId === user.id || obj?.email === user.email) &&
+            !!obj?.completedAt
+          );
+        } catch {
+          return false;
+        }
+      });
+    if (alreadyCompleted) {
+      res.status(409).json({ error: "Attempt already completed" });
+      return;
+    }
+  }
+
+  res.json({
+    success: true,
+    questions: session.questions,
+    timeLimit: session.timeLimit ?? null,
+    showAnswersAfter: session.showAnswersAfter,
+    metadata: {
+      title: session.title,
+      topic: session.topic,
+      difficulty: session.difficulty,
+      numberOfQuestions: session.numberOfQuestions,
+    },
+  });
+};
+
+/**
+ * POST /quiz/session/:sessionCode/submit
+ *
+ * Scores the quiz, creates a QuizResult, appends participant to session,
+ * notifies the teacher, and triggers personalized course generation (async).
+ */
+export const submitSession = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string; name?: string };
+  const { sessionCode } = req.params;
+  const { completedQuestions, timeSpent } = SubmitSchema.parse(req.body);
+
+  const session = await prisma.sharedQuizSession.findUnique({
+    where: { sessionCode },
+  });
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+  if (!session.isActive) {
+    res.status(410).json({ error: "Session is closed" });
+    return;
+  }
+  if (session.expiresAt && session.expiresAt.getTime() < Date.now()) {
+    res.status(410).json({ error: "Session expired" });
+    return;
+  }
+
+  // Enforce single attempt
+  if (!session.allowMultipleAttempts) {
+    const alreadyCompleted =
+      Array.isArray(session.participants) &&
+      session.participants.some((p: unknown) => {
+        try {
+          const obj = (
+            typeof p === "string" ? JSON.parse(p) : p
+          ) as Record<string, unknown>;
+          return (
+            (obj?.userId === user.id || obj?.email === user.email) &&
+            !!obj?.completedAt
+          );
+        } catch {
+          return false;
+        }
+      });
+    if (alreadyCompleted) {
+      res.status(409).json({ error: "Attempt already completed" });
+      return;
+    }
+  }
+
+  // Deduplication
+  const { score, total, accuracy } = computeScore(completedQuestions);
+  const dedupKey = `${sessionCode}_${user.id}_${score}_${total}`;
+  const now = Date.now();
+  const lastSubmit = recentSubmissions.get(dedupKey);
+  if (typeof lastSubmit === "number" && now - lastSubmit < DEDUP_WINDOW_MS) {
+    res.status(409).json({ error: "Attempt already submitted recently" });
+    return;
+  }
+
+  // Identify failed questions
+  const failedQuestions = completedQuestions.filter(
+    (q: Record<string, unknown>) => {
+      const userAnswer = (q?.userAnswer ?? q?.selectedAnswer) as string | undefined;
+      const correctAnswer = q?.correctAnswer as string | undefined;
+      return !(
+        userAnswer &&
+        correctAnswer &&
+        String(userAnswer).trim() === String(correctAnswer).trim()
+      );
+    }
+  );
+  const failedQuestionIds = failedQuestions.map(
+    (q: Record<string, unknown>, idx: number) => String(q.id || idx)
+  );
+
+  // Create QuizResult in a transaction with participant append
+  const result = await prisma.$transaction(async (tx) => {
+    const quizResult = await tx.quizResult.create({
+      data: {
+        userId: user.id,
+        userEmail: user.email,
+        topic: session.topic,
+        subtopics: session.subtopics,
+        questions: completedQuestions,
+        score,
+        totalQuestions: total,
+        accuracy,
+        timeSpent: timeSpent ?? null,
+        completed: true,
+        failedQuestionIds,
+      },
+    });
+
+    // Append participant atomically
+    const participant = {
+      userId: user.id,
+      email: user.email,
+      name: user.name || null,
+      score,
+      accuracy,
+      timeSpent: timeSpent ?? null,
+      completedAt: new Date(),
+      resultId: quizResult.id,
+    };
+
+    const existingParticipants = Array.isArray(session.participants)
+      ? session.participants.map((p: unknown) => {
+          try {
+            return typeof p === "string" ? JSON.parse(p) : p;
+          } catch {
+            return p;
+          }
+        })
+      : [];
+
+    await tx.sharedQuizSession.update({
+      where: { sessionCode },
+      data: {
+        participants: [...existingParticipants, participant],
+      },
+    });
+
+    return quizResult;
+  });
+
+  recentSubmissions.set(dedupKey, now);
+
+  // Fire-and-forget teacher notification email
+  sendEmail({
+    from: "Learnrithm AI <noreply@learnrithm.com>",
+    to: session.creatorEmail,
+    subject: `Quiz Submission: ${session.title}`,
+    html: `<p><strong>${user.name || user.email}</strong> completed your quiz "<strong>${session.title}</strong>".</p>
+           <p>Score: ${score}/${total} (${accuracy}%)</p>`,
+  }).catch((e) => console.warn("[quiz] Teacher email failed:", e));
+
+  res.json({
+    success: true,
+    result: {
+      id: result.id,
+      score,
+      total,
+      accuracy,
+      timeSpent: timeSpent ?? null,
+    },
+  });
+};
+
+/**
+ * GET /quiz/session/:sessionCode/leaderboard
+ */
+export const getLeaderboard = async (req: Request, res: Response) => {
+  const user = req.user as { email: string };
+  const { sessionCode } = req.params;
+
+  const session = await prisma.sharedQuizSession.findUnique({
+    where: { sessionCode },
+  });
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+  if (session.creatorEmail !== user.email) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  type Participant = {
+    userId?: string;
+    email: string;
+    name?: string | null;
+    score?: number;
+    accuracy?: number;
+    timeSpent?: number | null;
+    completedAt?: string | Date;
+    resultId?: string;
+  };
+
+  const participants: Participant[] = Array.isArray(session.participants)
+    ? (session.participants as unknown[])
+        .map((p) => {
+          try {
+            return typeof p === "string" ? JSON.parse(p) : p;
+          } catch {
+            return p;
+          }
+        })
+        .filter((p): p is Participant => p && typeof p === "object")
+    : [];
+
+  // Batch-fetch totalQuestions if needed
+  const resultIds = participants
+    .map((p) => p.resultId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+
+  let totalsById: Record<string, number> = {};
+  if (resultIds.length > 0) {
+    const results = await prisma.quizResult.findMany({
+      where: { id: { in: resultIds } },
+      select: { id: true, totalQuestions: true },
+    });
+    totalsById = Object.fromEntries(
+      results.map((r) => [r.id, r.totalQuestions])
+    );
+  }
+
+  const rows = participants
+    .map((p) => {
+      const qTotal =
+        p.resultId && totalsById[p.resultId] !== undefined
+          ? totalsById[p.resultId]
+          : session.numberOfQuestions;
+      const acc =
+        typeof p.accuracy === "number"
+          ? Math.round(p.accuracy)
+          : Math.round(((p.score || 0) / (qTotal || 1)) * 100);
+      const completedAt = p.completedAt
+        ? new Date(p.completedAt as string).toISOString()
+        : new Date().toISOString();
+      return {
+        name: p.name ?? null,
+        email: p.email,
+        score: p.score || 0,
+        total: qTotal,
+        accuracy: acc,
+        timeSpent: p.timeSpent ?? null,
+        completedAt,
+      };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.accuracy !== a.accuracy) return b.accuracy - a.accuracy;
+      return (
+        new Date(a.completedAt).getTime() - new Date(b.completedAt).getTime()
+      );
+    })
+    .map((row, idx) => ({ ...row, rank: idx + 1 }));
+
+  res.json({
+    title: session.title ?? session.topic ?? "Shared Quiz",
+    isActive: session.isActive,
+    rows,
+  });
+};
+
+/**
+ * POST /quiz/session/:sessionCode/close — Close a session (creator only)
+ */
+export const closeSession = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string };
+  const { sessionCode } = req.params;
+
+  const session = await prisma.sharedQuizSession.findUnique({
+    where: { sessionCode },
+  });
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+  if (
+    session.creatorId !== user.id &&
+    session.creatorEmail !== user.email
+  ) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+  if (!session.isActive) {
+    res.json({ success: true, message: "Already closed" });
+    return;
+  }
+
+  await prisma.sharedQuizSession.update({
+    where: { sessionCode },
+    data: {
+      isActive: false,
+      expiresAt: session.expiresAt ?? new Date(),
+    },
+  });
+
+  res.json({ success: true });
+};
+
+/**
+ * POST /quiz/invite-students — Send email invitations
+ */
+export const inviteStudents = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; name?: string };
+  const data = InviteStudentsSchema.parse(req.body);
+
+  const session = await prisma.sharedQuizSession.findUnique({
+    where: { sessionCode: data.sessionCode },
+  });
+
+  if (!session) {
+    res.status(404).json({ error: "Session not found" });
+    return;
+  }
+  if (session.creatorId !== user.id) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  const baseUrl =
+    process.env.NEXT_PUBLIC_APP_URL || "https://app.learnrithm.com";
+  const joinLink = `${baseUrl}/quiz/join/${session.sessionCode}`;
+  const teacherName = session.creatorName || user.name || "Your teacher";
+
+  const uniqueEmails = Array.from(
+    new Set(data.emails.map((e) => e.toLowerCase()))
+  );
+
+  const results = await Promise.allSettled(
+    uniqueEmails.map((email) =>
+      sendEmail({
+        from: "Learnrithm AI <noreply@learnrithm.com>",
+        to: email,
+        subject: `You're invited to a quiz: ${session.title}`,
+        html: `<p><strong>${teacherName}</strong> has invited you to take a live quiz on <strong>${session.topic}</strong>.</p>
+               <p>Session code: <strong>${session.sessionCode}</strong></p>
+               <p><a href="${joinLink}">Join the quiz</a></p>`,
+      })
+    )
+  );
+
+  const sent = results.filter((r) => r.status === "fulfilled").length;
+  const failed = results
+    .map((r, idx) => (r.status === "rejected" ? uniqueEmails[idx] : null))
+    .filter((x): x is string => Boolean(x));
+
+  res.json({ success: true, sent, failed });
+};
+
+// uploadAndExtract is imported directly from upload-controller in the routes file

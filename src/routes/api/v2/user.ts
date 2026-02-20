@@ -8,6 +8,13 @@ import {
   DeleteUserInfo,
   UpdateUserLanguage,
 } from "@controllers/user-controller";
+import {
+  getMe,
+  updateImage,
+  getQuizDashboard,
+} from "@/controllers/user-data-controller";
+import { asyncWrapper } from "@/middleware/asyncWrapper";
+import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 // import auth from "@/middleware/auth/passportJWTAuth";
 import {
   getUserSchema,
@@ -42,6 +49,30 @@ router.post("/update-password", validate(updatePasswordSchema), UpdateUserPasswo
 
 // Delete date user infos
 router.post("/delete-user/:email", validate(getUserSchema), DeleteUserInfo);
+
+// â”€â”€â”€ Frontend-session-auth protected routes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+router.get("/me", frontendSessionAuth, asyncWrapper(getMe));
+router.post("/image", frontendSessionAuth, asyncWrapper(updateImage));
+router.get("/quiz-data", frontendSessionAuth, asyncWrapper(getQuizDashboard));
+
+// â”€â”€â”€ Phase 6: New user endpoints (all require frontendSessionAuth) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+import {
+  updateLevel,
+  getRecentQuizzes,
+  getProgress,
+  getPowerUps,
+  activatePowerUp,
+  usePowerUp,
+  getContentLimits,
+} from "@/controllers/user-data-controller";
+
+router.post("/update-level", frontendSessionAuth, asyncWrapper(updateLevel));
+router.get("/recent-quizzes", frontendSessionAuth, asyncWrapper(getRecentQuizzes));
+router.get("/progress", frontendSessionAuth, asyncWrapper(getProgress));
+router.get("/power-ups", frontendSessionAuth, asyncWrapper(getPowerUps));
+router.post("/power-ups", frontendSessionAuth, asyncWrapper(activatePowerUp));
+router.put("/power-ups", frontendSessionAuth, asyncWrapper(usePowerUp));
+router.post("/content-limits", frontendSessionAuth, asyncWrapper(getContentLimits));
 
 export default router;
 

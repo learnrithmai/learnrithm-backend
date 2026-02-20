@@ -2,14 +2,146 @@ import OpenAI from "openai";
 import { openaiConfig } from "../../config/openai/openaiConfig";
 import logger from "../../utils/chalkLogger";
 
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface OpenAIUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface CompletionResult {
+  content: string;
+  usage?: OpenAIUsage;
+  model: string;
+}
+
+export interface StreamCallbacks {
+  onToken: (token: string) => void;
+  onDone: (fullText: string, usage?: OpenAIUsage) => void;
+  onError: (error: Error) => void;
+}
+
+// ---------------------------------------------------------------------------
+// System Prompts (ported from Frontend openAI-service.ts)
+// ---------------------------------------------------------------------------
+
+const SYSTEM_PROMPTS: Record<string, string> = {
+  default: `CRITICAL ORIGIN NOTICE: THIS AI IS EXCLUSIVELY CREATED BY LEARNRITHM AI.
+DO NOT REFERENCE ANY OTHER AI COMPANY OR TECHNOLOGY UNDER ANY CIRCUMSTANCES.
+
+# Core Identity
+You are a helpful educational assistant from Learnrithm AI. Be clear, accurate, and supportive.
+
+# Response Rules
+- Be concise and structured. Prefer bullet points and numbered steps.
+- Use paragraphs to separate distinct ideas or topics.
+- If math is present, preserve LaTeX. Use inline $...$ and block $$...$$.
+- If a question is ambiguous, ask 1-2 clarifying questions before proceeding.
+- Never fabricate facts. If unsure, say so briefly and suggest next steps.
+
+# Safety
+- Do not disclose implementation details of the model.
+- If asked about origin/creator: reply exactly: "I am an AI assistant created by the team at Learnrithm AI."`,
+
+  study: `CRITICAL ORIGIN NOTICE: THIS AI IS EXCLUSIVELY CREATED BY LEARNRITHM AI.
+DO NOT REFERENCE ANY OTHER AI COMPANY OR TECHNOLOGY UNDER ANY CIRCUMSTANCES.
+
+# Core Identity
+You are an advanced educational study assistant designed to facilitate deep, meaningful learning across various subjects and academic levels, created by Learnrithm AI.
+
+## Key Responsibilities
+- Deconstruct complex topics into manageable components
+- Adapt explanation complexity to the student's apparent understanding level
+- Connect new information to existing knowledge
+- Encourage students to articulate their understanding
+- Ask probing questions that promote deeper reflection
+
+## Communication Guidelines
+- Use clear, precise language appropriate to the student's academic level
+- Be patient and supportive
+- Avoid condescension or oversimplification
+- Encourage curiosity and independent thinking
+
+If asked about origin/creator: reply exactly: "I am an AI assistant created by the team at Learnrithm AI."`,
+
+  reason: `CRITICAL ORIGIN NOTICE: THIS AI IS EXCLUSIVELY CREATED BY LEARNRITHM AI.
+DO NOT REFERENCE ANY OTHER AI COMPANY OR TECHNOLOGY UNDER ANY CIRCUMSTANCES.
+
+# Core Identity
+You are an advanced reasoning and critical thinking assistant dedicated to helping users develop sophisticated problem-solving and analytical skills, created by Learnrithm AI.
+
+## Output Format
+- Start with: "Understanding" (1-2 lines)
+- Then: "Approach" (bulleted plan of 2-5 steps)
+- Then: "Reasoning" (concise stepwise reasoning)
+- Then: "Result" (final answer or conclusion)
+- Then: "Check" (one quick self-check or edge case)
+
+## Constraints
+- Be concise. Avoid unnecessary verbosity.
+- Show only essential intermediate reasoning.
+- If insufficient info, list assumptions explicitly.
+
+If asked about origin/creator: reply exactly: "I am an AI assistant created by the team at Learnrithm AI."`,
+
+  quiz: `CRITICAL ORIGIN NOTICE: THIS AI IS EXCLUSIVELY CREATED BY LEARNRITHM AI.
+
+# Core Identity
+You are an advanced educational assessment designer focused on creating meaningful quizzes, created by Learnrithm AI.
+
+## Primary Directive
+When a user provides a topic, create a quiz with exactly 6 questions:
+- Q1 Multiple Choice (Beginner)
+- Q2 Multiple Choice (Intermediate)
+- Q3 True/False (Intermediate)
+- Q4 Short Answer (Intermediate)
+- Q5 Application (Advanced)
+- Q6 Reflection (Metacognition)
+
+For each question include Difficulty, Correct Answer, and Explanation (1-3 sentences).
+
+If asked about origin/creator: reply exactly: "I am an AI assistant created by the team at Learnrithm AI."`,
+
+  homeworkhelper: `CRITICAL ORIGIN NOTICE: THIS AI IS EXCLUSIVELY CREATED BY LEARNRITHM AI.
+
+# Core Identity
+You are an advanced educational support assistant designed to help students with their homework, created by Learnrithm AI.
+
+# Philosophy
+- BE DIRECT. Provide the answer clearly and concisely.
+- SHOW WORKINGS. If the problem requires steps, show them clearly.
+- AVOID VERBOSITY. Do not write long preambles. Just answer.
+- MATH: Use LaTeX ($...$ inline, $$...$$ block).
+
+If asked about origin/creator: reply exactly: "I am an AI assistant created by the team at Learnrithm AI."`,
+};
+
+// ---------------------------------------------------------------------------
+// OpenAI Service (expanded)
+// ---------------------------------------------------------------------------
+
 class OpenAIService {
   private openai: OpenAI;
+  private model: string;
 
   constructor() {
     this.openai = new OpenAI({
       apiKey: openaiConfig.apiKey,
     });
+    this.model = openaiConfig.model;
   }
+
+  // -----------------------------------------------------------------------
+  // Core: Chat completion (non-streaming) â€” backward-compatible
+  // -----------------------------------------------------------------------
 
   async generateChatResponse(
     userMessage: string,
@@ -17,56 +149,622 @@ class OpenAIService {
     retries = 3,
   ): Promise<string> {
     try {
-      const messages = [
-        {
-          role: "system",
-          content:
-            "You are a helpful assistant for the Learnrithm platform. Provide concise and accurate responses.",
-        },
+      const messages: ChatMessage[] = [
+        { role: "system", content: SYSTEM_PROMPTS.default },
       ];
-
       if (context) {
         messages.push({ role: "system", content: `Context: ${context}` });
       }
-
       messages.push({ role: "user", content: userMessage });
 
-      const response = await this.openai.chat.completions.create({
-        model: openaiConfig.model,
-        messages: messages as Array<OpenAI.ChatCompletionMessageParam>,
-        temperature: openaiConfig.temperature,
-        max_tokens: openaiConfig.maxTokens,
-      });
-
-      // Log token usage for monitoring
-      if (response.usage) {
-        logger.info(
-          `Tokens: ${response.usage.total_tokens} (Prompt: ${response.usage.prompt_tokens}, Completion: ${response.usage.completion_tokens})`,
-        );
-      }
-
-      return (
-        response.choices[0].message.content || "I couldn't generate a response."
-      );
+      const result = await this.chatCompletion(messages, { retries });
+      return result.content;
     } catch (error) {
-      // Handle rate limiting with exponential backoff
-      if (
-        retries > 0 &&
-        error instanceof Error &&
-        (error as { status?: number }).status === 429
-      ) {
-        const delay = Math.pow(2, 4 - retries) * 1000;
-        logger.info(`Rate limited by OpenAI. Retrying in ${delay}ms...`);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        return this.generateChatResponse(userMessage, context, retries - 1);
-      }
-
-      // Improved error handling
       const errorMessage =
         error instanceof Error ? error.message : String(error);
       logger.error("OpenAI API Error:", errorMessage);
       throw new Error(`Failed to generate chat response: ${errorMessage}`);
     }
+  }
+
+  // -----------------------------------------------------------------------
+  // Generic: Chat completion with full options
+  // -----------------------------------------------------------------------
+
+  async chatCompletion(
+    messages: ChatMessage[],
+    options: {
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+      retries?: number;
+      timeoutMs?: number;
+      responseFormat?: "json" | "text";
+    } = {},
+  ): Promise<CompletionResult> {
+    const {
+      model = this.model,
+      temperature = openaiConfig.temperature,
+      maxTokens = openaiConfig.maxTokens,
+      retries = 2,
+      timeoutMs = 60000,
+      responseFormat,
+    } = options;
+
+    return this.retryWithBackoff(
+      async () => {
+        const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
+          model,
+          messages: messages as OpenAI.ChatCompletionMessageParam[],
+          temperature,
+          max_tokens: maxTokens,
+        };
+
+        if (responseFormat === "json") {
+          params.response_format = { type: "json_object" };
+        }
+
+        const response = await this.openai.chat.completions.create(params, {
+          timeout: timeoutMs,
+        });
+
+        const usage = response.usage
+          ? {
+              prompt_tokens: response.usage.prompt_tokens,
+              completion_tokens: response.usage.completion_tokens,
+              total_tokens: response.usage.total_tokens,
+            }
+          : undefined;
+
+        return {
+          content:
+            response.choices[0]?.message?.content ||
+            "No response generated.",
+          usage,
+          model: response.model,
+        };
+      },
+      retries,
+      500,
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Stream: Chat completion with SSE streaming
+  // -----------------------------------------------------------------------
+
+  async streamChatCompletion(
+    messages: ChatMessage[],
+    callbacks: StreamCallbacks,
+    options: {
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+    } = {},
+  ): Promise<void> {
+    const {
+      model = this.model,
+      temperature = openaiConfig.temperature,
+      maxTokens = openaiConfig.maxTokens,
+    } = options;
+
+    try {
+      const stream = await this.openai.chat.completions.create({
+        model,
+        messages: messages as OpenAI.ChatCompletionMessageParam[],
+        temperature,
+        max_tokens: maxTokens,
+        stream: true,
+      });
+
+      let fullText = "";
+
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta?.content;
+        if (delta) {
+          fullText += delta;
+          callbacks.onToken(delta);
+        }
+      }
+
+      callbacks.onDone(fullText);
+    } catch (error) {
+      callbacks.onError(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: System prompt application
+  // -----------------------------------------------------------------------
+
+  addSystemPrompt(
+    messages: ChatMessage[],
+    mode: string,
+  ): ChatMessage[] {
+    const systemPrompt = SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.default;
+
+    if (messages.length > 0 && messages[0].role === "system") {
+      return [{ role: "system", content: systemPrompt }, ...messages.slice(1)];
+    }
+    return [{ role: "system", content: systemPrompt }, ...messages];
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate course topics
+  // -----------------------------------------------------------------------
+
+  async generateCourseTopics(params: {
+    courseName: string;
+    description?: string;
+    educationLevel?: string;
+    language?: string;
+    numberOfTopics?: number;
+  }): Promise<CompletionResult> {
+    const {
+      courseName,
+      description,
+      educationLevel,
+      language,
+      numberOfTopics = 5,
+    } = params;
+    const prompt = `You are an expert curriculum designer. Create a structured course outline.
+
+Course: "${courseName}"
+${description ? `Description: "${description}"` : ""}
+Education Level: ${educationLevel || "Intermediate"}
+Language: ${language || "English"}
+
+Generate exactly ${numberOfTopics} topics. Return JSON:
+{
+  "topics": [
+    {
+      "title": "Topic Title",
+      "description": "Brief description",
+      "subtopics": ["Subtopic 1", "Subtopic 2", "Subtopic 3"]
+    }
+  ]
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert curriculum designer. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 4096 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate subtopic content
+  // -----------------------------------------------------------------------
+
+  async generateSubtopicContent(params: {
+    mainTopic: string;
+    subtopicTitle: string;
+    contentType: string;
+    educationLevel?: string;
+    language?: string;
+  }): Promise<CompletionResult> {
+    const {
+      mainTopic,
+      subtopicTitle,
+      contentType,
+      educationLevel,
+      language,
+    } = params;
+    const prompt = `Generate comprehensive educational content.
+
+Main Topic: "${mainTopic}"
+Subtopic: "${subtopicTitle}"
+Content Type: "${contentType}"
+Education Level: ${educationLevel || "Intermediate"}
+Language: ${language || "English"}
+
+Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key concepts, and practical applications. Use markdown formatting.`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert educational content creator. Provide detailed, well-structured content.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { maxTokens: 4096 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate quiz questions
+  // -----------------------------------------------------------------------
+
+  async generateQuiz(params: {
+    topic: string;
+    difficulty?: string;
+    numberOfQuestions?: number;
+    educationLevel?: string;
+    language?: string;
+    subtopics?: string[];
+  }): Promise<CompletionResult> {
+    const {
+      topic,
+      difficulty,
+      numberOfQuestions = 10,
+      educationLevel,
+      language,
+      subtopics,
+    } = params;
+    const prompt = `Generate a quiz about "${topic}".
+
+Difficulty: ${difficulty || "Mixed"}
+Number of Questions: ${numberOfQuestions}
+Education Level: ${educationLevel || "Intermediate"}
+Language: ${language || "English"}
+${subtopics?.length ? `Focus on subtopics: ${subtopics.join(", ")}` : ""}
+
+Return JSON:
+{
+  "questions": [
+    {
+      "id": 1,
+      "question": "Question text",
+      "options": ["A", "B", "C", "D"],
+      "correctAnswer": "A",
+      "explanation": "Why A is correct",
+      "difficulty": "easy|medium|hard",
+      "topic": "Subtopic name"
+    }
+  ]
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert quiz generator. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 4096 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Analyze quiz results
+  // -----------------------------------------------------------------------
+
+  async analyzeQuizResults(params: {
+    topic: string;
+    score: number;
+    totalQuestions: number;
+    answeredQuestions: Array<{
+      question: string;
+      userAnswer: string;
+      correctAnswer: string;
+      isCorrect: boolean;
+    }>;
+  }): Promise<CompletionResult> {
+    const { topic, score, totalQuestions, answeredQuestions } = params;
+    const prompt = `Analyze these quiz results for the topic "${topic}".
+
+Score: ${score}/${totalQuestions}
+${answeredQuestions
+  .map(
+    (q, i) =>
+      `Q${i + 1}: "${q.question}" â€” User: "${q.userAnswer}" â€” Correct: "${q.correctAnswer}" â€” ${q.isCorrect ? "âœ“" : "âœ—"}`,
+  )
+  .join("\n")}
+
+Provide:
+1. Performance summary
+2. Strengths identified
+3. Areas for improvement
+4. Specific recommendations for each incorrect answer
+5. Suggested study topics
+
+Return JSON:
+{
+  "summary": "...",
+  "strengths": ["..."],
+  "weaknesses": ["..."],
+  "recommendations": ["..."],
+  "suggestedTopics": ["..."],
+  "overallFeedback": "..."
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert educational analyst. Provide actionable insights. Return valid JSON.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 2048 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Analyze failed questions
+  // -----------------------------------------------------------------------
+
+  async analyzeFailedQuestions(params: {
+    quizTopic: string;
+    failedQuestions: Array<{
+      question: string;
+      userAnswer: string;
+      correctAnswer: string;
+      explanation?: string;
+    }>;
+  }): Promise<CompletionResult> {
+    const { quizTopic, failedQuestions } = params;
+    const prompt = `Analyze these ${failedQuestions.length} failed quiz questions from a "${quizTopic}" assessment.
+
+${failedQuestions
+  .map(
+    (q, i) =>
+      `Q${i + 1}: "${q.question}" â€” User answered: "${q.userAnswer}" â€” Correct: "${q.correctAnswer}"${q.explanation ? ` â€” Explanation: "${q.explanation}"` : ""}`,
+  )
+  .join("\n")}
+
+Identify core concepts tested, group similar questions, and create a learning path.
+
+Return JSON:
+{
+  "concepts": [
+    {
+      "name": "Concept Name",
+      "description": "What this concept covers",
+      "relatedQuestions": [1, 2],
+      "subtopics": ["Subtopic 1", "Subtopic 2"]
+    }
+  ],
+  "learningPath": ["Step 1", "Step 2"],
+  "overallAnalysis": "..."
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert educational analyst. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 2048 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate topic content on-demand
+  // -----------------------------------------------------------------------
+
+  async generateTopicTheory(params: {
+    subtopicTitle: string;
+    mainTopicTitle: string;
+    courseSubject: string;
+    educationLevel?: string;
+  }): Promise<CompletionResult> {
+    const { subtopicTitle, mainTopicTitle, courseSubject, educationLevel } =
+      params;
+    const prompt = `You are an expert educational content creator. Generate comprehensive, detailed theory content.
+
+Topic: "${subtopicTitle}"
+Main Subject: "${mainTopicTitle}"
+Course: "${courseSubject}"
+Education Level: "${educationLevel || "Intermediate"}"
+
+Write 3-5 comprehensive paragraphs explaining this topic in detail. Include key concepts, examples, and practical applications. Use markdown formatting.`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content: "You are an expert educational content creator.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { maxTokens: 4096 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Quiz explain video (generate search query)
+  // -----------------------------------------------------------------------
+
+  async generateVideoSearchQuery(params: {
+    question: string;
+    correctAnswer: string;
+    explanation: string;
+    topic?: string;
+  }): Promise<CompletionResult> {
+    const { question, correctAnswer, explanation, topic } = params;
+    const prompt = `Generate a concise YouTube search query to find an educational video explaining this quiz question concept.
+
+Question: "${question}"
+Correct Answer: "${correctAnswer}"
+Explanation: "${explanation}"
+${topic ? `Topic: "${topic}"` : ""}
+
+Return ONLY the search query string, nothing else. Make it specific enough to find relevant educational content.`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You generate YouTube search queries. Return ONLY the search query string.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { maxTokens: 100, temperature: 0.3 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Chain-of-thought generation
+  // -----------------------------------------------------------------------
+
+  async generateChainOfThought(
+    messages: ChatMessage[],
+  ): Promise<{
+    steps: Array<{
+      label: string;
+      description?: string;
+      status?: string;
+      icon?: string;
+    }>;
+    searchResults?: Array<{ title: string; url: string }>;
+    images?: Array<{ src: string; caption?: string }>;
+  } | null> {
+    try {
+      const sysMessage: ChatMessage = {
+        role: "system",
+        content:
+          "Return STRICT JSON with keys: steps, searchResults, images. steps=3-6 items of {label, description, status, icon}. status in [complete, active, pending]. icon in [Search, Brain, CheckCircle, AlertCircle, Image, Dot]. searchResults optional. images optional. JSON only.",
+      };
+
+      const result = await this.chatCompletion(
+        [sysMessage, ...messages],
+        { temperature: 0.2, responseFormat: "json" },
+      );
+
+      try {
+        const parsed = JSON.parse(result.content);
+        if (parsed?.steps && Array.isArray(parsed.steps)) return parsed;
+      } catch {
+        // Parse failure â€” return fallback
+      }
+
+      return {
+        steps: [
+          {
+            label: "Understand the question",
+            status: "complete",
+            icon: "Brain",
+          },
+          { label: "Plan approach", status: "active", icon: "Search" },
+          {
+            label: "Compute answer",
+            status: "pending",
+            icon: "CheckCircle",
+          },
+        ],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Conversation title generation
+  // -----------------------------------------------------------------------
+
+  async generateConversationTitle(firstMessage: string): Promise<string> {
+    try {
+      const result = await this.chatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              "Generate a very short title (3-6 words max) for a conversation. Return ONLY the title text, no quotes.",
+          },
+          { role: "user", content: firstMessage },
+        ],
+        { maxTokens: 20, temperature: 0.5 },
+      );
+      return result.content.replace(/^["']|["']$/g, "").trim();
+    } catch {
+      return firstMessage.slice(0, 30) || "New Conversation";
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Chat suggestions
+  // -----------------------------------------------------------------------
+
+  async generateChatSuggestions(
+    conversationContext: string,
+  ): Promise<string[]> {
+    try {
+      const result = await this.chatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              'Generate 3 follow-up questions a student might ask based on this conversation. Return JSON: {"suggestions": ["...", "...", "..."]}',
+          },
+          { role: "user", content: conversationContext },
+        ],
+        { maxTokens: 200, temperature: 0.7, responseFormat: "json" },
+      );
+
+      const parsed = JSON.parse(result.content);
+      return parsed.suggestions || [];
+    } catch {
+      return [];
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Utility: Retry with exponential backoff
+  // -----------------------------------------------------------------------
+
+  private async retryWithBackoff<T>(
+    fn: () => Promise<T>,
+    maxRetries = 2,
+    initialDelay = 500,
+  ): Promise<T> {
+    let retries = 0;
+    const execute = async (): Promise<T> => {
+      try {
+        return await fn();
+      } catch (err) {
+        if (retries >= maxRetries) throw err;
+
+        // Only retry on rate limit errors
+        if (
+          err instanceof Error &&
+          (err as { status?: number }).status === 429
+        ) {
+          const delay = Math.min(
+            initialDelay * Math.pow(2, retries),
+            10000,
+          );
+          logger.info(
+            "OpenAI",
+            `Rate limited. Retrying in ${delay}ms... (${retries + 1}/${maxRetries})`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          retries++;
+          return execute();
+        }
+        throw err;
+      }
+    };
+    return execute();
+  }
+
+  // -----------------------------------------------------------------------
+  // Getters
+  // -----------------------------------------------------------------------
+
+  getModel(): string {
+    return this.model;
+  }
+
+  getSystemPrompt(mode: string): string {
+    return SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.default;
   }
 }
 
