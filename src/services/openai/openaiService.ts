@@ -468,3 +468,52 @@ Provide:
 2. Strengths identified
 3. Areas for improvement
 4. Specific recommendations for each incorrect answer
+5. Suggested study topics
+
+Return JSON:
+{
+  "summary": "...",
+  "strengths": ["..."],
+  "weaknesses": ["..."],
+  "recommendations": ["..."],
+  "suggestedTopics": ["..."],
+  "overallFeedback": "..."
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert educational analyst. Provide actionable insights. Return valid JSON.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 2048 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Analyze failed questions
+  // -----------------------------------------------------------------------
+
+  async analyzeFailedQuestions(params: {
+    quizTopic: string;
+    failedQuestions: Array<{
+      question: string;
+      userAnswer: string;
+      correctAnswer: string;
+      explanation?: string;
+    }>;
+  }): Promise<CompletionResult> {
+    const { quizTopic, failedQuestions } = params;
+    const prompt = `Analyze these ${failedQuestions.length} failed quiz questions from a "${quizTopic}" assessment.
+
+${failedQuestions
+  .map(
+    (q, i) =>
+      `Q${i + 1}: "${q.question}" â€” User answered: "${q.userAnswer}" â€” Correct: "${q.correctAnswer}"${q.explanation ? ` â€” Explanation: "${q.explanation}"` : ""}`,
+  )
+  .join("\n")}
+
+Identify core concepts tested, group similar questions, and create a learning path.
