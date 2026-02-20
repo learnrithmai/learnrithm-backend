@@ -108,3 +108,28 @@ router.get('/security/status', (req, res) => {
 /**
  * POST /checkout â€” Create a Polar checkout session
  * Requires: Frontend session JWT as Bearer token
+ * Body: { planId: string }
+ */
+router.post('/checkout', frontendSessionAuth, asyncWrapper(createPolarCheckout));
+
+/**
+ * POST /paystack/checkout â€” Create a Paystack checkout session
+ * Requires: Frontend session JWT as Bearer token
+ * Body: { planType: 'monthly' | 'yearly' }
+ */
+router.post('/paystack/checkout', frontendSessionAuth, asyncWrapper(createPaystackCheckout));
+
+/**
+ * POST /cancel â€” Cancel a Polar subscription
+ * Requires: Frontend session JWT as Bearer token
+ * Body: { subscriptionId: string, reason?: string }
+ */
+router.post('/cancel', frontendSessionAuth, asyncWrapper(cancelSubscription));
+
+/**
+ * GET /billing â€” Get Polar customer portal URL
+ * Requires: Frontend session JWT as Bearer token
+ */
+router.get('/billing', frontendSessionAuth, asyncWrapper(manageBilling));
+
+export default router;
