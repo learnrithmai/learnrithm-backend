@@ -698,3 +698,33 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
   ): Promise<string[]> {
     try {
       const result = await this.chatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              'Generate 3 follow-up questions a student might ask based on this conversation. Return JSON: {"suggestions": ["...", "...", "..."]}',
+          },
+          { role: "user", content: conversationContext },
+        ],
+        { maxTokens: 200, temperature: 0.7, responseFormat: "json" },
+      );
+
+      const parsed = JSON.parse(result.content);
+      return parsed.suggestions || [];
+    } catch {
+      return [];
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Utility: Retry with exponential backoff
+  // -----------------------------------------------------------------------
+
+  private async retryWithBackoff<T>(
+    fn: () => Promise<T>,
+    maxRetries = 2,
+    initialDelay = 500,
+  ): Promise<T> {
+    let retries = 0;
+    const execute = async (): Promise<T> => {
+      try {
