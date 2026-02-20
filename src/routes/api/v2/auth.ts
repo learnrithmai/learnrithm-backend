@@ -388,3 +388,63 @@ export default router;
  *       Example (Next.js):
  *
  *       ```js
+ *       async function logoutUser(refreshToken) {
+ *         const res = await fetch('/api/auth/logout', {
+ *           method: 'POST',
+ *           headers: { 'Content-Type': 'application/json' },
+ *           body: JSON.stringify({ refreshToken }),
+ *         });
+ *         if (res.status === 204) localStorage.removeItem('token');
+ *         return res;
+ *       }
+ *       ```
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - refreshToken
+ *             properties:
+ *               refreshToken:
+ *                 type: string
+ *             example:
+ *               refreshToken: <your_refresh_token_here>
+ *     responses:
+ *       "204":
+ *         description: No content
+ *       "404":
+ *         $ref: '#/components/responses/NotFound'
+ *
+ * /auth/refresh-tokens:
+ *   post:
+ *     summary: Refresh authentication tokens
+ *     tags: [Auth]
+ *     description: |
+ *       Request a new access token using a valid refresh token.
+ *       Example (Next.js):
+ *
+ *       ```js
+ *       async function refreshAuthTokens(refreshToken) {
+ *         const res = await fetch('/api/auth/refresh-tokens', {
+ *           method: 'POST',
+ *           headers: { 'Content-Type': 'application/json' },
+ *           body: JSON.stringify({ refreshToken }),
+ *         });
+ *         return await res.json();
+ *       }
+ *       ```
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - refreshToken
+ *             properties:
+ *               refreshToken:
+ *                 type: string
+ *             example:
+ *               refreshToken: <your_refresh_token_here>
