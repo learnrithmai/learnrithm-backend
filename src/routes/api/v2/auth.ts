@@ -588,3 +588,25 @@ export default router;
  *       async function verifyEmail(token) {
  *         const res = await fetch(`/api/auth/verify-email?token=${token}`, {
  *           method: 'POST',
+ *           headers: { 'Content-Type': 'application/json' },
+ *         });
+ *         return res.status;
+ *       }
+ *       ```
+ *     parameters:
+ *       - in: query
+ *         name: token
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: The verification token
+ *     responses:
+ *       "204":
+ *         description: No content
+ *       "401":
+ *         description: Email verification failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
