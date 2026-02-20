@@ -118,3 +118,63 @@ export default router;
  *           type: string
  *         instagram:
  *           type: string
+ *         facebook:
+ *           type: string
+ *         x:
+ *           type: string
+ *         imgThumbnail:
+ *           type: string
+ *         plan:
+ *           type: string
+ *           enum:
+ *             - trial_monthly
+ *             - trial_yearly
+ *             - charged_monthly
+ *             - charged_yearly
+ *         ExpirationSubscription:
+ *           type: string
+ *           format: date-time
+ *         createdAt:
+ *           type: string
+ *           format: date-time
+ *       required:
+ *         - id
+ *         - email
+ *         - name
+ *         - country
+ *
+ *     UpdateUserInfo:
+ *       type: object
+ *       properties:
+ *         id:
+ *           type: string
+ *         name:
+ *           type: string
+ *         lastLogin:
+ *           type: string
+ *           format: date-time
+ *         imgThumbnail:
+ *           type: string
+ *         birthDate:
+ *           type: string
+ *           format: date-time
+ *         phoneNumber:
+ *           type: string
+ *         institution:
+ *           type: string
+ *         linkedin:
+ *           type: string
+ *         instagram:
+ *           type: string
+ *         facebook:
+ *           type: string
+ *         x:
+ *           type: string
+ *       required:
+ *         - id
+ *
+ *     UpdateUserPassword:
+ *       type: object
+ *       properties:
+ *         id:
+ *           type: string
