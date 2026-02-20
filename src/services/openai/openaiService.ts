@@ -618,3 +618,43 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
   async generateChainOfThought(
     messages: ChatMessage[],
   ): Promise<{
+    steps: Array<{
+      label: string;
+      description?: string;
+      status?: string;
+      icon?: string;
+    }>;
+    searchResults?: Array<{ title: string; url: string }>;
+    images?: Array<{ src: string; caption?: string }>;
+  } | null> {
+    try {
+      const sysMessage: ChatMessage = {
+        role: "system",
+        content:
+          "Return STRICT JSON with keys: steps, searchResults, images. steps=3-6 items of {label, description, status, icon}. status in [complete, active, pending]. icon in [Search, Brain, CheckCircle, AlertCircle, Image, Dot]. searchResults optional. images optional. JSON only.",
+      };
+
+      const result = await this.chatCompletion(
+        [sysMessage, ...messages],
+        { temperature: 0.2, responseFormat: "json" },
+      );
+
+      try {
+        const parsed = JSON.parse(result.content);
+        if (parsed?.steps && Array.isArray(parsed.steps)) return parsed;
+      } catch {
+        // Parse failure â€” return fallback
+      }
+
+      return {
+        steps: [
+          {
+            label: "Understand the question",
+            status: "complete",
+            icon: "Brain",
+          },
+          { label: "Plan approach", status: "active", icon: "Search" },
+          {
+            label: "Compute answer",
+            status: "pending",
+            icon: "CheckCircle",
