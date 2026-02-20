@@ -658,3 +658,43 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
             label: "Compute answer",
             status: "pending",
             icon: "CheckCircle",
+          },
+        ],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Conversation title generation
+  // -----------------------------------------------------------------------
+
+  async generateConversationTitle(firstMessage: string): Promise<string> {
+    try {
+      const result = await this.chatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              "Generate a very short title (3-6 words max) for a conversation. Return ONLY the title text, no quotes.",
+          },
+          { role: "user", content: firstMessage },
+        ],
+        { maxTokens: 20, temperature: 0.5 },
+      );
+      return result.content.replace(/^["']|["']$/g, "").trim();
+    } catch {
+      return firstMessage.slice(0, 30) || "New Conversation";
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Chat suggestions
+  // -----------------------------------------------------------------------
+
+  async generateChatSuggestions(
+    conversationContext: string,
+  ): Promise<string[]> {
+    try {
+      const result = await this.chatCompletion(
