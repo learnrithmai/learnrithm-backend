@@ -72,3 +72,43 @@ router.post("/validate-signup-email", asyncWrapper(validateSignupEmail));
 router.get("/validate-referral", asyncWrapper(validateReferralGet));
 router.post("/validate-referral", asyncWrapper(validateReferralPost));
 router.post("/check-auth-method", asyncWrapper(checkAuthMethod));
+
+export default router;
+
+/**
+ * @swagger
+ * tags:
+ *   - name: Auth
+ *     description: Authentication endpoints for user registration, login, logout, token refresh, password reset and email verification.
+ *
+ * components:
+ *   securitySchemes:
+ *     bearerAuth:
+ *       type: http
+ *       scheme: bearer
+ *       bearerFormat: JWT
+ *
+ *   schemas:
+ *     User:
+ *       type: object
+ *       properties:
+ *         id:
+ *           type: string
+ *         email:
+ *           type: string
+ *           format: email
+ *         isVerified:
+ *           type: boolean
+ *         Name:
+ *           type: string
+ *         birthDate:
+ *           type: string
+ *           format: date-time
+ *         country:
+ *           type: string
+ *         lastLogin:
+ *           type: string
+ *           format: date-time
+ *         institution:
+ *           type: string
+ *         phoneNumber:
