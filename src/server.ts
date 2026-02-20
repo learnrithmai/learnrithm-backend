@@ -158,3 +158,31 @@ async function startServer() {
     logger.system("Port", port.toString());
 
     // Start the server
+    const server = app.listen(port, '0.0.0.0', () => {
+      logger.success("Server Started", `Express server listening on port ${port}`);
+      logger.server("Server Ready", "All systems operational âœ…");
+    });
+
+    // Add error handling for the server
+    server.on("error", (error) => {
+      console.error(`[SERVER] Server error:`, error);
+    });
+
+    // Initialize the email schedulers
+    initInactiveUserEmailScheduler();
+    initSubscriptionFollowUpScheduler();
+    initParentSubscriptionReminderScheduler();
+    initAnalyticsSystem();
+    initPartnerServices();
+
+    // Initialize subscription reconciliation job
+    startReconciliationJob();
+  } catch (error) {
+    logger.error("Failed to connect to the database", error as string);
+    process.exit(1);
+  }
+}
+
+(async () => {
+  await startServer();
+})();
