@@ -128,3 +128,33 @@ app.get("/health", (req: Request, res: Response) => {
 app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/v2/payment/paystack", paystackRoutes); // Direct mount for Paystack webhooks (bypasses auth)
 app.use("/api/v2", apiV2Routes);
+
+// Catch-all: redirect any unmatched routes to the frontend app
+app.use((req: Request, res: Response) => {
+  logger.warning("Redirect", `Unmatched route: ${req.method} ${req.url} â†’ app.learnrithm.com`);
+  res.redirect(301, "https://app.learnrithm.com");
+});
+
+// Global error handling
+app.use(errorHandler);
+
+async function startServer() {
+  try {
+    // Connect to the MongoDB database
+    await prisma.$connect();
+    logger.database("MongoDB Connection", "Successfully connected to MongoDB ðŸ²");
+
+    // Log database connection details in a clean format
+    logger.database("Database Info", `Name: ${ENV.DB_NAME}`);
+    logger.database("Database Info", `Host: ${ENV.DB_HOST}:${ENV.DB_PORT}`);
+    logger.database("Database Info", `User: ${ENV.DB_USER}`);
+
+    // Determine port
+    const port = process.env.PORT || 5000;
+
+    // Server configuration logging
+    logger.startup("Server Configuration", "Initializing Express server");
+    logger.system("Environment", process.env.NODE_ENV || 'development');
+    logger.system("Port", port.toString());
+
+    // Start the server
