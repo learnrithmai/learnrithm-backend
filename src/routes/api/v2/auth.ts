@@ -168,3 +168,63 @@ export default router;
  *
  *     Error:
  *       type: object
+ *       properties:
+ *         error:
+ *           type: string
+ *
+ *   responses:
+ *     Unauthorized:
+ *       description: Unauthorized access. A valid JWT is required.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ *     NotFound:
+ *       description: Resource not found.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ *     DuplicateEmail:
+ *       description: A user with the provided email already exists.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ *     Forbidden:
+ *       description: You do not have permission to perform this action.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ *
+ *   examples:
+ *     NextLoginExample:
+ *       summary: Next.js login example
+ *       value: |
+ *         // Example usage in a Next.js application:
+ *         async function loginUser(email, password) {
+ *           const res = await fetch('/api/auth/login', {
+ *             method: 'POST',
+ *             headers: { 'Content-Type': 'application/json' },
+ *             body: JSON.stringify({ email, password }),
+ *           });
+ *           const data = await res.json();
+ *           localStorage.setItem('token', data.tokens.access.token);
+ *           return data;
+ *         }
+ *
+ *     NextAuthHeaderExample:
+ *       summary: Setting the Authorization header in Next.js
+ *       value: |
+ *         // Retrieve the token from localStorage and include it in your fetch request:
+ *         const token = localStorage.getItem('token');
+ *         const res = await fetch('/api/protected-route', {
+ *           headers: {
+ *             'Authorization': `Bearer ${token}`,
+ *             'Content-Type': 'application/json',
+ *           },
+ *         });
+ *
+ * /auth/register:
+ *   post:
