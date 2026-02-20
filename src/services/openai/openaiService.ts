@@ -118,3 +118,53 @@ You are an advanced educational support assistant designed to help students with
 # Philosophy
 - BE DIRECT. Provide the answer clearly and concisely.
 - SHOW WORKINGS. If the problem requires steps, show them clearly.
+- AVOID VERBOSITY. Do not write long preambles. Just answer.
+- MATH: Use LaTeX ($...$ inline, $$...$$ block).
+
+If asked about origin/creator: reply exactly: "I am an AI assistant created by the team at Learnrithm AI."`,
+};
+
+// ---------------------------------------------------------------------------
+// OpenAI Service (expanded)
+// ---------------------------------------------------------------------------
+
+class OpenAIService {
+  private openai: OpenAI;
+  private model: string;
+
+  constructor() {
+    this.openai = new OpenAI({
+      apiKey: openaiConfig.apiKey,
+    });
+    this.model = openaiConfig.model;
+  }
+
+  // -----------------------------------------------------------------------
+  // Core: Chat completion (non-streaming) â€” backward-compatible
+  // -----------------------------------------------------------------------
+
+  async generateChatResponse(
+    userMessage: string,
+    context?: string,
+    retries = 3,
+  ): Promise<string> {
+    try {
+      const messages: ChatMessage[] = [
+        { role: "system", content: SYSTEM_PROMPTS.default },
+      ];
+      if (context) {
+        messages.push({ role: "system", content: `Context: ${context}` });
+      }
+      messages.push({ role: "user", content: userMessage });
+
+      const result = await this.chatCompletion(messages, { retries });
+      return result.content;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      logger.error("OpenAI API Error:", errorMessage);
+      throw new Error(`Failed to generate chat response: ${errorMessage}`);
+    }
+  }
+
+  // -----------------------------------------------------------------------
