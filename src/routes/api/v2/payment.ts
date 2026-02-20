@@ -38,3 +38,43 @@ router.post(
 
 /**
  * GET /polar/status/:eventId (mounted at /v2/payment and /api/v2/payment)
+ * Get processing status of a webhook event (for debugging)
+ * 
+ * Available at:
+ * - /v2/payment/polar/status/:eventId
+ * - /api/v2/payment/polar/status/:eventId
+ */
+router.get(
+    '/polar/status/:eventId',
+    asyncWrapper(getWebhookStatus)
+);
+
+/**
+ * GET /polar/health (mounted at /v2/payment and /api/v2/payment)
+ * Simple health check for Polar payment integration
+ * 
+ * Available at:
+ * - /v2/payment/polar/health
+ * - /api/v2/payment/polar/health
+ */
+router.get('/polar/health', (req, res) => {
+    res.status(200).json({
+        status: 'ok',
+        service: 'polar-payments',
+        mode: 'minimal-security-mode',
+        security: {
+            botProtection: false,
+            rateLimit: false,
+            signatureVerification: !!process.env.POLAR_WEBHOOK_SECRET,
+            payloadSizeLimit: '1MB',
+            maliciousUABlocking: false
+        },
+        timestamp: new Date().toISOString(),
+        message: 'Polar webhook integration running in minimal mode! ðŸš€âš¡'
+    });
+});
+
+/**
+ * GET /security/status (mounted at /v2/payment and /api/v2/payment)
+ * Security status and statistics endpoint
+ * 
