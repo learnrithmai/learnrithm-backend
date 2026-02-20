@@ -25,6 +25,7 @@ import { ENV } from "./validations/envSchema";
 import logger from "./utils/chalkLogger";
 import apiV2Routes from "@routes/api/v2";
 import paymentRoutes from "@routes/api/v2/payment";
+import paystackRoutes from "@routes/api/v2/paystack";
 import { errorHandler } from "./middleware/errorHandler";
 import {
   morganErrorHandler,
@@ -125,11 +126,12 @@ app.get("/health", (req: Request, res: Response) => {
 
 // API routes
 app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
+app.use("/v2/payment/paystack", paystackRoutes); // Direct mount for Paystack webhooks (bypasses auth)
 app.use("/api/v2", apiV2Routes);
 
 // Catch-all: redirect any unmatched routes to the frontend app
 app.use((req: Request, res: Response) => {
-  logger.warning("Redirect", `Unmatched route: ${req.method} ${req.url} → app.learnrithm.com`);
+  logger.warning("Redirect", `Unmatched route: ${req.method} ${req.url} â†’ app.learnrithm.com`);
   res.redirect(301, "https://app.learnrithm.com");
 });
 
@@ -140,7 +142,7 @@ async function startServer() {
   try {
     // Connect to the MongoDB database
     await prisma.$connect();
-    logger.database("MongoDB Connection", "Successfully connected to MongoDB 🐲");
+    logger.database("MongoDB Connection", "Successfully connected to MongoDB ðŸ²");
 
     // Log database connection details in a clean format
     logger.database("Database Info", `Name: ${ENV.DB_NAME}`);
@@ -158,7 +160,7 @@ async function startServer() {
     // Start the server
     const server = app.listen(port, '0.0.0.0', () => {
       logger.success("Server Started", `Express server listening on port ${port}`);
-      logger.server("Server Ready", "All systems operational ✅");
+      logger.server("Server Ready", "All systems operational âœ…");
     });
 
     // Add error handling for the server

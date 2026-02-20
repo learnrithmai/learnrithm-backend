@@ -1,24 +1,31 @@
 import { Router } from 'express';
 import { polarWebhookHandler, getWebhookStatus } from '@/controllers/polar-webhook-controller';
+import {
+  createPolarCheckout,
+  createPaystackCheckout,
+  cancelSubscription,
+  manageBilling,
+} from '@/controllers/payment-controller';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
 import { polarSignatureVerification } from '@/middleware/webhookSecurity';
+import frontendSessionAuth from '@/middleware/auth/frontendSessionAuth';
 import express from 'express';
 
 const router = Router();
 
 /**
  * POST /polar/webhook (mounted at /v2/payment and /api/v2/payment)
- * � MINIMAL POLAR WEBHOOK ENDPOINT �
+ * ï¿½ MINIMAL POLAR WEBHOOK ENDPOINT ï¿½
  * 
  * Available at:
  * - /v2/payment/polar/webhook (for Polar webhook calls)
  * - /api/v2/payment/polar/webhook (for API consistency)
  * 
  * Minimal security approach:
- * ✅ Basic JSON parsing
- * ✅ Optional signature verification only
- * ❌ Rate limiting removed for webhook reliability
- * ❌ Bot detection disabled for webhook compatibility
+ * âœ… Basic JSON parsing
+ * âœ… Optional signature verification only
+ * âŒ Rate limiting removed for webhook reliability
+ * âŒ Bot detection disabled for webhook compatibility
  * 
  * Direct and fast webhook processing!
  */
@@ -63,7 +70,7 @@ router.get('/polar/health', (req, res) => {
             maliciousUABlocking: false
         },
         timestamp: new Date().toISOString(),
-        message: 'Polar webhook integration running in minimal mode! 🚀⚡'
+        message: 'Polar webhook integration running in minimal mode! ðŸš€âš¡'
     });
 });
 
@@ -90,8 +97,39 @@ router.get('/security/status', (req, res) => {
         },
         riskLevels: ['low', 'medium', 'high'],
         timestamp: new Date().toISOString(),
-        message: 'Webhook security system operational �️'
+        message: 'Webhook security system operational ðŸ›¡ï¸'
     });
 });
+
+// ---------------------------------------------------------------------------
+// Authenticated Payment Routes (proxied from Frontend)
+// ---------------------------------------------------------------------------
+
+/**
+ * POST /checkout â€” Create a Polar checkout session
+ * Requires: Frontend session JWT as Bearer token
+ * Body: { planId: string }
+ */
+router.post('/checkout', frontendSessionAuth, asyncWrapper(createPolarCheckout));
+
+/**
+ * POST /paystack/checkout â€” Create a Paystack checkout session
+ * Requires: Frontend session JWT as Bearer token
+ * Body: { planType: 'monthly' | 'yearly' }
+ */
+router.post('/paystack/checkout', frontendSessionAuth, asyncWrapper(createPaystackCheckout));
+
+/**
+ * POST /cancel â€” Cancel a Polar subscription
+ * Requires: Frontend session JWT as Bearer token
+ * Body: { subscriptionId: string, reason?: string }
+ */
+router.post('/cancel', frontendSessionAuth, asyncWrapper(cancelSubscription));
+
+/**
+ * GET /billing â€” Get Polar customer portal URL
+ * Requires: Frontend session JWT as Bearer token
+ */
+router.get('/billing', frontendSessionAuth, asyncWrapper(manageBilling));
 
 export default router;

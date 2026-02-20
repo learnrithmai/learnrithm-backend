@@ -16,6 +16,15 @@ import emailTestRouter from "./email-test";
 import analyticsRouter from "./analytics";
 import adminRouter from "./admin";
 import paymentRouter from "./payment";
+import streakRouter from "./streak";
+import aiRouter from "./ai";
+import chatRouter from "./chat";
+import uploadRouter from "./upload";
+import quizRouter from "./quiz";
+import courseRouter from "./course";
+import cronRouter from "./cron";
+import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
+import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
 
 const router = Router();
 
@@ -32,10 +41,17 @@ if (isDev) {
 
 //*  --------- Public routes ---------------
 router.use("/auth", authRouter);
-router.use("/payment", paymentRouter); // 🚀 SMOOTH Polar payment webhooks
+router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhooks
 
 //* ---------- Protected routes ------------
 router.use("/user", user);
+router.use("/streak", streakRouter);
+router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
+router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
+router.use("/upload", frontendSessionAuth, uploadRouter);
+router.use("/quiz", quizRouter);
+router.use("/course", courseRouter);
+router.use("/cron", cronRouter);
 router.use("/admin/notifications", notificationRouter);
 router.use("/admin", adminRouter);
 router.use("/analytics", analyticsRouter);
