@@ -6,8 +6,13 @@
  */
 
 import mammoth from "mammoth";
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const pdfParse = require("pdf-parse") as (dataBuffer: Buffer) => Promise<{ text: string }>;
+
+// pdf-parse has no default ESM export; use dynamic import to load the CJS module
+let pdfParse: (dataBuffer: Buffer) => Promise<{ text: string }>;
+const pdfParseReady = import("pdf-parse").then((m) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  pdfParse = ((m as any).default ?? m) as typeof pdfParse;
+});
 
 export interface ExtractedDocument {
   content: string;
@@ -65,6 +70,7 @@ export async function extractTextFromFile(
 
 async function extractFromPDF(buffer: Buffer): Promise<string> {
   try {
+    await pdfParseReady;
     const result = await pdfParse(buffer);
     return result.text;
   } catch (error) {
