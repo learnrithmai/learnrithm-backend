@@ -78,3 +78,33 @@ router.get('/polar/health', (req, res) => {
  * GET /security/status (mounted at /v2/payment and /api/v2/payment)
  * Security status and statistics endpoint
  * 
+ * Available at:
+ * - /v2/payment/security/status
+ * - /api/v2/payment/security/status
+ */
+router.get('/security/status', (req, res) => {
+    res.status(200).json({
+        service: 'webhook-security',
+        status: 'active',
+        features: {
+            maliciousUserAgentBlocking: 'enabled',
+            suspiciousIPFiltering: 'enabled',
+            rateLimiting: 'enabled (30 req/min per IP)',
+            contentTypeValidation: 'enabled',
+            payloadSizeLimit: 'enabled (1MB max)',
+            signatureVerification: process.env.POLAR_WEBHOOK_SECRET ? 'enabled' : 'disabled',
+            timestampValidation: 'enabled'
+        },
+        riskLevels: ['low', 'medium', 'high'],
+        timestamp: new Date().toISOString(),
+        message: 'Webhook security system operational ðŸ›¡ï¸'
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Authenticated Payment Routes (proxied from Frontend)
+// ---------------------------------------------------------------------------
+
+/**
+ * POST /checkout â€” Create a Polar checkout session
+ * Requires: Frontend session JWT as Bearer token
