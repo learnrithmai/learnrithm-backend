@@ -728,3 +728,28 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
     let retries = 0;
     const execute = async (): Promise<T> => {
       try {
+        return await fn();
+      } catch (err) {
+        if (retries >= maxRetries) throw err;
+
+        // Only retry on rate limit errors
+        if (
+          err instanceof Error &&
+          (err as { status?: number }).status === 429
+        ) {
+          const delay = Math.min(
+            initialDelay * Math.pow(2, retries),
+            10000,
+          );
+          logger.info(
+            "OpenAI",
+            `Rate limited. Retrying in ${delay}ms... (${retries + 1}/${maxRetries})`,
+          );
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          retries++;
+          return execute();
+        }
+        throw err;
+      }
+    };
+    return execute();
