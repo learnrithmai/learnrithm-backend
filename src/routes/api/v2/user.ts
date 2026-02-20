@@ -298,3 +298,64 @@ export default router;
  *             $ref: '#/components/schemas/UpdateUserPlan'
  *     responses:
  *       "200":
+ *         description: User plan updated successfully.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: string
+ *                 user:
+ *                   $ref: '#/components/schemas/User'
+ *       "400":
+ *         description: Bad Request - missing or invalid fields.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       "404":
+ *         description: User not found.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *
+ * /users/update-info:
+ *   post:
+ *     summary: Update user information
+ *     description: Update the details of an existing user.
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/UpdateUserInfo'
+ *     responses:
+ *       "200":
+ *         description: User information updated successfully.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: string
+ *                 user:
+ *                   $ref: '#/components/schemas/User'
+ *       "400":
+ *         description: Bad Request - missing or invalid data.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       "404":
+ *         description: User not found.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
