@@ -448,3 +448,63 @@ export default router;
  *                 type: string
  *             example:
  *               refreshToken: <your_refresh_token_here>
+ *     responses:
+ *       "200":
+ *         description: OK - returns new auth tokens
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/AuthTokens'
+ *       "401":
+ *         $ref: '#/components/responses/Unauthorized'
+ *
+ * /auth/forgot-password:
+ *   post:
+ *     summary: Forgot password - send reset instructions
+ *     tags: [Auth]
+ *     description: |
+ *       Sends a reset password email if the provided email exists.
+ *       Example (Next.js):
+ *
+ *       ```js
+ *       async function sendResetEmail(email) {
+ *         const res = await fetch('/api/auth/forgot-password', {
+ *           method: 'POST',
+ *           headers: { 'Content-Type': 'application/json' },
+ *           body: JSON.stringify({ email }),
+ *         });
+ *         return await res.json();
+ *       }
+ *       ```
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *             example:
+ *               email: fake@example.com
+ *     responses:
+ *       "204":
+ *         description: No content - check your email for further instructions
+ *       "404":
+ *         $ref: '#/components/responses/NotFound'
+ *
+ * /auth/reset-password:
+ *   post:
+ *     summary: Reset password using token
+ *     tags: [Auth]
+ *     description: |
+ *       Resets the user's password. The reset token is passed as a query parameter.
+ *       Example (Next.js):
+ *
+ *       ```js
+ *       async function resetPassword(newPassword, token) {
+ *         const res = await fetch(`/api/auth/reset-password?token=${token}`, {
+ *           method: 'POST',
