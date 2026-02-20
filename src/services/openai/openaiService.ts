@@ -318,3 +318,52 @@ Language: ${language || "English"}
 
 Generate exactly ${numberOfTopics} topics. Return JSON:
 {
+  "topics": [
+    {
+      "title": "Topic Title",
+      "description": "Brief description",
+      "subtopics": ["Subtopic 1", "Subtopic 2", "Subtopic 3"]
+    }
+  ]
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert curriculum designer. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 4096 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate subtopic content
+  // -----------------------------------------------------------------------
+
+  async generateSubtopicContent(params: {
+    mainTopic: string;
+    subtopicTitle: string;
+    contentType: string;
+    educationLevel?: string;
+    language?: string;
+  }): Promise<CompletionResult> {
+    const {
+      mainTopic,
+      subtopicTitle,
+      contentType,
+      educationLevel,
+      language,
+    } = params;
+    const prompt = `Generate comprehensive educational content.
+
+Main Topic: "${mainTopic}"
+Subtopic: "${subtopicTitle}"
+Content Type: "${contentType}"
+Education Level: ${educationLevel || "Intermediate"}
+Language: ${language || "English"}
+
+Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key concepts, and practical applications. Use markdown formatting.`;
