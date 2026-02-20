@@ -48,3 +48,27 @@ router.get("/test", async (req, res) => {
 
 // User login
 router.post("/login", validate(loginSchema), login);
+
+// User logout
+router.post("/logout", logout);
+
+// Refresh auth tokens
+router.post("/refresh-tokens", refreshTokens);
+
+// Forgot password: send reset instructions
+router.post("/forgot-password", validate(forgotPasswordSchema), forgotPassword);
+
+// Reset password with provided token
+router.post("/reset-password", validate(resetPasswordSchema), resetPassword);
+
+// Send a verification email
+router.post("/send-verification-email", sendVerificationEmail);
+
+// Verify email using the token from query parameters
+router.post("/verify-email", validate(verifyEmailSchema), verifyEmail);
+
+// â”€â”€â”€ Pre-auth validation (public) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+router.post("/validate-signup-email", asyncWrapper(validateSignupEmail));
+router.get("/validate-referral", asyncWrapper(validateReferralGet));
+router.post("/validate-referral", asyncWrapper(validateReferralPost));
+router.post("/check-auth-method", asyncWrapper(checkAuthMethod));
