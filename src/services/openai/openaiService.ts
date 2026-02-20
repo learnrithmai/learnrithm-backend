@@ -168,3 +168,53 @@ class OpenAIService {
   }
 
   // -----------------------------------------------------------------------
+  // Generic: Chat completion with full options
+  // -----------------------------------------------------------------------
+
+  async chatCompletion(
+    messages: ChatMessage[],
+    options: {
+      model?: string;
+      temperature?: number;
+      maxTokens?: number;
+      retries?: number;
+      timeoutMs?: number;
+      responseFormat?: "json" | "text";
+    } = {},
+  ): Promise<CompletionResult> {
+    const {
+      model = this.model,
+      temperature = openaiConfig.temperature,
+      maxTokens = openaiConfig.maxTokens,
+      retries = 2,
+      timeoutMs = 60000,
+      responseFormat,
+    } = options;
+
+    return this.retryWithBackoff(
+      async () => {
+        const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
+          model,
+          messages: messages as OpenAI.ChatCompletionMessageParam[],
+          temperature,
+          max_tokens: maxTokens,
+        };
+
+        if (responseFormat === "json") {
+          params.response_format = { type: "json_object" };
+        }
+
+        const response = await this.openai.chat.completions.create(params, {
+          timeout: timeoutMs,
+        });
+
+        const usage = response.usage
+          ? {
+              prompt_tokens: response.usage.prompt_tokens,
+              completion_tokens: response.usage.completion_tokens,
+              total_tokens: response.usage.total_tokens,
+            }
+          : undefined;
+
+        return {
+          content:
