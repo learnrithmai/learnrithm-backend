@@ -37,3 +37,49 @@ import { startReconciliationJob } from "./jobs/reconcile";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
+
+const app: Application = express();
+
+// Trust Proxy for Proxies (Heroku, Render.com, Docker behind Nginx, etc)
+app.set("trust proxy", true);
+
+// Set security HTTP headers
+app.use(helmet(helmetOptions));
+
+// Generate Swagger specification from your config
+const swaggerSpec = swaggerJSDoc(swaggerOptions);
+
+// Mount Swagger UI at /api-docs
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+
+//? Morgan console logger
+app.use(morgan("dev"));
+app.use(morganSuccessHandler);
+app.use(morganErrorHandler);
+
+// Handle options credentials check - before CORS!
+app.use(credentials);
+
+// Cross Origin Resource Sharing
+app.use(cors(corsOptions));
+
+// Enhanced Origin Enforcement Middleware with Bot Detection
+app.use(enhancedOriginEnforcement);
+
+// Global RateLimiter to protect against DDoS and brute force attacks.
+app.use(rateLimiterMiddleware);
+
+// Parse urlencoded and json request bodies
+app.use(express.urlencoded({ limit: "1mb", extended: true }));
+app.use(express.json({ limit: "1mb" }));
+
+// Middleware for cookies
+app.use(cookieParser());
+
+// Attach metadata (req time, IP, user agent) to request object
+app.use(attachMetadata);
+
+// Compress response bodies
+app.use(compression());
+
+// Disable "x-powered-by Express" in the request header
