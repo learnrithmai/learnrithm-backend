@@ -268,3 +268,53 @@ class OpenAIService {
       }
 
       callbacks.onDone(fullText);
+    } catch (error) {
+      callbacks.onError(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: System prompt application
+  // -----------------------------------------------------------------------
+
+  addSystemPrompt(
+    messages: ChatMessage[],
+    mode: string,
+  ): ChatMessage[] {
+    const systemPrompt = SYSTEM_PROMPTS[mode] || SYSTEM_PROMPTS.default;
+
+    if (messages.length > 0 && messages[0].role === "system") {
+      return [{ role: "system", content: systemPrompt }, ...messages.slice(1)];
+    }
+    return [{ role: "system", content: systemPrompt }, ...messages];
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Generate course topics
+  // -----------------------------------------------------------------------
+
+  async generateCourseTopics(params: {
+    courseName: string;
+    description?: string;
+    educationLevel?: string;
+    language?: string;
+    numberOfTopics?: number;
+  }): Promise<CompletionResult> {
+    const {
+      courseName,
+      description,
+      educationLevel,
+      language,
+      numberOfTopics = 5,
+    } = params;
+    const prompt = `You are an expert curriculum designer. Create a structured course outline.
+
+Course: "${courseName}"
+${description ? `Description: "${description}"` : ""}
+Education Level: ${educationLevel || "Intermediate"}
+Language: ${language || "English"}
+
+Generate exactly ${numberOfTopics} topics. Return JSON:
+{
