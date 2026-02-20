@@ -178,3 +178,63 @@ export default router;
  *       properties:
  *         id:
  *           type: string
+ *         password:
+ *           type: string
+ *           minLength: 8
+ *         newPassword:
+ *           type: string
+ *           minLength: 8
+ *       required:
+ *         - id
+ *         - password
+ *         - newPassword
+ *
+ *     UpdateUserPlan:
+ *       type: object
+ *       properties:
+ *         id:
+ *           type: string
+ *         plan:
+ *           type: string
+ *           enum:
+ *             - trial_monthly
+ *             - trial_yearly
+ *             - charged_monthly
+ *             - charged_yearly
+ *         ExpirationSubscription:
+ *           type: string
+ *           format: date-time
+ *       required:
+ *         - id
+ *         - plan
+ *         - ExpirationSubscription
+ *
+ *     Error:
+ *       type: object
+ *       properties:
+ *         errorMsg:
+ *           type: string
+ *
+ * /users/{email}:
+ *   get:
+ *     summary: Get a user by email
+ *     description: Retrieve user information using the user's email.
+ *     tags: [Users]
+ *     parameters:
+ *       - in: path
+ *         name: email
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: email
+ *         description: The email of the user to fetch.
+ *     responses:
+ *       "200":
+ *         description: User retrieved successfully.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: string
