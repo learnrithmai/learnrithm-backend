@@ -318,3 +318,73 @@ export default router;
  *                   $ref: '#/components/schemas/User'
  *                 tokens:
  *                   $ref: '#/components/schemas/AuthTokens'
+ *       "400":
+ *         $ref: '#/components/responses/DuplicateEmail'
+ *
+ * /auth/login:
+ *   post:
+ *     summary: Login and retrieve auth tokens
+ *     tags: [Auth]
+ *     description: |
+ *       Authenticate a user with email and password. On success, returns user data and JWT tokens.
+ *       Example (Next.js):
+ *
+ *       ```js
+ *       async function loginUser(email, password) {
+ *         const res = await fetch('/api/auth/login', {
+ *           method: 'POST',
+ *           headers: { 'Content-Type': 'application/json' },
+ *           body: JSON.stringify({ email, password }),
+ *         });
+ *         const data = await res.json();
+ *         localStorage.setItem('token', data.tokens.access.token);
+ *         return data;
+ *       }
+ *       ```
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - password
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               password:
+ *                 type: string
+ *                 format: password
+ *             example:
+ *               email: fake@example.com
+ *               password: password1
+ *     responses:
+ *       "200":
+ *         description: OK - returns user and tokens
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 user:
+ *                   $ref: '#/components/schemas/User'
+ *                 tokens:
+ *                   $ref: '#/components/schemas/AuthTokens'
+ *       "401":
+ *         description: Invalid email or password
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *
+ * /auth/logout:
+ *   post:
+ *     summary: Logout the current user
+ *     tags: [Auth]
+ *     description: |
+ *       Log out a user by invalidating the refresh token.
+ *       Example (Next.js):
+ *
+ *       ```js
