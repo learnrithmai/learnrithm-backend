@@ -568,3 +568,53 @@ Write 3-5 comprehensive paragraphs explaining this topic in detail. Include key 
 
     return this.chatCompletion(
       [
+        {
+          role: "system",
+          content: "You are an expert educational content creator.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { maxTokens: 4096 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Quiz explain video (generate search query)
+  // -----------------------------------------------------------------------
+
+  async generateVideoSearchQuery(params: {
+    question: string;
+    correctAnswer: string;
+    explanation: string;
+    topic?: string;
+  }): Promise<CompletionResult> {
+    const { question, correctAnswer, explanation, topic } = params;
+    const prompt = `Generate a concise YouTube search query to find an educational video explaining this quiz question concept.
+
+Question: "${question}"
+Correct Answer: "${correctAnswer}"
+Explanation: "${explanation}"
+${topic ? `Topic: "${topic}"` : ""}
+
+Return ONLY the search query string, nothing else. Make it specific enough to find relevant educational content.`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You generate YouTube search queries. Return ONLY the search query string.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { maxTokens: 100, temperature: 0.3 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Chain-of-thought generation
+  // -----------------------------------------------------------------------
+
+  async generateChainOfThought(
+    messages: ChatMessage[],
+  ): Promise<{
