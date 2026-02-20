@@ -418,3 +418,53 @@ Return JSON:
       "options": ["A", "B", "C", "D"],
       "correctAnswer": "A",
       "explanation": "Why A is correct",
+      "difficulty": "easy|medium|hard",
+      "topic": "Subtopic name"
+    }
+  ]
+}`;
+
+    return this.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert quiz generator. Return valid JSON only.",
+        },
+        { role: "user", content: prompt },
+      ],
+      { responseFormat: "json", maxTokens: 4096 },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // Domain: Analyze quiz results
+  // -----------------------------------------------------------------------
+
+  async analyzeQuizResults(params: {
+    topic: string;
+    score: number;
+    totalQuestions: number;
+    answeredQuestions: Array<{
+      question: string;
+      userAnswer: string;
+      correctAnswer: string;
+      isCorrect: boolean;
+    }>;
+  }): Promise<CompletionResult> {
+    const { topic, score, totalQuestions, answeredQuestions } = params;
+    const prompt = `Analyze these quiz results for the topic "${topic}".
+
+Score: ${score}/${totalQuestions}
+${answeredQuestions
+  .map(
+    (q, i) =>
+      `Q${i + 1}: "${q.question}" â€” User: "${q.userAnswer}" â€” Correct: "${q.correctAnswer}" â€” ${q.isCorrect ? "âœ“" : "âœ—"}`,
+  )
+  .join("\n")}
+
+Provide:
+1. Performance summary
+2. Strengths identified
+3. Areas for improvement
+4. Specific recommendations for each incorrect answer
