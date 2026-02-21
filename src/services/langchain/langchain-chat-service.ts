@@ -97,4 +97,39 @@ export class LangChainChatService {
       ["human", "{input}"],
     ]);
   }
+
+  // -- Private helpers --
+
+  /**
+   * Build a chain wrapped with automatic MongoDB-backed message history.
+   * `RunnableWithMessageHistory` handles loading + saving messages.
+   */
+  private async _createRunnableWithHistory(config: LangChainChatConfig) {
+    const chain = this.promptTemplate.pipe(this.chatModel);
+    const sessionId = `${config.userId}_${config.conversationId}`;
+
+    const runnableWithHistory = new RunnableWithMessageHistory({
+      runnable: chain,
+      getMessageHistory: async () =>
+        createMongoDBHistory({
+          sessionId,
+          userId: config.userId,
+          conversationId: config.conversationId,
+          maxTokens: this.maxHistoryTokens,
+        }),
+      inputMessagesKey: "input",
+      historyMessagesKey: "chat_history",
+    });
+
+    return { runnable: runnableWithHistory, sessionId };
+  }
+
+  /**
+   * Resolve system prompt for a given mode string.
+   * Falls back to "default" if the mode is unrecognised.
+   */
+  private _getSystemPromptForMode(mode: string): string {
+    const safeMode = VALID_MODES.has(mode) ? mode : "default";
+    return openaiService.getSystemPrompt(safeMode);
+  }
 }
