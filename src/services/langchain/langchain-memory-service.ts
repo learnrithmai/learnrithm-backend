@@ -214,3 +214,24 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
     return "user";
   }
 }
+// ---------------------------------------------------------------------------
+// Factory
+// ---------------------------------------------------------------------------
+
+export interface CreateHistoryParams {
+  sessionId: string;
+  userId: string;
+  conversationId: string;
+  maxTokens?: number;
+}
+
+export async function createMongoDBHistory(
+  params: CreateHistoryParams,
+): Promise<MongoDBChatMessageHistory> {
+  return new MongoDBChatMessageHistory({
+    conversationId: params.conversationId,
+    userId: params.userId,
+    sessionId: params.sessionId,
+    maxTokens: params.maxTokens || 100_000,
+  });
+}
