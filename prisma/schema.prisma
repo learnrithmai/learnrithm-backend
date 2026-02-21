@@ -578,6 +578,7 @@ model Message {
   timestamp      DateTime     @default(now())
 
   @@index([conversationId, timestamp], name: "conv_time_idx")
+  @@index([conversationId], name: "conv_idx")
   @@map("messages")
 }
 
