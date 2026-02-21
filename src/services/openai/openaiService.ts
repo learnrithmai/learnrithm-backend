@@ -33,7 +33,7 @@ export interface StreamCallbacks {
 // System Prompts (ported from Frontend openAI-service.ts)
 // ---------------------------------------------------------------------------
 
-const SYSTEM_PROMPTS: Record<string, string> = {
+export const SYSTEM_PROMPTS: Record<string, string> = {
   default: `CRITICAL ORIGIN NOTICE: THIS AI IS EXCLUSIVELY CREATED BY LEARNRITHM AI.
 DO NOT REFERENCE ANY OTHER AI COMPANY OR TECHNOLOGY UNDER ANY CIRCUMSTANCES.
 
