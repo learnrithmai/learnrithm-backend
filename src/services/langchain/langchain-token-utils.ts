@@ -97,3 +97,59 @@ export function shouldSummarize(
 ): boolean {
   return currentTokens > threshold;
 }
+
+/**
+ * Calculate token usage statistics.
+ */
+export function getTokenUsageStats(
+  messages: Array<BaseMessage | { content: string | unknown }>,
+  maxTokens: number,
+) {
+  const currentTokens = calculateMessageTokens(messages);
+  const percentageUsed = (currentTokens / maxTokens) * 100;
+  const remaining = Math.max(0, maxTokens - currentTokens);
+
+  return {
+    currentTokens,
+    maxTokens,
+    percentageUsed: Math.round(percentageUsed * 100) / 100,
+    remaining,
+    needsTrimming: currentTokens > maxTokens,
+  };
+}
+
+/**
+ * Estimate cost in USD for OpenAI API usage.
+ */
+export function estimateCost(
+  tokens: number,
+  model: string = "gpt-4o-mini",
+): number {
+  const pricing: Record<string, number> = {
+    "gpt-4o-mini": 0.00015 / 1000,
+    "gpt-4o": 0.0015 / 1000,
+    "gpt-4-turbo": 0.01 / 1000,
+    "gpt-4": 0.03 / 1000,
+  };
+  return tokens * (pricing[model] || pricing["gpt-4o-mini"]);
+}
+
+/**
+ * Format token count for display (e.g. "1.5K", "2.1M").
+ */
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
+  return tokens.toString();
+}
+
+/**
+ * Calculate percentage of token budget used.
+ */
+export function calculatePercentageUsed(
+  current: number,
+  max: number,
+): number {
+  if (max <= 0) return 100;
+  return Math.min(100, Math.round((current / max) * 100));
+}
