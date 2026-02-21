@@ -195,7 +195,7 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
 
       if (allMessages.length > trimmed.length) {
         console.log(
-          `[MongoDBHistory] Trimmed ${allMessages.length} ${'\u2192'} ${trimmed.length} msgs (${totalTokens} tokens)`,
+          `[MongoDBHistory] Trimmed ${allMessages.length} → ${trimmed.length} msgs (${totalTokens} tokens)`,
         );
       }
 
@@ -205,7 +205,7 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
     }
   }
 
-  //  helpers 
+  // ── helpers ────────────────────────────────────────────────
 
   private _getRoleFromMessage(message: BaseMessage): string {
     if (message instanceof HumanMessage) return "user";
@@ -214,6 +214,7 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
     return "user";
   }
 }
+
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------

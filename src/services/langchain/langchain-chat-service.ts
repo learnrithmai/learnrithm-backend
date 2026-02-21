@@ -11,7 +11,7 @@
  * - Compatible with existing chat modes (default, study, reason, quiz, homeworkhelper)
  *
  * @architecture
- * ChatOpenAI -> RunnableWithMessageHistory -> MongoDB (via Prisma)
+ * ChatOpenAI → RunnableWithMessageHistory → MongoDB (via Prisma)
  * History is loaded/saved automatically by the runnable wrapper.
  * Streaming responses are preserved for real-time UX.
  */
@@ -27,7 +27,7 @@ import { openaiConfig } from "../../config/openai/openaiConfig";
 import openaiService from "../openai/openaiService";
 import logger from "../../utils/chalkLogger";
 
-// --- Constants ---
+// ─── Constants ───────────────────────────────────────────────
 
 /**
  * Maximum tokens reserved for conversation history.
@@ -39,7 +39,7 @@ const DEFAULT_MAX_HISTORY_TOKENS = 100_000;
 /** Models whose API forbids setting temperature (defaults to 1). */
 const RESTRICTED_TEMP_MODELS = ["o1", "o3", "gpt-5-"];
 
-/** Valid chat modes -- guards system-prompt lookup. */
+/** Valid chat modes — guards system-prompt lookup. */
 const VALID_MODES = new Set([
   "default",
   "reason",
@@ -48,7 +48,7 @@ const VALID_MODES = new Set([
   "homeworkhelper",
 ]);
 
-// --- Types ---
+// ─── Types ───────────────────────────────────────────────────
 
 export interface LangChainChatConfig {
   userId: string;
@@ -61,7 +61,7 @@ export interface LangChainChatConfig {
   sourceContext?: string;
 }
 
-// --- Service ---
+// ─── Service ─────────────────────────────────────────────────
 
 export class LangChainChatService {
   private chatModel: ChatOpenAI;
@@ -71,7 +71,7 @@ export class LangChainChatService {
   constructor(config?: { maxHistoryTokens?: number }) {
     const modelName = openaiConfig.model;
 
-    // Build model config -- skip temperature for restricted models
+    // Build model config — skip temperature for restricted models
     const modelConfig: Record<string, unknown> = {
       modelName,
       openAIApiKey: openaiConfig.apiKey,
@@ -90,7 +90,7 @@ export class LangChainChatService {
     this.maxHistoryTokens =
       config?.maxHistoryTokens ?? DEFAULT_MAX_HISTORY_TOKENS;
 
-    // system -> history (auto-injected) -> human input
+    // system → history (auto-injected) → human input
     this.promptTemplate = ChatPromptTemplate.fromMessages([
       ["system", "{system_prompt}"],
       new MessagesPlaceholder("chat_history"),
@@ -98,7 +98,7 @@ export class LangChainChatService {
     ]);
   }
 
-  // -- Private helpers --
+  // ── Private helpers ──────────────────────────────────────
 
   /**
    * Build a chain wrapped with automatic MongoDB-backed message history.
@@ -133,7 +133,7 @@ export class LangChainChatService {
     return openaiService.getSystemPrompt(safeMode);
   }
 
-  // -- Public API --
+  // ── Public API ───────────────────────────────────────────
 
   /**
    * Stream chat response with full conversation history.
@@ -216,7 +216,8 @@ export class LangChainChatService {
     };
   }
 }
-// -- Singleton --
+
+// ── Singleton ────────────────────────────────────────────────
 
 export const langchainService = new LangChainChatService({
   maxHistoryTokens: DEFAULT_MAX_HISTORY_TOKENS,
