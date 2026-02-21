@@ -51,3 +51,49 @@ export function calculateMessageTokens(
     return total + estimateTokens(content);
   }, 0);
 }
+
+/**
+ * Trim messages array to fit within token budget.
+ * Preserves most recent messages while staying under budget.
+ *
+ * @param messages - Array of messages to trim
+ * @param maxTokens - Maximum tokens allowed
+ * @param preserveFirst - Number of messages to preserve from start (e.g., system messages)
+ */
+export function trimMessagesToBudget(
+  messages: BaseMessage[],
+  maxTokens: number,
+  preserveFirst: number = 0,
+): BaseMessage[] {
+  let totalTokens = 0;
+  const trimmed: BaseMessage[] = [];
+
+  const toTrim = messages.slice(preserveFirst);
+  const preserved = messages.slice(0, preserveFirst);
+
+  for (let i = toTrim.length - 1; i >= 0; i--) {
+    const msg = toTrim[i];
+    const content =
+      typeof msg.content === "string"
+        ? msg.content
+        : JSON.stringify(msg.content);
+    const msgTokens = estimateTokens(content);
+
+    if (totalTokens + msgTokens > maxTokens) break;
+
+    totalTokens += msgTokens;
+    trimmed.unshift(msg);
+  }
+
+  return [...preserved, ...trimmed];
+}
+
+/**
+ * Check if conversation needs summarization based on token count.
+ */
+export function shouldSummarize(
+  currentTokens: number,
+  threshold: number = 7000,
+): boolean {
+  return currentTokens > threshold;
+}
