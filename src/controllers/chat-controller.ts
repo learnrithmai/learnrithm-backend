@@ -1,10 +1,13 @@
 /**
  * Chat Controller
  *
- * Full chat lifecycle: SSE streaming with conversation context,
+ * Full chat lifecycle: SSE streaming with LangChain conversation memory,
  * conversation CRUD, and message storage.
  *
- * Conversation and Message models must exist in the Backend Prisma schema.
+ * LangChain's RunnableWithMessageHistory automatically loads/saves
+ * conversation history from MongoDB -- the client only sends the latest
+ * user message (the full messages array is accepted for backward compat
+ * but only the last user message is forwarded to LangChain).
  */
 
 import { Request, Response } from "express";
