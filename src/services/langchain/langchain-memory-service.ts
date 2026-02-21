@@ -144,4 +144,73 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
       throw error;
     }
   }
+
+  /**
+   * Rough token count for this conversation (~4 chars / token).
+   */
+  async getTokenCount(): Promise<number> {
+    try {
+      const messages = await this.getMessages();
+      const totalChars = messages.reduce((sum, msg) => {
+        const content =
+          typeof msg.content === "string"
+            ? msg.content
+            : JSON.stringify(msg.content);
+        return sum + content.length;
+      }, 0);
+      return Math.ceil(totalChars / 4);
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Return the most-recent window of messages that fits within
+   * `this.maxTokens`.
+   */
+  async trimToFitBudget(): Promise<BaseMessage[]> {
+    try {
+      const allMessages = await this.getMessages();
+      let totalTokens = 0;
+      const trimmed: BaseMessage[] = [];
+      const maxMessages = 200;
+
+      for (let i = allMessages.length - 1; i >= 0; i--) {
+        const msg = allMessages[i];
+        const content =
+          typeof msg.content === "string"
+            ? msg.content
+            : JSON.stringify(msg.content);
+        const msgTokens = Math.ceil(content.length / 4);
+
+        if (
+          totalTokens + msgTokens > this.maxTokens ||
+          trimmed.length >= maxMessages
+        )
+          break;
+
+        totalTokens += msgTokens;
+        trimmed.unshift(msg);
+      }
+
+      if (allMessages.length > trimmed.length) {
+        console.log(
+          `[MongoDBHistory] Trimmed ${allMessages.length} ${'\u2192'} ${trimmed.length} msgs (${totalTokens} tokens)`,
+        );
+      }
+
+      return trimmed;
+    } catch {
+      return this.getMessages();
+    }
+  }
+
+  //  helpers 
+
+  private _getRoleFromMessage(message: BaseMessage): string {
+    if (message instanceof HumanMessage) return "user";
+    if (message instanceof AIMessage) return "assistant";
+    if (message instanceof SystemMessage) return "system";
+    return "user";
+  }
 }
