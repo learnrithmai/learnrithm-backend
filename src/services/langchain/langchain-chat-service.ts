@@ -132,4 +132,66 @@ export class LangChainChatService {
     const safeMode = VALID_MODES.has(mode) ? mode : "default";
     return openaiService.getSystemPrompt(safeMode);
   }
+
+  // -- Public API --
+
+  /**
+   * Stream chat response with full conversation history.
+   *
+   * History is loaded and saved automatically by `RunnableWithMessageHistory`.
+   * The caller only supplies the new user message.
+   *
+   * @yields Response text chunks as they arrive from OpenAI.
+   */
+  async *streamChat(
+    config: LangChainChatConfig,
+    userMessage: string,
+  ): AsyncGenerator<string, void, unknown> {
+    const { runnable, sessionId } =
+      await this._createRunnableWithHistory(config);
+
+    const systemPrompt = this._getSystemPromptForMode(config.mode);
+
+    // If source context was provided, prepend it to the user message
+    const input = config.sourceContext
+      ? `Reference material:\n${config.sourceContext}\n\nUser question: ${userMessage}`
+      : userMessage;
+
+    logger.info(
+      "LangChain",
+      `Streaming session=${sessionId} mode=${config.mode}`,
+    );
+
+    try {
+      const stream = await runnable.stream(
+        { system_prompt: systemPrompt, input },
+        { configurable: { sessionId } },
+      );
+
+      for await (const chunk of stream) {
+        if (!chunk || typeof chunk !== "object") continue;
+
+        const content = (chunk as unknown as Record<string, unknown>).content;
+
+        if (typeof content === "string") {
+          yield content;
+        } else if (Array.isArray(content)) {
+          for (const block of content) {
+            if (typeof block === "string") {
+              yield block;
+            } else if (
+              block &&
+              typeof block === "object" &&
+              (block as Record<string, unknown>).type === "text"
+            ) {
+              yield (block as Record<string, string>).text;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      logger.error("LangChain", `Streaming error: ${error}`);
+      throw error;
+    }
+  }
 }
