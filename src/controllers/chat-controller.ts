@@ -5,7 +5,7 @@
  * conversation CRUD, and message storage.
  *
  * LangChain's RunnableWithMessageHistory automatically loads/saves
- * conversation history from MongoDB -- the client only sends the latest
+ * conversation history from MongoDB — the client only sends the latest
  * user message (the full messages array is accepted for backward compat
  * but only the last user message is forwarded to LangChain).
  */
@@ -89,32 +89,11 @@ export const streamChat = async (
     logger.error("ChatStream", `Conversation error: ${err}`);
   }
 
-  // ---- Save user message (fire-and-forget) ----
+  // ---- Extract latest user message ----
   const lastUserMsg = messages.filter((m) => m.role === "user").pop();
-  if (conversationId && lastUserMsg) {
-    prisma.message
-      .create({
-        data: {
-          conversationId,
-          role: "user",
-          content: lastUserMsg.content,
-        },
-      })
-      .catch((e: Error) => logger.error("ChatStream", `Save user msg: ${e.message}`));
-  }
-
-  // ---- Build final messages ----
-  let finalMessages = mode
-    ? openaiService.addSystemPrompt(messages, mode)
-    : messages;
-
-  // Inject source context if provided
-  if (extra?.sourceContext) {
-    finalMessages = [
-      finalMessages[0], // system prompt
-      { role: "system" as const, content: `Reference material:\n${extra.sourceContext}` },
-      ...finalMessages.slice(1),
-    ];
+  if (!lastUserMsg?.content) {
+    res.status(400).json({ error: "No user message found in messages array" });
+    return;
   }
 
   // ---- Set SSE headers ----
