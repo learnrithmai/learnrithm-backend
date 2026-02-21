@@ -85,4 +85,63 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
       return [];
     }
   }
+
+  /**
+   * Persist a message to MongoDB and touch the parent conversation.
+   */
+  async addMessage(message: BaseMessage): Promise<void> {
+    try {
+      const role = this._getRoleFromMessage(message);
+      const content =
+        typeof message.content === "string"
+          ? message.content
+          : JSON.stringify(message.content);
+
+      await prisma.message.create({
+        data: {
+          conversationId: this.conversationId,
+          role,
+          content,
+          timestamp: new Date(),
+        },
+      });
+
+      // Touch conversation's updatedAt
+      await prisma.conversation.update({
+        where: { id: this.conversationId },
+        data: { updatedAt: new Date() },
+      });
+    } catch (error) {
+      console.error("[MongoDBHistory] Failed to add message:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Add a user message (required by BaseChatMessageHistory).
+   */
+  async addUserMessage(message: string): Promise<void> {
+    await this.addMessage(new HumanMessage(message));
+  }
+
+  /**
+   * Add an AI message (required by BaseChatMessageHistory).
+   */
+  async addAIMessage(message: string): Promise<void> {
+    await this.addMessage(new AIMessage(message));
+  }
+
+  /**
+   * Clear all messages for this conversation.
+   */
+  async clear(): Promise<void> {
+    try {
+      await prisma.message.deleteMany({
+        where: { conversationId: this.conversationId },
+      });
+    } catch (error) {
+      console.error("[MongoDBHistory] Failed to clear messages:", error);
+      throw error;
+    }
+  }
 }
