@@ -12,6 +12,7 @@
 
 import { Request, Response } from "express";
 import prisma from "../config/db/prisma";
+import { langchainService } from "../services/langchain/langchain-chat-service";
 import openaiService, { ChatMessage } from "../services/openai/openaiService";
 import costTracker from "../services/openai/costTracker";
 import logger from "../utils/chalkLogger";
