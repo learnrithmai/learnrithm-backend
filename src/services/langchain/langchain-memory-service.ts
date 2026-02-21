@@ -52,4 +52,37 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
       config.sessionId || `${config.userId}_${config.conversationId}`;
     this.maxTokens = config.maxTokens || 100_000;
   }
+
+  /**
+   * Load all messages for this conversation from MongoDB.
+   * Returns LangChain BaseMessage instances ordered by timestamp.
+   */
+  async getMessages(): Promise<BaseMessage[]> {
+    try {
+      const messages = await prisma.message.findMany({
+        where: { conversationId: this.conversationId },
+        orderBy: { timestamp: "asc" },
+      });
+
+      return messages.map((msg) => {
+        const content = msg.content || "";
+        switch (msg.role) {
+          case "user":
+            return new HumanMessage(content);
+          case "assistant":
+            return new AIMessage(content);
+          case "system":
+            return new SystemMessage(content);
+          default:
+            console.warn(
+              `[MongoDBHistory] Unknown role: ${msg.role}, treating as user`,
+            );
+            return new HumanMessage(content);
+        }
+      });
+    } catch (error) {
+      console.error("[MongoDBHistory] Failed to get messages:", error);
+      return [];
+    }
+  }
 }
