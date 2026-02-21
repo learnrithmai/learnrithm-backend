@@ -110,68 +110,65 @@ export const streamChat = async (
     aborted = true;
   });
 
-  // ---- Stream ----
-  await openaiService.streamChatCompletion(finalMessages, {
-    onToken: (token) => {
-      if (!aborted) {
-        res.write(`data: ${JSON.stringify({ type: "text", delta: token })}\n\n`);
-      }
-    },
-    onDone: async (fullText) => {
-      // Save assistant message
-      if (conversationId) {
-        try {
-          await prisma.message.create({
-            data: {
-              conversationId,
-              role: "assistant",
-              content: fullText,
-            },
-          });
-        } catch (e) {
-          logger.error("ChatStream", `Save assistant msg: ${e}`);
-        }
-      }
+  // ---- Stream via LangChain ----
+  // RunnableWithMessageHistory auto-loads + saves messages from MongoDB.
+  // We only pass the new user message; history is handled internally.
+  try {
+    let fullText = "";
 
-      if (!aborted) {
-        res.write(
-          `data: ${JSON.stringify({
-            type: "done",
-            fullContent: fullText,
-            conversationId,
-            ttftMs: Date.now() - startTime,
-          })}\n\n`,
-        );
-        res.end();
-      }
-
-      // Cost tracking (fire-and-forget)
-      costTracker.track({
+    for await (const chunk of langchainService.streamChat(
+      {
         userId,
-        endpoint: "chat/stream",
-        model: openaiService.getModel(),
-        durationMs: Date.now() - startTime,
-      });
-    },
-    onError: (error) => {
-      logger.error("ChatStream", error.message);
-      if (!aborted) {
-        res.write(
-          `data: ${JSON.stringify({ type: "error", message: "Stream error occurred" })}\n\n`,
-        );
-        res.end();
-      }
+        conversationId: conversationId || "",
+        mode: mode || "default",
+        sourceContext: extra?.sourceContext,
+      },
+      lastUserMsg.content,
+    )) {
+      if (aborted) break;
+      fullText += chunk;
+      res.write(`data: ${JSON.stringify({ type: "text", delta: chunk })}\n\n`);
+    }
 
-      costTracker.track({
-        userId,
-        endpoint: "chat/stream",
-        model: openaiService.getModel(),
-        durationMs: Date.now() - startTime,
-        success: false,
-        errorMessage: error.message,
-      });
-    },
-  });
+    if (!aborted) {
+      res.write(
+        `data: ${JSON.stringify({
+          type: "done",
+          fullContent: fullText,
+          conversationId,
+          ttftMs: Date.now() - startTime,
+        })}\n\n`,
+      );
+      res.end();
+    }
+
+    // Cost tracking (fire-and-forget)
+    costTracker.track({
+      userId,
+      endpoint: "chat/stream",
+      model: openaiService.getModel(),
+      durationMs: Date.now() - startTime,
+    });
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    logger.error("ChatStream", errorMsg);
+
+    if (!aborted) {
+      res.write(
+        `data: ${JSON.stringify({ type: "error", message: "Stream error occurred" })}\n\n`,
+      );
+      res.end();
+    }
+
+    costTracker.track({
+      userId,
+      endpoint: "chat/stream",
+      model: openaiService.getModel(),
+      durationMs: Date.now() - startTime,
+      success: false,
+      errorMessage: errorMsg,
+    });
+  }
 };
 
 // ---------------------------------------------------------------------------
