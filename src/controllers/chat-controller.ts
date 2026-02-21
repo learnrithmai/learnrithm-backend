@@ -1,14 +1,18 @@
 /**
  * Chat Controller
  *
- * Full chat lifecycle: SSE streaming with conversation context,
+ * Full chat lifecycle: SSE streaming with LangChain conversation memory,
  * conversation CRUD, and message storage.
  *
- * Conversation and Message models must exist in the Backend Prisma schema.
+ * LangChain's RunnableWithMessageHistory automatically loads/saves
+ * conversation history from MongoDB — the client only sends the latest
+ * user message (the full messages array is accepted for backward compat
+ * but only the last user message is forwarded to LangChain).
  */
 
 import { Request, Response } from "express";
 import prisma from "../config/db/prisma";
+import { langchainService } from "../services/langchain/langchain-chat-service";
 import openaiService, { ChatMessage } from "../services/openai/openaiService";
 import costTracker from "../services/openai/costTracker";
 import logger from "../utils/chalkLogger";
@@ -66,7 +70,6 @@ export const streamChat = async (
   let conversationId = inputConvId;
   try {
     if (conversationId) {
-      // Verify ownership
       const existing = await prisma.conversation.findFirst({
         where: { id: conversationId, userId, isDeleted: false },
         select: { id: true },
@@ -75,10 +78,8 @@ export const streamChat = async (
     }
 
     if (!conversationId) {
-      // Auto-create conversation
       const lastUserMsg = messages.filter((m) => m.role === "user").pop();
       const title = lastUserMsg?.content?.substring(0, 30) || "New Conversation";
-
       const conv = await prisma.conversation.create({
         data: { userId, title },
       });
@@ -86,35 +87,13 @@ export const streamChat = async (
     }
   } catch (err) {
     logger.error("ChatStream", `Conversation error: ${err}`);
-    // Continue without conversation persistence
   }
 
-  // ---- Save user message (fire-and-forget) ----
+  // ---- Extract latest user message ----
   const lastUserMsg = messages.filter((m) => m.role === "user").pop();
-  if (conversationId && lastUserMsg) {
-    prisma.message
-      .create({
-        data: {
-          conversationId,
-          role: "user",
-          content: lastUserMsg.content,
-        },
-      })
-      .catch((e: Error) => logger.error("ChatStream", `Save user msg: ${e.message}`));
-  }
-
-  // ---- Build final messages ----
-  let finalMessages = mode
-    ? openaiService.addSystemPrompt(messages, mode)
-    : messages;
-
-  // Inject source context if provided
-  if (extra?.sourceContext) {
-    finalMessages = [
-      finalMessages[0], // system prompt
-      { role: "system" as const, content: `Reference material:\n${extra.sourceContext}` },
-      ...finalMessages.slice(1),
-    ];
+  if (!lastUserMsg?.content) {
+    res.status(400).json({ error: "No user message found in messages array" });
+    return;
   }
 
   // ---- Set SSE headers ----
@@ -131,68 +110,65 @@ export const streamChat = async (
     aborted = true;
   });
 
-  // ---- Stream ----
-  await openaiService.streamChatCompletion(finalMessages, {
-    onToken: (token) => {
-      if (!aborted) {
-        res.write(`data: ${JSON.stringify({ type: "text", delta: token })}\n\n`);
-      }
-    },
-    onDone: async (fullText) => {
-      // Save assistant message
-      if (conversationId) {
-        try {
-          await prisma.message.create({
-            data: {
-              conversationId,
-              role: "assistant",
-              content: fullText,
-            },
-          });
-        } catch (e) {
-          logger.error("ChatStream", `Save assistant msg: ${e}`);
-        }
-      }
+  // ---- Stream via LangChain ----
+  // RunnableWithMessageHistory auto-loads + saves messages from MongoDB.
+  // We only pass the new user message; history is handled internally.
+  try {
+    let fullText = "";
 
-      if (!aborted) {
-        res.write(
-          `data: ${JSON.stringify({
-            type: "done",
-            fullContent: fullText,
-            conversationId,
-            ttftMs: Date.now() - startTime,
-          })}\n\n`,
-        );
-        res.end();
-      }
-
-      // Cost tracking (fire-and-forget)
-      costTracker.track({
+    for await (const chunk of langchainService.streamChat(
+      {
         userId,
-        endpoint: "chat/stream",
-        model: openaiService.getModel(),
-        durationMs: Date.now() - startTime,
-      });
-    },
-    onError: (error) => {
-      logger.error("ChatStream", error.message);
-      if (!aborted) {
-        res.write(
-          `data: ${JSON.stringify({ type: "error", message: "Stream error occurred" })}\n\n`,
-        );
-        res.end();
-      }
+        conversationId: conversationId || "",
+        mode: mode || "default",
+        sourceContext: extra?.sourceContext,
+      },
+      lastUserMsg.content,
+    )) {
+      if (aborted) break;
+      fullText += chunk;
+      res.write(`data: ${JSON.stringify({ type: "text", delta: chunk })}\n\n`);
+    }
 
-      costTracker.track({
-        userId,
-        endpoint: "chat/stream",
-        model: openaiService.getModel(),
-        durationMs: Date.now() - startTime,
-        success: false,
-        errorMessage: error.message,
-      });
-    },
-  });
+    if (!aborted) {
+      res.write(
+        `data: ${JSON.stringify({
+          type: "done",
+          fullContent: fullText,
+          conversationId,
+          ttftMs: Date.now() - startTime,
+        })}\n\n`,
+      );
+      res.end();
+    }
+
+    // Cost tracking (fire-and-forget)
+    costTracker.track({
+      userId,
+      endpoint: "chat/stream",
+      model: openaiService.getModel(),
+      durationMs: Date.now() - startTime,
+    });
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    logger.error("ChatStream", errorMsg);
+
+    if (!aborted) {
+      res.write(
+        `data: ${JSON.stringify({ type: "error", message: "Stream error occurred" })}\n\n`,
+      );
+      res.end();
+    }
+
+    costTracker.track({
+      userId,
+      endpoint: "chat/stream",
+      model: openaiService.getModel(),
+      durationMs: Date.now() - startTime,
+      success: false,
+      errorMessage: errorMsg,
+    });
+  }
 };
 
 // ---------------------------------------------------------------------------
