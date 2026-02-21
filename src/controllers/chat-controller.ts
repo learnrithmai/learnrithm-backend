@@ -70,7 +70,6 @@ export const streamChat = async (
   let conversationId = inputConvId;
   try {
     if (conversationId) {
-      // Verify ownership
       const existing = await prisma.conversation.findFirst({
         where: { id: conversationId, userId, isDeleted: false },
         select: { id: true },
@@ -79,10 +78,8 @@ export const streamChat = async (
     }
 
     if (!conversationId) {
-      // Auto-create conversation
       const lastUserMsg = messages.filter((m) => m.role === "user").pop();
       const title = lastUserMsg?.content?.substring(0, 30) || "New Conversation";
-
       const conv = await prisma.conversation.create({
         data: { userId, title },
       });
@@ -90,7 +87,6 @@ export const streamChat = async (
     }
   } catch (err) {
     logger.error("ChatStream", `Conversation error: ${err}`);
-    // Continue without conversation persistence
   }
 
   // ---- Save user message (fire-and-forget) ----
