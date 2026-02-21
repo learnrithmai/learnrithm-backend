@@ -60,3 +60,41 @@ export interface LangChainChatConfig {
   /** Extra context (e.g. source material) to prepend to the user message. */
   sourceContext?: string;
 }
+
+// --- Service ---
+
+export class LangChainChatService {
+  private chatModel: ChatOpenAI;
+  private promptTemplate: ChatPromptTemplate;
+  private maxHistoryTokens: number;
+
+  constructor(config?: { maxHistoryTokens?: number }) {
+    const modelName = openaiConfig.model;
+
+    // Build model config -- skip temperature for restricted models
+    const modelConfig: Record<string, unknown> = {
+      modelName,
+      openAIApiKey: openaiConfig.apiKey,
+      streaming: true,
+      maxRetries: 2,
+    };
+
+    const isRestricted = RESTRICTED_TEMP_MODELS.some((m) =>
+      modelName.toLowerCase().includes(m),
+    );
+    if (!isRestricted) {
+      modelConfig.temperature = openaiConfig.temperature;
+    }
+
+    this.chatModel = new ChatOpenAI(modelConfig);
+    this.maxHistoryTokens =
+      config?.maxHistoryTokens ?? DEFAULT_MAX_HISTORY_TOKENS;
+
+    // system -> history (auto-injected) -> human input
+    this.promptTemplate = ChatPromptTemplate.fromMessages([
+      ["system", "{system_prompt}"],
+      new MessagesPlaceholder("chat_history"),
+      ["human", "{input}"],
+    ]);
+  }
+}
