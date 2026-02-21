@@ -194,4 +194,30 @@ export class LangChainChatService {
       throw error;
     }
   }
+
+  /**
+   * Get token usage statistics for a conversation.
+   */
+  async getTokenUsage(config: LangChainChatConfig) {
+    const history = await createMongoDBHistory({
+      sessionId: `${config.userId}_${config.conversationId}`,
+      userId: config.userId,
+      conversationId: config.conversationId,
+      maxTokens: this.maxHistoryTokens,
+    });
+
+    const messages = await history.getMessages();
+    const tokenCount = await history.getTokenCount();
+
+    return {
+      currentTokenCount: tokenCount,
+      messageCount: messages.length,
+      withinBudget: tokenCount <= this.maxHistoryTokens,
+    };
+  }
 }
+// -- Singleton --
+
+export const langchainService = new LangChainChatService({
+  maxHistoryTokens: DEFAULT_MAX_HISTORY_TOKENS,
+});
