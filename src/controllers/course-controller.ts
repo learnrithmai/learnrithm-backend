@@ -667,17 +667,21 @@ export const verifyCertificate = async (req: Request, res: Response) => {
 /** POST /feedback — submit feedback */
 export const submitFeedback = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string; name?: string };
-  const { type, message, page, rating } = req.body;
+  // Accept both Frontend naming (source/comment/sourceId) and legacy naming (type/message/page)
+  const source = req.body.source || req.body.type;
+  const comment = req.body.comment || req.body.message;
+  const sourceId = req.body.sourceId || req.body.page || null;
+  const rating = req.body.rating;
 
-  if (!type || !message) {
-    return res.status(400).json({ success: false, message: "Type and message are required" });
+  if (!source || !comment) {
+    return res.status(400).json({ success: false, error: "Source and comment are required" });
   }
 
   const feedback = await prisma.feedback.create({
     data: {
-      source: type,
-      comment: message,
-      sourceId: page || null,
+      source,
+      comment,
+      sourceId,
       rating: rating || 3,
       userId: user.id,
       email: user.email,
