@@ -818,6 +818,150 @@ model QuizCourseRecommendation {
   @@index([quizTopic])
 }
 
+//////////////////////////
+//   Assignment Models  //
+//////////////////////////
+
+model Assignment {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  // User Information
+  userId          String   @db.ObjectId
+  userEmail       String
+
+  // Course Information
+  courseId        String   @db.ObjectId
+  courseName     String
+  courseSubject   String
+  courseDifficulty String?
+  subtopicName     String?
+
+  // Assignment Content
+  title           String
+  description      String
+  instructions     String
+  submissionType  AssignmentSubmissionType @default(text)
+  maxWords       Int?
+  fileTypes       String?
+
+  // AI Generation
+  generatedUsing  String   @default("gpt-4o-mini")
+  aiPrompt       String?
+
+  // Dates (Time Zone Aware)
+  createdAt       DateTime @default(now())
+  dueDate        DateTime
+  emailSentAt    DateTime?
+  reminder3DaysAt DateTime?
+  reminder1DayAt  DateTime?
+  reminderDueAt  DateTime?
+
+  // Status
+  status         AssignmentStatus @default(pending)
+
+  // Relationships
+  submission      AssignmentSubmission?
+  grade           AssignmentGrade?
+
+  @@index([userEmail])
+  @@index([userId])
+  @@index([dueDate])
+  @@index([status])
+  @@index([reminder3DaysAt])
+  @@index([reminder1DayAt])
+  @@index([reminderDueAt])
+}
+
+model AssignmentSubmission {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  // Relationships
+  assignmentId    String   @unique @db.ObjectId
+  assignment      Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  // User Information
+  userId          String   @db.ObjectId
+  userEmail       String
+
+  // Submission Content
+  submissionType  AssignmentSubmissionType
+  textContent     String?
+  fileUrl         String?
+  fileName        String?
+  fileSize        Int?
+
+  // Timestamps
+  submittedAt     DateTime @default(now())
+  gradedAt        DateTime?
+
+  // Status
+  status          AssignmentSubmissionStatus @default(submitted)
+
+  // Relationships
+  grade           AssignmentGrade?
+
+  @@index([userEmail])
+  @@index([status])
+  @@index([submittedAt])
+}
+
+model AssignmentGrade {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+
+  // Relationships
+  assignmentId    String   @unique @db.ObjectId
+  assignment      Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  submissionId    String   @unique @db.ObjectId
+  submission      AssignmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  // Scoring
+  score           Int
+  maxScore        Int      @default(100)
+  accuracy        Float
+
+  // AI Feedback
+  strengths       String[]
+  improvements   String[]
+  detailedFeedback String
+  aiSuggestions   String[]
+  whereWentWrong  String[]
+  correctAnswer   String?
+
+  // Grading Details
+  gradedUsing     String   @default("gpt-4o-mini")
+  gradingDuration Int?
+  aiTokensUsed   Int?
+
+  // Resources
+  recommendedResources Json?
+
+  // Timestamp
+  gradedAt        DateTime @default(now())
+}
+
+// Enums for Assignment System
+enum AssignmentSubmissionType {
+  text
+  file
+  mixed
+}
+
+enum AssignmentStatus {
+  pending
+  sent
+  submitted
+  graded
+  expired
+}
+
+enum AssignmentSubmissionStatus {
+  submitted
+  grading
+  graded
+  late
+}
+
 model UserProgress {
   id                     String   @id @default(auto()) @map("_id") @db.ObjectId
   
@@ -947,3 +1091,5 @@ model AnalyticsReport {
   @@index([reportType])
   @@index([reportDate])
 }
+
+
