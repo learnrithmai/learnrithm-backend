@@ -25,6 +25,7 @@ import courseRouter from "./course";
 import cronRouter from "./cron";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
+import assignmentRouter from "./assignments";
 
 const router = Router();
 
@@ -51,6 +52,7 @@ router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);
 router.use("/quiz", quizRouter);
 router.use("/course", courseRouter);
+router.use("/assignments", frontendSessionAuth, assignmentRouter);
 router.use("/cron", cronRouter);
 router.use("/admin/notifications", notificationRouter);
 router.use("/admin", adminRouter);

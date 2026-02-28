@@ -37,6 +37,7 @@ import { startReconciliationJob } from "./jobs/reconcile";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
+import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
 
 const app: Application = express();
 
@@ -174,6 +175,7 @@ async function startServer() {
     initParentSubscriptionReminderScheduler();
     initAnalyticsSystem();
     initPartnerServices();
+    initAssignmentReminderScheduler();
 
     // Initialize subscription reconciliation job
     startReconciliationJob();
