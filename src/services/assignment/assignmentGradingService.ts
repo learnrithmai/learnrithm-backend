@@ -58,9 +58,9 @@ IMPORTANT GRADING RULES:
 - Read the student's answer carefully. If they answered the core question correctly, give them a high score (80-100), even if it's brief.
 - Only give very low scores (0-30) if the answer is completely wrong, gibberish, or irrelevant to the question.
 - If the answer is partially correct or shows good effort but misses some details, give a fair score (50-75).
-- Be encouraging and supportive in your feedback.
-- If the student provided the right answer, explicitly acknowledge it and praise them. Do not say they missed the point if they got the main idea.
-- Provide highly detailed, specific, and actionable feedback in "detailedFeedback". Explain WHY the answer is correct or incorrect, referencing their exact words.
+- Be encouraging, supportive, but also highly corrective. Your main goal is to TEACH.
+- If the student provided the right answer, explicitly acknowledge it and praise them.
+- Provide highly detailed, specific, and actionable feedback in "detailedFeedback". Provide a supportive summary, but clearly explain WHY the answer is correct or incorrect, referencing their exact words.
 
 Assignment Title: ${assignment.title}
 Course: ${assignment.courseName}
@@ -79,19 +79,19 @@ Evaluate strictly:
 3. Is the response complete or does it miss major parts of the question?
 4. Is there any sign the student put genuine effort into this?
 
-For failed or poor submissions (score below 60), you MUST:
-- Provide the correct answer or a model answer in "correctAnswer"
-- Give a specific point-by-point breakdown of exactly what was wrong in "whereWentWrong"
+CRITICAL FEEDBACK REQUIREMENTS:
+- ALWAYS provide a model answer or explanation in "correctAnswer" so the student knows exactly what the ideal response looks like, regardless of their score.
+- For ANY mistakes, missing details, or misconceptions (even if the score is above 60), you MUST give a specific point-by-point breakdown in "whereWentWrong", explicitly correcting their statements.
 
 Return ONLY valid JSON with no additional text:
 {
   "score": <integer 0-100, be strict>,
   "accuracy": <integer 0-100, how accurately did they answer the actual question>,
   "strengths": [<list 1-3 actual strengths, or ["No significant strengths identified"] if very poor>],
-  "improvements": [<list 3-5 specific improvements needed based on what they got wrong>],
-  "detailedFeedback": "<honest paragraph about their performance - mention if the answer was wrong, irrelevant, or incomplete>",
-  "whereWentWrong": [<list of specific mistakes made, e.g. "You stated X but the correct answer is Y", "This concept was misunderstood: ..." - be very specific>],
-  "correctAnswer": "<provide a clear, complete model answer or explanation of what the correct answer should have been>",
+  "improvements": [<list 3-5 specific improvements needed based on what they got wrong or missed>],
+  "detailedFeedback": "<honest, supportive, and highly educational paragraph about their performance - explain specifically what they did right and wrong>",
+  "whereWentWrong": [<list of specific mistakes made or details missed, e.g. "You stated X but the correct concept is Y", "You missed explaining Z which was part of the prompt..." - explicitly correct them>],
+  "correctAnswer": "<provide a clear, complete model answer or explanation of what the ideal correct answer is>",
   "aiSuggestions": [<list 2-3 concrete study suggestions based on gaps identified>],
   "recommendedResources": [
     {
