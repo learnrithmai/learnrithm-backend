@@ -8,6 +8,7 @@
 import { Router, Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { sendEmail } from "@/utils/emailUtils";
+import { getAssignmentsNeedingReminder, processReminderBatch, processAllReminders } from "@/services/scheduler/assignmentReminderService";
 
 const router = Router();
 
@@ -65,6 +66,36 @@ router.get("/cleanup-conversations", cronAuth, async (_req: Request, res: Respon
       message: error instanceof Error ? error.message : "Unknown error",
     });
   }
+});
+
+/** GET /cron/assignment-reminders/test-count - Get count of assignments needing reminders */
+router.get("/assignment-reminders/test-count", cronAuth, async (_req: Request, res: Response) => {
+  const threeDayCount = (await getAssignmentsNeedingReminder(3)).length;
+  const oneDayCount = (await getAssignmentsNeedingReminder(1)).length;
+  const dueDayCount = (await getAssignmentsNeedingReminder(0)).length;
+
+  res.json({
+    success: true,
+    threeDayCount,
+    oneDayCount,
+    dueDayCount,
+    total: threeDayCount + oneDayCount + dueDayCount
+  });
+});
+
+/** POST /cron/assignment-reminders/process - Process one batch of reminders */
+router.post("/assignment-reminders/process", cronAuth, async (_req: Request, res: Response) => {
+  const threeDayCount = await processReminderBatch(3);
+  const oneDayCount = await processReminderBatch(1);
+  const dueDayCount = await processReminderBatch(0);
+
+  res.json({
+    success: true,
+    threeDayCount,
+    oneDayCount,
+    dueDayCount,
+    total: threeDayCount + oneDayCount + dueDayCount
+  });
 });
 
 export default router;

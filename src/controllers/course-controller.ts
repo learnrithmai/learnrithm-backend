@@ -3,6 +3,9 @@ import prisma from "@/config/db/prisma";
 import { z } from "zod";
 import { v4 as uuidv4 } from "uuid";
 import { sendEmail } from "@/utils/emailUtils";
+import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
+import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
+import logger from "@/utils/chalkLogger";
 
 // ─── Zod Schemas ──────────────────────────────────────────
 
@@ -42,7 +45,11 @@ const ProgressSchema = z.object({
 
 const SubtopicCompleteSchema = z.object({
   subtopic: z.string().min(1),
-  topics: z.string().optional().default(""),
+  topics: z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .default("")
+    .transform((val) => (typeof val === "string" ? val : JSON.stringify(val))),
 });
 
 const CertificateClaimSchema = z.object({
@@ -51,6 +58,116 @@ const CertificateClaimSchema = z.object({
 });
 
 // ─── Helpers ──────────────────────────────────────────────
+
+/**
+ * Resolves a subtopic identifier (either a title or an index-based ID like "calc-0-sub-1")
+ * into human-readable title and theory content from course metadata.
+ */
+function resolveSubtopicData(course: any, subtopicIdentifier: string): { title: string; theory: string } | null {
+  try {
+    let sourceData = course.content || course.metadata;
+    if (!sourceData) {
+      logger.warn(`No content or metadata found for course ${course.id}`);
+      return null;
+    }
+
+    // Usually stored as stringified JSON in `content` field
+    if (typeof sourceData === "string") {
+      try {
+        sourceData = JSON.parse(sourceData);
+      } catch {
+        logger.error(`Failed to parse course content string for course ${course.id}`);
+        return null;
+      }
+    }
+
+    if (typeof sourceData !== "object") {
+      logger.warn(`Data for course ${course.id} is not an object/JSON.`);
+      return null;
+    }
+
+    let topics: any[] | undefined;
+
+    // Direct Array check: if the data IS the topics array itself
+    if (Array.isArray(sourceData)) {
+      topics = sourceData;
+      logger.info("Course data recognized as a direct array of topics.");
+    } else {
+      const keys = Object.keys(sourceData);
+      logger.info(`Course data format: ${typeof sourceData}, Keys: ${keys.join(", ")}`);
+
+      if (course.mainTopic) {
+        topics = sourceData[course.mainTopic.toLowerCase()] || sourceData[course.mainTopic];
+      }
+      if (!topics) {
+        topics = Object.values(sourceData).find(val => Array.isArray(val)) as any[];
+      }
+    }
+
+    if (!Array.isArray(topics) || topics.length === 0) {
+      logger.warn(`Could not find topics array in data for course ${course.id}`);
+      return null;
+    }
+
+    logger.info(`Searching for "${subtopicIdentifier}" against ${topics.length} topics`);
+
+    // 1. Try fuzzy name match (ID might contain parts of the title)
+    const slugPart = subtopicIdentifier.toLowerCase().replace(/-/g, ' ');
+    for (const topic of topics) {
+      if (topic.subtopics && Array.isArray(topic.subtopics)) {
+        for (const s of topic.subtopics) {
+          const subTitle = (s.title || "").toLowerCase();
+          if (subTitle && (subTitle === slugPart || slugPart.includes(subTitle) || subTitle.includes(slugPart))) {
+            logger.info(`Resolved by FUZZY NAME: "${subtopicIdentifier}" -> "${s.title}"`);
+            return { title: s.title, theory: s.theory };
+          }
+        }
+      }
+    }
+
+    // 2. Try index-based lookup
+    const match = subtopicIdentifier.match(/.+-(\d+)-sub-(\d+)$/);
+    if (match) {
+      const topicIdx = parseInt(match[1], 10);
+      const subtopicIdx = parseInt(match[2], 10);
+
+      // Try multiple index variations (0-based, 1-based, and Order-based)
+      const attempts = [
+        { t: topicIdx, s: subtopicIdx },      // 0-indexed
+        { t: topicIdx - 1, s: subtopicIdx },  // Topic is 1-indexed
+        { t: topicIdx, s: subtopicIdx - 1 },  // Subtopic is 1-indexed
+        { t: topicIdx - 1, s: subtopicIdx - 1 }, // Both are 1-indexed
+      ];
+
+      for (const att of attempts) {
+        const topic = topics[att.t];
+        if (topic && topic.subtopics && Array.isArray(topic.subtopics)) {
+          const found = topic.subtopics[att.s];
+          if (found) {
+            logger.info(`Resolved by INDEX ATTEMPT (t:${att.t}, s:${att.s}): "${subtopicIdentifier}" -> "${found.title}"`);
+            return { title: found.title, theory: found.theory };
+          }
+        }
+      }
+
+      // Check "order" field instead of array index
+      const orderTopic = topics.find(t => t.order === topicIdx || t.order === topicIdx + 1);
+      if (orderTopic && orderTopic.subtopics) {
+        const found = orderTopic.subtopics[subtopicIdx] || orderTopic.subtopics[subtopicIdx - 1];
+        if (found) {
+          logger.info(`Resolved by ORDER/INDEX: "${subtopicIdentifier}" -> "${found.title}"`);
+          return { title: found.title, theory: found.theory };
+        }
+      }
+    }
+
+    logger.warn(`FAILED to resolve subtopic data for "${subtopicIdentifier}" in course ${course.id}`);
+    return null;
+  } catch (err) {
+    logger.error(`Error resolving subtopic data: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
 
 async function executeWithRetry<T>(fn: () => Promise<T>, maxRetries = 3, delay = 100): Promise<T> {
   let lastError: unknown;
@@ -306,10 +423,21 @@ export const completeSubtopic = async (req: Request, res: Response) => {
     });
     const newProgress = Math.min(Math.round((completedCount / selectedSubtopics.length) * 100), 100);
     const isComplete = newProgress >= 100;
+
     await prisma.course.update({
       where: { id },
       data: { progress: newProgress, completed: isComplete },
     });
+
+    // Trigger assignment for this subtopic specifically (fire-and-forget)
+    triggerAssignmentGeneration(id, user, course, { subtopic, subtopicContent: topics });
+
+    // NEW: If course reached 100%, trigger completion events (certificate only now)
+    if (isComplete) {
+      ensureCourseCompletionEvents(id, user, course).catch(err => {
+        logger.error(`Error in auto-completion events for course ${id}: ${err.message}`);
+      });
+    }
   }
 
   res.json({ success: true, message: "Subtopic completed", completion });
@@ -324,36 +452,45 @@ export const completeCourse = async (req: Request, res: Response) => {
   if (!course) return res.status(404).json({ success: false, message: "Course not found" });
   if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
 
-  // Idempotent — if already completed, return early
-  if (course.completed) {
-    const existingCert = await prisma.certificate.findFirst({
-      where: { courseId: id, userId: user.id },
-    });
-    return res.json({
-      success: true,
-      message: "Course already completed",
-      certificateId: existingCert?.id,
-      verifyUrl: existingCert ? `/certificates/verify?id=${existingCert.certificateUUID || existingCert.id}` : null,
-    });
-  }
-
-  // Complete course and create certificate in a transaction
-  const result = await prisma.$transaction(async (tx) => {
-    const updatedCourse = await tx.course.update({
+  // Mark course as complete if not already
+  if (!course.completed) {
+    await prisma.course.update({
       where: { id },
       data: { completed: true, progress: 100 },
     });
+  }
 
+  // Ensure certificate and assignment are generated
+  const certificate = await ensureCourseCompletionEvents(id, user, course);
+
+  res.json({
+    success: true,
+    message: "Course completed successfully",
+    certificateId: certificate.id,
+    verifyUrl: `/certificates/verify?id=${certificate.certificateUUID || certificate.id}`,
+  });
+};
+
+/**
+ * Ensures that a certificate and an assignment exist for a completed course.
+ * This is called from both completeCourse and completeSubtopic.
+ */
+const ensureCourseCompletionEvents = async (
+  id: string,
+  user: { id: string; email: string; name?: string },
+  course: any
+) => {
+  // 1. Ensure certificate exists
+  let certificate = await prisma.certificate.findFirst({
+    where: { courseId: id, userId: user.id },
+  });
+
+  if (!certificate) {
     const certificateUUID = `LR-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
     const courseName = course.originalCourseName || course.mainTopic || course.title;
     const userName = user.name || user.email.split("@")[0];
 
-    // Check if certificate already exists
-    const existingCert = await tx.certificate.findFirst({
-      where: { courseId: id, userId: user.id },
-    });
-
-    const certificate = existingCert || (await tx.certificate.create({
+    certificate = await prisma.certificate.create({
       data: {
         certificateUUID,
         userId: user.id,
@@ -366,17 +503,118 @@ export const completeCourse = async (req: Request, res: Response) => {
         issueDate: new Date(),
         emailSent: false,
       },
-    }));
+    });
+    logger.info(`Certificate created for completed course ${id}`);
+  }
 
-    return { course: updatedCourse, certificate };
-  });
+  // 2. We no longer trigger a "whole course" assignment here
+  // because assignments are now generated per-subtopic.
 
-  res.json({
-    success: true,
-    message: "Course completed successfully",
-    certificateId: result.certificate.id,
-    verifyUrl: `/certificates/verify?id=${result.certificate.certificateUUID || result.certificate.id}`,
-  });
+  return certificate;
+};
+
+/**
+ * Helper to trigger assignment generation (fire-and-forget)
+ */
+const triggerAssignmentGeneration = (
+  id: string,
+  user: { id: string; email: string; name?: string },
+  course: any,
+  options: { subtopic?: string; subtopicContent?: string } = {}
+) => {
+  const { subtopic, subtopicContent } = options;
+  (async () => {
+    try {
+      // Fetch a fresh instance of the course specifically to guarantee `metadata` is loaded.
+      // Sometimes `findUnique` drops JSON columns or we pass a stale object.
+      const fullCourse = await prisma.course.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          title: true,
+          content: true,
+          mainTopic: true,
+          subtopic: true,
+          difficulty: true,
+          originalCourseName: true,
+          metadata: true
+        }
+      });
+
+      if (!fullCourse) return;
+
+      // Check for existing assignment for this specific subtopic (idempotency)
+      const existingAssignment = await prisma.assignment.findFirst({
+        where: {
+          courseId: id,
+          userId: user.id,
+          subtopicName: subtopic || null
+        }
+      });
+
+      if (existingAssignment) {
+        logger.info(`Assignment already exists for course ${id} ${subtopic ? `subtopic ${subtopic}` : 'full course'}, skipping creation.`);
+        return;
+      }
+
+      const courseName = fullCourse.originalCourseName || fullCourse.mainTopic || fullCourse.title;
+      const targetLabel = subtopic ? `subtopic "${subtopic}"` : "completed course";
+      logger.info(`Creating assignment for ${targetLabel} (${id})`);
+
+      // Resolve human-readable title and accurate theory from database metadata
+      let contentToUse = subtopicContent;
+      let displaySubtopicName = subtopic;
+
+      if (subtopic) {
+        const resolved = resolveSubtopicData(fullCourse, subtopic);
+        if (resolved) {
+          logger.info(`Resolved identifier "${subtopic}" to title "${resolved.title}"`);
+          displaySubtopicName = resolved.title;
+          contentToUse = resolved.theory;
+        }
+      }
+
+      // Generate AI assignment
+      const generated = await generateAssignment({
+        userId: user.id,
+        userEmail: user.email,
+        courseId: id,
+        courseName,
+        courseSubject: fullCourse.mainTopic || fullCourse.subtopic || "N/A",
+        courseContent: contentToUse || fullCourse.content || "",
+        courseDifficulty: fullCourse.difficulty || undefined,
+        subtopicName: displaySubtopicName
+      });
+
+      // Create assignment in database
+      const assignment = await createAssignment({
+        userId: user.id,
+        userEmail: user.email,
+        courseId: id,
+        courseName,
+        courseContent: contentToUse || course.content || "",
+        courseSubject: course.mainTopic || "N/A",
+        courseDifficulty: course.difficulty || undefined,
+        subtopicName: subtopic,
+        generated
+      });
+
+      // Send assignment email IMMEDIATELY
+      await sendAssignmentEmail({
+        userEmail: user.email,
+        userName: user.name || user.email.split('@')[0],
+        assignmentId: assignment.id,
+        assignmentTitle: assignment.title,
+        courseName: displaySubtopicName ? `${courseName} (${displaySubtopicName})` : courseName,
+        dueDate: assignment.dueDate,
+        submissionUrl: `${process.env.CLIENT_URL}/dashboard/assignments/${assignment.id}/submit`
+      });
+
+      logger.info(`Assignment created and emailed for ${targetLabel}`);
+    } catch (error) {
+      logger.error(`Failed to create assignment for course ${id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  })();
 };
 
 /** POST /courses/fix-completion-status — fix courses with 100% progress but not marked complete */
@@ -475,7 +713,7 @@ export const getSharedCourse = async (req: Request, res: Response) => {
   }
 
   // Increment view count (fire-and-forget)
-  prisma.course.update({ where: { id: currentTopic.id }, data: { viewCount: { increment: 1 } } }).catch(() => {});
+  prisma.course.update({ where: { id: currentTopic.id }, data: { viewCount: { increment: 1 } } }).catch(() => { });
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "https://learnrithm.com";
 
@@ -570,7 +808,7 @@ export const claimCertificate = async (req: Request, res: Response) => {
       from: "Peter from Learnrithm AI <noreply@learnrithm.com>",
       subject: `Your certificate for ${courseName}`,
       html: `<p>Hi ${dbUser.name || dbUser.email.split("@")[0]},</p><p>Your certificate for <strong>${courseName}</strong> is ready. Visit <a href="https://learnrithm.com/certificates/verify?id=${existing.certificateUUID || existing.id}">this link</a> to view and download it.</p>`,
-    }).catch(() => {});
+    }).catch(() => { });
 
     const verifyId = existing.certificateUUID || existing.id;
     return res.json({
@@ -608,8 +846,8 @@ export const claimCertificate = async (req: Request, res: Response) => {
     subject: `Your certificate for ${courseName}`,
     html: `<p>Hi ${userName},</p><p>Congratulations! Your certificate for <strong>${courseName}</strong> is ready. Visit <a href="https://learnrithm.com/certificates/verify?id=${certificateUUID}">this link</a> to view and download it.</p>`,
   })
-    .then(() => prisma.certificate.update({ where: { id: certificate.id }, data: { emailSent: true } }).catch(() => {}))
-    .catch(() => {});
+    .then(() => prisma.certificate.update({ where: { id: certificate.id }, data: { emailSent: true } }).catch(() => { }))
+    .catch(() => { });
 
   res.json({
     success: true,
@@ -646,7 +884,7 @@ export const verifyCertificate = async (req: Request, res: Response) => {
       prisma.certificate.update({
         where: { id: certificate.id },
         data: { userName, userEmail },
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 
