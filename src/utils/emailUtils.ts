@@ -390,7 +390,7 @@ const emailStyles = `
 `;
 
 // Helper function to create email template
-const createEmailTemplate = (content: string) => {
+export const createEmailTemplate = (content: string) => {
   let logoDataUrl = '';
 
   try {
