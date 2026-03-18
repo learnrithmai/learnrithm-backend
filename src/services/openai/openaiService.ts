@@ -190,6 +190,7 @@ class OpenAIService {
   constructor() {
     this.openai = new OpenAI({
       apiKey: openaiConfig.apiKey,
+      baseURL: openaiConfig.baseUrl,
     });
     this.model = openaiConfig.model;
   }

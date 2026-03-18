@@ -35,6 +35,7 @@ export const envSchema = z.object({
   // OpenAI configuration
   OPENAI_API_KEY: stringNonEmpty(),
   OPENAI_MODEL: z.string().optional(),
+  RESPAN_API_KEY: stringNonEmpty().optional(),
 
   // Brevo configuration
   BREVO_API_KEY: z.string().optional().describe('Brevo API key for email marketing integration'),
