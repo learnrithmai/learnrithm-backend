@@ -75,6 +75,9 @@ export class LangChainChatService {
     const modelConfig: Record<string, unknown> = {
       modelName,
       openAIApiKey: openaiConfig.apiKey,
+      configuration: {
+        baseURL: openaiConfig.baseUrl,
+      },
       streaming: true,
       maxRetries: 2,
     };
