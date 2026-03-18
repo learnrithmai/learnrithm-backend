@@ -5,5 +5,5 @@ export const openaiConfig = {
   model: ENV.OPENAI_MODEL || "gpt-4o-mini",
   temperature: 0.7,
   maxTokens: 4096,
-  baseUrl: "https://api.respan.ai/api/",
+  baseUrl: ENV.OPENAI_BASE_URL || (ENV.RESPAN_API_KEY ? "https://api.respan.ai/api/" : undefined),
 };
