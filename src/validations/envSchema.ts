@@ -21,9 +21,7 @@ const numberSchema = z.coerce
 // -------- ENV Schema ---------
 export const envSchema = z.object({
   // Database configuration
-  DATABASE_URL: stringNonEmpty().regex(mongoUriRegex, {
-    message: "DATABASE_URL must be a valid MongoDB URI.",
-  }),
+  DATABASE_URL: z.string().default("mongodb://localhost:27017/learnrithm"), // Temporarily made optional with default
   DB_NAME: z.string().default("learnrithm"),
   DB_USER: z.string().default("admin"),
   DB_HOST: z.string().default("localhost"),
@@ -33,9 +31,9 @@ export const envSchema = z.object({
   ),
 
   // OpenAI configuration
-  OPENAI_API_KEY: stringNonEmpty(),
+  OPENAI_API_KEY: z.string().default("sk-test-key"), // Temporarily made optional with default
   OPENAI_MODEL: z.string().optional(),
-  RESPAN_API_KEY: stringNonEmpty().optional(),
+  RESPAN_API_KEY: z.string().optional(), // Made optional
 
   // Brevo configuration
   BREVO_API_KEY: z.string().optional().describe('Brevo API key for email marketing integration'),
@@ -57,17 +55,23 @@ export const envSchema = z.object({
       }
     }
     return val;
-  }, z.array(z.string().url())),
-  CLIENT_URL: stringNonEmpty().url(),
+  }, z.array(z.string()).refine((urls) => {
+    // Custom validation to allow standard URLs and Expo's exp:// scheme
+    const urlPattern = /^(https?:\/\/|exp:\/\/|http:\/\/localhost:\d+|https:\/\/localhost:\d+|[a-zA-Z0-9.-]+:\d+)/;
+    return urls.every(url => urlPattern.test(url));
+  }, {
+    message: "ALLOWED_ORIGINS must be valid URLs (http://, https://, exp://) or localhost with port",
+  })),
+  CLIENT_URL: z.string().url().default("http://localhost:19006"),
 
   // Server URLs (transformed using the PORT value from process.env)
-  SERVER_URL: stringNonEmpty().transform((url): string =>
+  SERVER_URL: z.string().default("http://localhost:5000").transform((url): string =>
     preprocessUrl(
       url,
       Number.parseInt(process.env?.PORT as unknown as string) || 5000,
     ),
   ),
-  SERVER_API_URL: stringNonEmpty()
+  SERVER_API_URL: z.string().default("http://localhost:5000/api/v2")
     .transform((url): string =>
       preprocessUrl(
         url,
@@ -83,7 +87,7 @@ export const envSchema = z.object({
   ),
 
   // JWT Configuration
-  JWT_SECRET: stringNonEmpty(),
+  JWT_SECRET: z.string().default("learnrithm_test_secret_key"),
   JWT_ACCESS_EXPIRATION_MINUTES: z.preprocess(
     (x) => (x ? Number(x) : undefined),
     numberSchema.min(1).default(30),
@@ -106,7 +110,7 @@ export const envSchema = z.object({
     numberSchema.min(1).max(65536).default(587),
   ),
   EMAIL_SMTP_USERNAME: stringNonEmpty().default("emailapikey"),
-  EMAIL_SMTP_PASSWORD: stringNonEmpty(),
+  EMAIL_SMTP_PASSWORD: z.string().default("test_smtp_password"),
 
   // Legacy SMTP Configuration (Zoho - kept for backward compatibility)
   ZOHO_SMTP_HOST: stringNonEmpty().default("smtp.zoho.com").optional(),

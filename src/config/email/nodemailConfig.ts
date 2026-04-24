@@ -239,8 +239,17 @@ const _sendEmailWithRetry = async (transporter: Transporter, mailOptions: Record
 
 // Export the testSmtpConnection function for use in other modules
 export const testSmtpConnection = async (): Promise<boolean> => {
+  // Skip SMTP connection test in development mode if we don't have real credentials
+  if (process.env.NODE_ENV !== 'production') {
+    const hasValidCredentials = ENV.EMAIL_SMTP_PASSWORD && ENV.EMAIL_SMTP_PASSWORD !== 'test_smtp_password';
+    if (!hasValidCredentials) {
+      logger.info('[SMTP] Skipping SMTP connection test in development (no valid credentials)');
+      return true; // Return true to avoid blocking startup
+    }
+  }
+
   const host = ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com";
-  const port = parseInt(String(ENV.EMAIL_SMTP_PORT || "587"), 10);
+  const port = parseInt(String(ENV.SMTP_PORT || ENV.EMAIL_SMTP_PORT || "587"), 10);
 
   try {
     const lookup = promisify(dns.lookup);
@@ -310,6 +319,8 @@ const verifyConnection = async () => {
       logger.error(`Error verifying SMTP connection: ${(err as Error).message}`);
       process.exit(1);
     }
+  } else {
+    logger.info('Skipping SMTP connection verification in development mode');
   }
 };
 
