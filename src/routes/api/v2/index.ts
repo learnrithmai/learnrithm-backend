@@ -9,6 +9,7 @@ import { Router } from "express";
 import swaggerJsdoc from "swagger-jsdoc";
 import swaggerUi from "swagger-ui-express";
 import authRouter from "./auth";
+import oauthRouter from "./oauth";
 import user from "./user";
 import testRouter from "./test";
 import notificationRouter from "./notification";
@@ -42,6 +43,7 @@ if (isDev) {
 
 //*  --------- Public routes ---------------
 router.use("/auth", authRouter);
+router.use("/oauth", oauthRouter);
 router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhooks
 
 //* ---------- Protected routes ------------

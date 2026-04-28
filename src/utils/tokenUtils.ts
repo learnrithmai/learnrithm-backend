@@ -304,3 +304,37 @@ export const generateVerifyEmailToken = async (user: User): Promise<string> => {
   );
   return verifyEmailToken;
 };
+
+/**
+ * Generate Apple OAuth client secret from private key.
+ * Apple requires a JWT client secret generated from your private key.
+ * @returns The generated Apple client secret JWT.
+ */
+export const generateAppleClientSecret = (): string => {
+  const privateKey = process.env.APPLE_PRIVATE_KEY;
+  const keyId = process.env.APPLE_KEY_ID;
+  const teamId = process.env.APPLE_TEAM_ID;
+  const clientId = process.env.APPLE_CLIENT_ID;
+
+  if (!privateKey || !keyId || !teamId || !clientId) {
+    throw new Error("Missing Apple OAuth configuration");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const expiration = now + 15777000; // Token expires in 6 months (approx 180 days)
+
+  const payload = {
+    iss: teamId,
+    iat: now,
+    exp: expiration,
+    aud: "https://appleid.apple.com",
+    sub: clientId,
+  };
+
+  const header = {
+    alg: "ES256",
+    kid: keyId,
+  };
+
+  return jwt.sign(payload, privateKey, { algorithm: "ES256", header });
+};
