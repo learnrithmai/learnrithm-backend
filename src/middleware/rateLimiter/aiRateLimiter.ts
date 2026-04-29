@@ -17,9 +17,18 @@ import logger from "../../utils/chalkLogger";
 // Tier configuration
 // ---------------------------------------------------------------------------
 
+// Development mode: much more permissive limits for testing
+const isDevelopment = process.env.NODE_ENV === 'development';
+
 const TIERS = {
-  free: { points: 20, duration: 3600 }, // 20 calls per hour
-  premium: { points: 100, duration: 3600 }, // 100 calls per hour
+  free: {
+    points: isDevelopment ? 1000 : 20, // 1000 calls per hour in dev, 20 in prod
+    duration: 3600
+  },
+  premium: {
+    points: isDevelopment ? 2000 : 100, // 2000 calls per hour in dev, 100 in prod
+    duration: 3600
+  }
 } as const;
 
 // Separate limiters per tier to avoid key collisions
