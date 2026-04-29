@@ -7,7 +7,7 @@ import express, { Application, Request, Response } from "express";
 import passport from "passport";
 import { swaggerOptions } from "./config/swagger-docs/swaggerConfig";
 import swaggerUi from "swagger-ui-express";
-import swaggerJSDoc from "swagger-jsdoc";
+import swaggerJsDoc from "swagger-jsdoc";
 import helmet from "helmet";
 import cors from "cors";
 import morgan from "morgan";
@@ -48,7 +48,7 @@ app.set("trust proxy", true);
 app.use(helmet(helmetOptions));
 
 // Generate Swagger specification from your config
-const swaggerSpec = swaggerJSDoc(swaggerOptions);
+const swaggerSpec = swaggerJsDoc(swaggerOptions);
 
 // Mount Swagger UI at /api-docs
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
@@ -99,44 +99,12 @@ app.use((req: Request, res: Response, next) => {
   next();
 });
 
-// Default route - redirect to frontend app
-app.get("/", (req: Request, res: Response) => {
-  res.redirect(301, "https://app.learnrithm.com");
-});
-
-// Status endpoint for health checks
-app.get("/status", (req: Request, res: Response) => {
-  res.json({
-    status: "online",
-    timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV || "unknown",
-  });
-});
-
-// Health endpoint (alias for status)
-app.get("/health", (req: Request, res: Response) => {
-  res.json({
-    status: "healthy",
-    timestamp: new Date().toISOString(),
-    environment: process.env.NODE_ENV || "unknown",
-    services: {
-      database: "connected", // MongoDB is connected if we reach this
-    }
-  });
-});
-
 // API routes
 app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/v2/payment/paystack", paystackRoutes); // Direct mount for Paystack webhooks (bypasses auth)
 app.use("/api/v2", apiV2Routes);
 
-// Catch-all: redirect any unmatched routes to the frontend app
-app.use((req: Request, res: Response) => {
-  logger.warning("Redirect", `Unmatched route: ${req.method} ${req.url} â†’ app.learnrithm.com`);
-  res.redirect(301, "https://app.learnrithm.com");
-});
-
-// Global error handling
+// Global error handling (must be after all routes)
 app.use(errorHandler);
 
 async function startServer() {
@@ -158,7 +126,7 @@ async function startServer() {
     logger.system("Environment", process.env.NODE_ENV || 'development');
     logger.system("Port", port.toString());
 
-    // Start the server
+    // Start server
     const server = app.listen(port, '0.0.0.0', () => {
       logger.success("Server Started", `Express server listening on port ${port}`);
       logger.server("Server Ready", "All systems operational âœ…");
@@ -169,7 +137,7 @@ async function startServer() {
       console.error(`[SERVER] Server error:`, error);
     });
 
-    // Initialize the email schedulers
+    // Initialize email schedulers
     initInactiveUserEmailScheduler();
     initSubscriptionFollowUpScheduler();
     initParentSubscriptionReminderScheduler();
@@ -180,10 +148,10 @@ async function startServer() {
     // Initialize subscription reconciliation job
     startReconciliationJob();
   } catch (error) {
-    logger.error("Failed to connect to the database", error as string);
+    logger.error("Failed to connect to database", error as string);
     process.exit(1);
   }
-}
+})();
 
 (async () => {
   await startServer();
