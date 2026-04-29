@@ -153,4 +153,4 @@ async function startServer() {
   }
 	}
 
-	await startServer();
+void startServer();
