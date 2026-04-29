@@ -111,14 +111,17 @@ export const getJobStatus = async (
   const { jobId } = req.params;
   const userId = getUserId(req);
 
+  logger.info("JobManager", `Job status requested: ${jobId} by user ${userId.substring(0, 8)}...`);
+
   const job = jobManager.getJob(jobId, userId);
 
   if (!job) {
+    logger.warn("JobManager", `Job not found: ${jobId} for user ${userId.substring(0, 8)}...`);
     res.status(404).json({ error: "Job not found" });
     return;
   }
 
-  res.json({
+  const responseData = {
     jobId: job.jobId,
     status: job.status,
     progress: job.progress,
@@ -126,7 +129,10 @@ export const getJobStatus = async (
     error: job.status === "failed" ? job.error : undefined,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
-  });
+  };
+
+  logger.debug("JobManager", `Job ${jobId} status: ${job.status}, progress: ${job.progress.percentage}%`);
+  res.json(responseData);
 };
 
 // ---------------------------------------------------------------------------
