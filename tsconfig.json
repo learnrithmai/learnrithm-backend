@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "baseUrl": "src",
+    "ignoreDeprecations": "6.0",
     "typeRoots": ["./node_modules/@types", "./src/@types"],
     "target": "ESNext",
     "module": "Node16",
