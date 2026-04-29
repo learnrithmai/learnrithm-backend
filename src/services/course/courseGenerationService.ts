@@ -99,6 +99,8 @@ export async function runCourseGeneration(
   const chunkCount = Math.ceil(totalTopics / CHUNK_SIZE);
   const totalSteps = 1 + chunkCount + 1 + 1;
 
+  logger.info("CourseGeneration", `Starting job ${jobId}: course="${course}", totalTopics=${totalTopics}, isDocumentBased=${isDocumentBased}`);
+
   try {
     // ---- Step 1: Validate & Prepare ----
     jobManager.updateProgress(jobId, {
@@ -152,8 +154,9 @@ export async function runCourseGeneration(
     }
 
     if (allTopics.length === 0) {
-      jobManager.failJob(jobId, "All topic generation attempts failed");
-      return;
+      // Fallback: Generate default topics if AI generation fails
+      logger.warn("CourseGeneration", "All topic generation attempts failed, using fallback structure");
+      allTopics = generateFallbackTopics(course || "Course", totalTopics);
     }
 
     // ---- Merge & Re-index ----
@@ -228,6 +231,8 @@ async function generateTopicsParallel(
 
   const contextBlock = contextLines.join("\n");
 
+  logger.info("CourseGeneration", `Starting parallel generation of ${chunks.length} chunks for ${totalTopics} total topics`);
+
   // Fire all chunks in parallel
   const results = await Promise.allSettled(
     chunks.map(async (chunk, i) => {
@@ -237,23 +242,58 @@ async function generateTopicsParallel(
         chunk.startIndex + 1,
       );
 
+      logger.debug("CourseGeneration", `Chunk ${i}: Generating ${chunk.count} topics starting at order ${chunk.startIndex + 1}`);
+
       const startTime = Date.now();
-      const result = await openaiService.chatCompletion(
-        [
+      let result: Awaited<ReturnType<typeof openaiService.chatCompletion>>;
+
+      try {
+        result = await openaiService.chatCompletion(
+          [
+            {
+              role: "system",
+              content:
+                "You are an expert curriculum designer. Generate structured course topics. " +
+                "IMPORTANT: Return ONLY raw JSON without any markdown formatting, backticks, or code blocks. " +
+                "Start directly with { and end with }.",
+            },
+            { role: "user", content: prompt },
+          ],
           {
-            role: "system",
-            content:
-              "You are an expert curriculum designer. Generate structured course topics with statistical metadata. Return valid JSON only.",
+            responseFormat: "json",
+            maxTokens: 4096,
+            timeoutMs: 90000 + chunk.count * 15000,
+            retries: 1,
           },
-          { role: "user", content: prompt },
-        ],
-        {
-          responseFormat: "json",
-          maxTokens: 4096,
-          timeoutMs: 90000 + chunk.count * 15000,
-          retries: 1,
-        },
-      );
+        );
+      } catch (error) {
+        // Retry without responseFormat if it fails (some gateways don't support it)
+        logger.warn("CourseGeneration", `Chunk ${i}: JSON mode failed, retrying without JSON mode`);
+        result = await openaiService.chatCompletion(
+          [
+            {
+              role: "system",
+              content:
+                "You are an expert curriculum designer. Generate structured course topics. " +
+                "IMPORTANT: Return ONLY raw JSON without any markdown formatting, backticks, or code blocks. " +
+                "Start directly with { and end with }.",
+            },
+            { role: "user", content: prompt },
+          ],
+          {
+            maxTokens: 4096,
+            timeoutMs: 90000 + chunk.count * 15000,
+            retries: 1,
+          },
+        );
+      }
+
+      if (!result?.content) {
+        logger.error("CourseGeneration", `Chunk ${i}: Empty response from OpenAI`);
+        throw new Error("Empty response from OpenAI");
+      }
+
+      logger.debug("CourseGeneration", `Chunk ${i}: OpenAI response received (${result.content.length} chars)`);
 
       // Track cost
       await costTracker.track({
@@ -278,10 +318,25 @@ async function generateTopicsParallel(
 
   // Merge successful results
   const allTopics: GeneratedTopic[] = [];
-  for (const r of results) {
-    if (r.status === "fulfilled" && r.value.length > 0) {
-      allTopics.push(...r.value);
+  const failedChunks: number[] = [];
+  const emptyChunks: number[] = [];
+
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    if (r.status === "fulfilled") {
+      if (r.value.length > 0) {
+        allTopics.push(...r.value);
+      } else {
+        emptyChunks.push(i);
+      }
+    } else {
+      failedChunks.push(i);
+      logger.error("CourseGeneration", `Chunk ${i} failed: ${r.reason}`);
     }
+  }
+
+  if (failedChunks.length > 0 || emptyChunks.length > 0) {
+    logger.warn("CourseGeneration", `Chunk summary: ${failedChunks.length} failed, ${emptyChunks.length} empty, ${chunks.length - failedChunks.length - emptyChunks.length} successful`);
   }
 
   return allTopics;
@@ -327,22 +382,55 @@ Return JSON:
 }`;
 
   const startTime = Date.now();
-  const result = await openaiService.chatCompletion(
-    [
+  let result: Awaited<ReturnType<typeof openaiService.chatCompletion>>;
+
+  try {
+    result = await openaiService.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert curriculum designer. Analyze documents and create structured courses. " +
+            "IMPORTANT: Return ONLY raw JSON without any markdown formatting, backticks, or code blocks. " +
+            "Start directly with { and end with }.",
+        },
+        { role: "user", content: prompt },
+      ],
       {
-        role: "system",
-        content:
-          "You are an expert curriculum designer. Analyze documents and create structured courses. Return valid JSON only.",
+        responseFormat: "json",
+        maxTokens: 4096,
+        timeoutMs: Math.min(30000 + topicCount * 5000, 90000),
+        retries: 1,
       },
-      { role: "user", content: prompt },
-    ],
-    {
-      responseFormat: "json",
-      maxTokens: 4096,
-      timeoutMs: Math.min(30000 + topicCount * 5000, 90000),
-      retries: 1,
-    },
-  );
+    );
+  } catch (error) {
+    // Retry without responseFormat if it fails
+    logger.warn("CourseGeneration", `Document generation: JSON mode failed, retrying without JSON mode`);
+    result = await openaiService.chatCompletion(
+      [
+        {
+          role: "system",
+          content:
+            "You are an expert curriculum designer. Analyze documents and create structured courses. " +
+            "IMPORTANT: Return ONLY raw JSON without any markdown formatting, backticks, or code blocks. " +
+            "Start directly with { and end with }.",
+        },
+        { role: "user", content: prompt },
+      ],
+      {
+        maxTokens: 4096,
+        timeoutMs: Math.min(30000 + topicCount * 5000, 90000),
+        retries: 1,
+      },
+    );
+  }
+
+  if (!result?.content) {
+    logger.error("CourseGeneration", `Document generation: Empty response from OpenAI`);
+    throw new Error("Empty response from OpenAI");
+  }
+
+  logger.debug("CourseGeneration", `Document-based generation: OpenAI response received (${result.content.length} chars)`);
 
   await costTracker.track({
     userId,
@@ -359,12 +447,95 @@ Return JSON:
     percentage: 75,
   });
 
-  return parseTopicsFromResponse(result.content, 0);
+  const topics = parseTopicsFromResponse(result.content, 0);
+  logger.info("CourseGeneration", `Document-based generation complete: ${topics.length} topics generated`);
+  return topics;
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * Generate fallback topics when AI generation fails.
+ * This ensures users can still proceed with course creation.
+ */
+function generateFallbackTopics(
+  courseName: string,
+  topicCount: number,
+): GeneratedTopic[] {
+  logger.info("CourseGeneration", `Generating ${topicCount} fallback topics for ${courseName}`);
+
+  const topicTemplates = [
+    {
+      title: "Introduction",
+      subtopics: [
+        { title: "Overview", theory: "", youtube: "", image: "", done: false },
+        { title: "Key Concepts", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+    {
+      title: "Fundamentals",
+      subtopics: [
+        { title: "Core Principles", theory: "", youtube: "", image: "", done: false },
+        { title: "Basic Techniques", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+    {
+      title: "Intermediate Topics",
+      subtopics: [
+        { title: "Advanced Concepts", theory: "", youtube: "", image: "", done: false },
+        { title: "Practical Applications", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+    {
+      title: "Advanced Topics",
+      subtopics: [
+        { title: "Complex Problems", theory: "", youtube: "", image: "", done: false },
+        { title: "Real-world Scenarios", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+    {
+      title: "Practice & Assessment",
+      subtopics: [
+        { title: "Exercises", theory: "", youtube: "", image: "", done: false },
+        { title: "Review", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+    {
+      title: "Projects & Applications",
+      subtopics: [
+        { title: "Hands-on Project", theory: "", youtube: "", image: "", done: false },
+        { title: "Case Studies", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+    {
+      title: "Advanced Techniques",
+      subtopics: [
+        { title: "Expert Methods", theory: "", youtube: "", image: "", done: false },
+        { title: "Optimization", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+    {
+      title: "Special Topics",
+      subtopics: [
+        { title: "Specialized Areas", theory: "", youtube: "", image: "", done: false },
+        { title: "Current Trends", theory: "", youtube: "", image: "", done: false },
+      ],
+    },
+  ];
+
+  const topics: GeneratedTopic[] = [];
+  for (let i = 0; i < Math.min(topicCount, topicTemplates.length); i++) {
+    topics.push({
+      ...topicTemplates[i],
+      order: i + 1,
+      learning_objectives: [`Understand ${topicTemplates[i].title.toLowerCase()} of ${courseName}`],
+    });
+  }
+
+  return topics;
+}
 
 function buildChunkPrompt(
   context: string,
@@ -381,7 +552,9 @@ Each topic must have:
 - order (starting at ${startOrder})
 - learning_objectives (array of 2-3 strings)
 
-Return JSON:
+CRITICAL: Your response must be ONLY a valid JSON object. Do not include any explanations, text, or markdown formatting. The response should start with { and end with }.
+
+Response format:
 {
   "topics": [
     {
@@ -399,15 +572,27 @@ function parseTopicsFromResponse(
   startIndex: number,
 ): GeneratedTopic[] {
   try {
-    const parsed = JSON.parse(content);
+    // Handle markdown-wrapped JSON (```json ... ```)
+    let cleanedContent = content.trim();
+    if (cleanedContent.startsWith('```')) {
+      cleanedContent = cleanedContent.replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '');
+    }
+
+    const parsed = JSON.parse(cleanedContent);
     const topics: GeneratedTopic[] = [];
 
     const raw = parsed.topics || parsed.data || [];
-    if (!Array.isArray(raw)) return [];
+    if (!Array.isArray(raw)) {
+      logger.error("CourseGeneration", `Expected array, got ${typeof raw}. Keys: ${Object.keys(parsed).join(', ')}. Content preview: ${content.substring(0, 200)}`);
+      return [];
+    }
 
     for (let i = 0; i < raw.length; i++) {
       const topic = raw[i];
-      if (!topic.title) continue;
+      if (!topic.title) {
+        logger.warn("CourseGeneration", `Topic at index ${i} missing title. Keys: ${Object.keys(topic).join(', ')}`);
+        continue;
+      }
 
       // Ensure subtopics have required shape
       const subtopics = Array.isArray(topic.subtopics)
@@ -434,9 +619,11 @@ function parseTopicsFromResponse(
       });
     }
 
+    logger.info("CourseGeneration", `Parsed ${topics.length} topics from response (startIndex: ${startIndex})`);
     return topics;
-  } catch {
-    logger.error("CourseGeneration", "Failed to parse OpenAI response as JSON");
+  } catch (err) {
+    logger.error("CourseGeneration", `Failed to parse OpenAI response as JSON: ${err instanceof Error ? err.message : String(err)}`);
+    logger.error("CourseGeneration", `Response content (first 500 chars): ${content.substring(0, 500)}`);
     return [];
   }
 }
