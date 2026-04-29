@@ -151,8 +151,6 @@ async function startServer() {
     logger.error("Failed to connect to database", error as string);
     process.exit(1);
   }
-})();
+	}
 
-(async () => {
-  await startServer();
-})();
+	await startServer();
