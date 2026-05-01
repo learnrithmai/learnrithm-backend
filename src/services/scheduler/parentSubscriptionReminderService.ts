@@ -4,6 +4,7 @@ import { ENV } from "@/validations/envSchema";
 import { format, subDays } from "date-fns";
 import logger from "@/utils/chalkLogger";
 import { validateNotificationType } from "@/types/notification.types";
+import { schedule } from "node-cron";
 
 /**
  * Service to handle sending subscription reminder emails to parents after child hasn't subscribed for 2 days
@@ -107,28 +108,24 @@ export const sendParentSubscriptionReminders = async (): Promise<void> => {
 };
 
 // Function to start scheduler to run daily
-export const initParentSubscriptionReminderScheduler = (): NodeJS.Timeout | null => {
+export const initParentSubscriptionReminderScheduler = (): void => {
   // Only run in production environment
   if (ENV.NODE_ENV !== "production") {
     logger.info("Parent subscription reminder scheduler not started (not in production)");
-    return null;
+    return;
   }
 
   logger.info("Starting parent subscription reminder scheduler");
 
-  // Run immediately once
-  sendParentSubscriptionReminders()
-    .then(() => logger.info("Initial parent subscription reminder check completed"))
-    .catch(err => logger.error(`Initial parent subscription reminder check failed: ${err.message}`));
+  // Schedule to run daily at 9 AM
+  schedule('0 9 * * *', async () => {
+    logger.info("Running parent subscription reminder job");
+    await sendParentSubscriptionReminders()
+      .then(() => logger.info("Parent subscription reminder job completed"))
+      .catch(err => logger.error(`Parent subscription reminder job failed: ${err.message}`));
+  });
 
-  // Schedule to run once every 24 hours
-  const schedulerId = setInterval(async () => {
-    await sendParentSubscriptionReminders();
-  }, 24 * 60 * 60 * 1000); // 24 hours
-
-  logger.info("Parent subscription reminder scheduler started successfully");
-
-  return schedulerId;
+  logger.info("Parent subscription reminder scheduler scheduled to run daily at 9 AM");
 };
 
 export default {
