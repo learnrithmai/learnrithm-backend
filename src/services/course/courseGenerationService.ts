@@ -266,7 +266,7 @@ async function generateTopicsParallel(
             retries: 1,
           },
         );
-      } catch (error) {
+      } catch (_error) {
         // Retry without responseFormat if it fails (some gateways don't support it)
         logger.warn("CourseGeneration", `Chunk ${i}: JSON mode failed, retrying without JSON mode`);
         result = await openaiService.chatCompletion(
@@ -403,7 +403,7 @@ Return JSON:
         retries: 1,
       },
     );
-  } catch (error) {
+  } catch (_error) {
     // Retry without responseFormat if it fails
     logger.warn("CourseGeneration", `Document generation: JSON mode failed, retrying without JSON mode`);
     result = await openaiService.chatCompletion(

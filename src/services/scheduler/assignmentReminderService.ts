@@ -13,7 +13,6 @@ import { schedule } from "node-cron";
 import { subDays, startOfDay } from "date-fns";
 
 // Configuration
-const BATCH_SIZE = 50;
 const MIN_WAIT_BETWEEN_EMAILS_MS = 2000;
 const EMAIL_HOURS = [9, 10, 11, 12];
 
