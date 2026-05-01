@@ -1,18 +1,11 @@
 import prisma from "@/config/db/prisma";
-import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import log from "@/utils/chalkLogger";
-import { Prisma, AuthType } from "@prisma/client";
 import {
-  generateAccessToken,
   generateAuthTokens,
-  generateVerifyEmailToken,
   generateAppleClientSecret,
 } from "@/utils/tokenUtils";
 import { toUserInterface } from "@/utils/userUtils";
-import {
-  sendVerificationEmail as sendVerificationEmailUtil,
-} from "@/utils/emailUtils";
 import { createOrUpdateContact } from "@/services/brevoService";
 import { convertKitService } from "@/services/convertkit.service";
 import bcrypt from "bcryptjs";
@@ -60,7 +53,7 @@ export const getGoogleAuthUrl = asyncWrapper(
 export const handleGoogleCallback = asyncWrapper(
   async (req: Request, res: Response) => {
   try {
-    const { code, state } = req.query;
+    const { code } = req.query;
 
     if (!code) {
       return res.status(400).json({ error: 'Authorization code is required' });
@@ -86,7 +79,7 @@ export const handleGoogleCallback = asyncWrapper(
     const email = googleUser.email?.toLowerCase();
 
     // Check if user exists
-    let user = await prisma.user.findUnique({
+    const user = await prisma.user.findUnique({
       where: { email },
     });
 
@@ -199,7 +192,7 @@ export const getAppleAuthUrl = asyncWrapper(
 export const handleAppleCallback = asyncWrapper(
   async (req: Request, res: Response) => {
   try {
-    const { code, state, user: appleUser, name: appleName } = req.body;
+    const { code, name: appleName } = req.body;
 
     if (!code) {
       return res.status(400).json({ error: 'Authorization code is required' });
@@ -214,13 +207,13 @@ export const handleAppleCallback = asyncWrapper(
       grant_type: 'authorization_code',
     });
 
-    const { access_token, id_token, refresh_token } = tokenResponse.data;
+    const { id_token } = tokenResponse.data;
 
     // Decode the ID token to get user info
     const decodedToken = parseJWT(id_token);
 
     // Handle Apple email privacy
-    let email = decodedToken.email?.toLowerCase();
+    const email = decodedToken.email?.toLowerCase();
     const isEmailPrivate = !email || email.includes('@privaterelay.appleid.com');
 
     if (isEmailPrivate) {
@@ -231,13 +224,11 @@ export const handleAppleCallback = asyncWrapper(
         needsEmail: true,
         appleId: decodedToken.sub,
         name: appleName || decodedToken.name,
-        accessToken: access_token,
-        refreshToken: refresh_token,
       });
     }
 
     // Check if user exists
-    let user = await prisma.user.findUnique({
+    const user = await prisma.user.findUnique({
       where: { email },
     });
 
@@ -412,7 +403,7 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
 export const linkSocialAccount = asyncWrapper(
   async (req: Request, res: Response) => {
   try {
-    const { userId, provider, socialId, accessToken, idToken } = req.body;
+    const { userId, provider } = req.body;
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -469,7 +460,7 @@ export const unlinkSocialAccount = asyncWrapper(
       return res.status(404).json({ error: 'User not found' });
     }
 
-    let updateData: any = {};
+    const updateData: any = {};
 
     if (provider === 'google' || provider === 'apple') {
       updateData.method = 'normal';
