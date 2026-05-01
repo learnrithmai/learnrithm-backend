@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
-import { v4 as uuidv4 } from "uuid";
+const { v4: uuidv4 } = require("uuid");
 import { sendEmail } from "@/utils/emailUtils";
 import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
 import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
