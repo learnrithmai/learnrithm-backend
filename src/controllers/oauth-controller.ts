@@ -39,7 +39,7 @@ export const googleOAuthConfig: GoogleOAuthConfig = {
  * Get Google OAuth URL for frontend
  */
 export const getGoogleAuthUrl = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response) => {
   try {
     const { state } = req.query;
     const scopes = ['email', 'profile'];
@@ -58,7 +58,7 @@ export const getGoogleAuthUrl = asyncWrapper(
  * Handle Google OAuth callback
  */
 export const handleGoogleCallback = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response) => {
   try {
     const { code, state } = req.query;
 
@@ -92,11 +92,11 @@ export const handleGoogleCallback = asyncWrapper(
 
     if (user) {
       // User exists - check if they have Google auth
-      const existingGoogleAuth = user.googleAuth;
+      const hasGoogleAuth = user.method === 'google';
 
-      if (existingGoogleAuth) {
+      if (hasGoogleAuth) {
         // User already has Google linked - log them in
-        const authData = await generateAuthTokens(user.id);
+        const authData = await generateAuthTokens(user);
         const userInterface = toUserInterface(user);
 
         log.info(`Google login for existing user: ${email}`);
@@ -132,23 +132,20 @@ export const handleGoogleCallback = asyncWrapper(
           image: picture || googleUser.picture,
           method: 'google',
           isVerified: true,
-          googleAuth: {
-            create: {
-              googleId: googleUser.id,
-              accessToken: access_token,
-              idToken: id_token,
-              refreshToken: tokenResponse.data.refresh_token,
-            },
-          },
         },
       });
 
       // Send welcome email
-      await createOrUpdateContact(newUser);
-      await sendVerificationEmailUtil(newUser);
-      await convertKitService(newUser);
+      await createOrUpdateContact({
+        email: newUser.email,
+        name: newUser.name,
+        country: newUser.country || undefined,
+        signupMethod: 'google',
+      });
+      // OAuth users are already verified by the provider, no need to send verification email
+      await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
 
-      const authData = await generateAuthTokens(newUser.id);
+      const authData = await generateAuthTokens(newUser);
       const userInterface = toUserInterface(newUser);
 
       log.info(`New user created via Google: ${email}`);
@@ -181,7 +178,7 @@ export const appleOAuthConfig = {
  * Get Apple Sign In URL for frontend
  */
 export const getAppleAuthUrl = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response) => {
   try {
     const { state } = req.query;
     const scopes = ['name', 'email'];
@@ -200,7 +197,7 @@ export const getAppleAuthUrl = asyncWrapper(
  * Handle Apple Sign In callback
  */
 export const handleAppleCallback = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response) => {
   try {
     const { code, state, user: appleUser, name: appleName } = req.body;
 
@@ -246,11 +243,11 @@ export const handleAppleCallback = asyncWrapper(
 
     if (user) {
       // User exists - check if they have Apple auth
-      const existingAppleAuth = user.appleAuth;
+      const hasAppleAuth = user.method === 'apple';
 
-      if (existingAppleAuth) {
+      if (hasAppleAuth) {
         // User already has Apple linked - log them in
-        const authData = await generateAuthTokens(user.id);
+        const authData = await generateAuthTokens(user);
         const userInterface = toUserInterface(user);
 
         log.info(`Apple login for existing user: ${email}`);
@@ -283,24 +280,20 @@ export const handleAppleCallback = asyncWrapper(
           image: null, // Apple doesn't provide profile picture by default
           method: 'apple',
           isVerified: true, // Apple emails are verified
-          appleAuth: {
-            create: {
-              appleId: decodedToken.sub,
-              accessToken: access_token,
-              idToken: id_token,
-              refreshToken: refresh_token,
-              isEmailPrivate: isEmailPrivate,
-            },
-          },
         },
       });
 
       // Send welcome email
-      await createOrUpdateContact(newUser);
-      await sendVerificationEmailUtil(newUser);
-      await convertKitService(newUser);
+      await createOrUpdateContact({
+        email: newUser.email,
+        name: newUser.name,
+        country: newUser.country || undefined,
+        signupMethod: 'google',
+      });
+      // OAuth users are already verified by the provider, no need to send verification email
+      await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
 
-      const authData = await generateAuthTokens(newUser.id);
+      const authData = await generateAuthTokens(newUser);
       const userInterface = toUserInterface(newUser);
 
       log.info(`New user created via Apple: ${email}`);
@@ -322,7 +315,7 @@ export const handleAppleCallback = asyncWrapper(
  * Handle Apple sign in with private email
  */
 export const handleAppleWithPrivateEmail = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response) => {
   try {
     const { appleId, email, name, accessToken, refreshToken } = req.body;
 
@@ -330,18 +323,17 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
       return res.status(400).json({ error: 'Apple ID and email are required' });
     }
 
-    // Check if user already exists with this Apple ID
+    // Check if user already exists with this email and Apple method
     const existingUserByAppleId = await prisma.user.findFirst({
       where: {
-        appleAuth: {
-          appleId: appleId,
-        },
+        email: email.toLowerCase(),
+        method: 'apple',
       },
     });
 
     if (existingUserByAppleId) {
       // User already signed up - log them in
-      const authData = await generateAuthTokens(existingUserByAppleId.id);
+      const authData = await generateAuthTokens(existingUserByAppleId);
       const userInterface = toUserInterface(existingUserByAppleId);
 
       log.info(`Apple login with private email for existing user: ${email}`);
@@ -379,24 +371,20 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
         image: null,
         method: 'apple',
         isVerified: false, // Private email needs verification
-        appleAuth: {
-          create: {
-            appleId: appleId,
-            accessToken: accessToken,
-            idToken: '',
-            refreshToken: refreshToken,
-            isEmailPrivate: true,
-          },
-        },
       },
     });
 
     // Send welcome email
-    await createOrUpdateContact(newUser);
-    await sendVerificationEmailUtil(newUser);
-    await convertKitService(newUser);
+    await createOrUpdateContact({
+      email: newUser.email,
+      name: newUser.name,
+      country: newUser.country || undefined,
+      signupMethod: 'apple',
+    });
+    // OAuth users are already verified by the provider, no need to send verification email
+    await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
 
-    const authData = await generateAuthTokens(newUser.id);
+    const authData = await generateAuthTokens(newUser);
     const userInterface = toUserInterface(newUser);
 
     log.info(`New user created via Apple with private email: ${email}`);
@@ -422,7 +410,7 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
  * Link social account to existing email account
  */
 export const linkSocialAccount = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response) => {
   try {
     const { userId, provider, socialId, accessToken, idToken } = req.body;
 
@@ -439,29 +427,14 @@ export const linkSocialAccount = asyncWrapper(
       await prisma.user.update({
         where: { id: userId },
         data: {
-          googleAuth: {
-            create: {
-              googleId: socialId,
-              accessToken: accessToken,
-              idToken: idToken || '',
-              refreshToken: '',
-            },
-          },
+          method: 'google',
         },
       });
     } else if (provider === 'apple') {
       await prisma.user.update({
         where: { id: userId },
         data: {
-          appleAuth: {
-            create: {
-              appleId: socialId,
-              accessToken: accessToken,
-              idToken: idToken || '',
-              refreshToken: '',
-              isEmailPrivate: false,
-            },
-          },
+          method: 'apple',
         },
       });
     }
@@ -484,7 +457,7 @@ export const linkSocialAccount = asyncWrapper(
  * Unlink social account
  */
 export const unlinkSocialAccount = asyncWrapper(
-  async (req: Request, res: Response): Promise<void> => {
+  async (req: Request, res: Response) => {
   try {
     const { userId, provider } = req.body;
 
@@ -498,10 +471,8 @@ export const unlinkSocialAccount = asyncWrapper(
 
     let updateData: any = {};
 
-    if (provider === 'google') {
-      updateData.googleAuth = { delete: true };
-    } else if (provider === 'apple') {
-      updateData.appleAuth = { delete: true };
+    if (provider === 'google' || provider === 'apple') {
+      updateData.method = 'normal';
     }
 
     await prisma.user.update({
