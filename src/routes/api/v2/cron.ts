@@ -8,7 +8,7 @@
 import { Router, Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { sendEmail } from "@/utils/emailUtils";
-import { getAssignmentsNeedingReminder, processReminderBatch, processAllReminders } from "@/services/scheduler/assignmentReminderService";
+import { getAssignmentsNeedingReminder, processReminderBatch } from "@/services/scheduler/assignmentReminderService";
 
 const router = Router();
 
