@@ -10,7 +10,6 @@
 import { sendEmail, createEmailTemplate } from "./emailUtils";
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
-import { ENV } from "@/validations/envSchema";
 
 export interface AssignmentEmailParams {
   userEmail: string;
@@ -111,8 +110,6 @@ export const sendReminderEmail = async (
     month: 'long',
     day: 'numeric'
   });
-
-  const daysUntilDue = Math.ceil((dueDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
 
   let subject: string;
   let content: string;
