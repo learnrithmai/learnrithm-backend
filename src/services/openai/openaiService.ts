@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { openaiConfig } from "../../config/openai/openaiConfig";
 import logger from "../../utils/chalkLogger";
+import { ENV } from "../../validations/envSchema";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -260,6 +261,15 @@ class OpenAIService {
           params.response_format = { type: "json_object" };
         }
 
+        // Add customer_credentials for Respan gateway
+        if (openaiConfig.baseUrl && openaiConfig.baseUrl.includes("respan.ai")) {
+          (params as any).customer_credentials = {
+            openai: {
+              api_key: ENV.OPENAI_API_KEY,
+            },
+          };
+        }
+
         const response = await this.openai.chat.completions.create(params, {
           timeout: timeoutMs,
         });
@@ -305,17 +315,28 @@ class OpenAIService {
     } = options;
 
     try {
-      const stream = await this.openai.chat.completions.create({
+      const streamParams: any = {
         model,
         messages: messages as OpenAI.ChatCompletionMessageParam[],
         temperature,
         max_tokens: maxTokens,
         stream: true,
-      });
+      };
+
+      // Add customer_credentials for Respan gateway
+      if (openaiConfig.baseUrl && openaiConfig.baseUrl.includes("respan.ai")) {
+        streamParams.customer_credentials = {
+          openai: {
+            api_key: ENV.OPENAI_API_KEY,
+          },
+        };
+      }
+
+      const stream = await this.openai.chat.completions.create(streamParams);
 
       let fullText = "";
 
-      for await (const chunk of stream) {
+      for await (const chunk of stream as unknown as AsyncIterable<OpenAI.ChatCompletionChunk>) {
         const delta = chunk.choices[0]?.delta?.content;
         if (delta) {
           fullText += delta;
