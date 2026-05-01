@@ -1,9 +1,20 @@
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { v4: uuidv4 } = require("uuid");
 import { sendEmail } from "@/utils/emailUtils";
+
+// Helper function to generate UUID (handles both ES module and CommonJS)
+async function generateUUID(): Promise<string> {
+  try {
+    const uuid = await import("uuid");
+    return uuid.v4();
+  } catch {
+    // Fallback for CommonJS environments
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const uuid = require("uuid");
+    return uuid.v4();
+  }
+}
 import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
 import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
 import logger from "@/utils/chalkLogger";
@@ -328,7 +339,7 @@ export const toggleShare = async (req: Request, res: Response) => {
   if (isPublic && !publicId) {
     // Generate unique publicId
     for (let i = 0; i < 5; i++) {
-      const candidate = uuidv4();
+      const candidate = await generateUUID();
       const existing = await prisma.course.findFirst({ where: { publicId: candidate }, select: { id: true } });
       if (!existing) { publicId = candidate; break; }
     }
