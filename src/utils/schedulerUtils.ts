@@ -17,14 +17,13 @@ export interface SchedulerInitResult {
 export interface SchedulerConfig {
   name: string;
   initFunction: () => void | Promise<void>;
-  requiredForProduction?: boolean;
 }
 
 /**
  * Initialize a single scheduler with error handling
  */
 export async function initializeScheduler(config: SchedulerConfig): Promise<SchedulerInitResult> {
-  const { name, initFunction, requiredForProduction = false } = config;
+  const { name, initFunction } = config;
 
   try {
     await Promise.resolve(initFunction());

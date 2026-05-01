@@ -8,10 +8,6 @@ import {
   stringNonEmpty,
 } from "@/utils/zodUtils";
 
-// -------- REGEX ---------
-const mongoUriRegex =
-  /^mongodb(?:\+srv)?:\/\/(?:[^:@]+(?::[^:@]*)?@)?[^#/:?]+(?:\/[^#?]*)?(?:\?[^#]*)?$/;
-
 // -------- Number Schema ---------
 const numberSchema = z.coerce
   .number()
