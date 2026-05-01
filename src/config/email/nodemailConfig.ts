@@ -249,7 +249,7 @@ export const testSmtpConnection = async (): Promise<boolean> => {
   }
 
   const host = ENV.EMAIL_SMTP_HOST || "smtp.zeptomail.com";
-  const port = parseInt(String(ENV.SMTP_PORT || ENV.EMAIL_SMTP_PORT || "587"), 10);
+  const port = parseInt(String(ENV.EMAIL_SMTP_PORT || "587"), 10);
 
   try {
     const lookup = promisify(dns.lookup);
