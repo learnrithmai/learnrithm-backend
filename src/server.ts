@@ -38,6 +38,7 @@ import { initParentSubscriptionReminderScheduler } from "./services/scheduler/pa
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
 import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
+import { initializeSchedulers } from "./utils/schedulerUtils";
 
 const app: Application = express();
 
@@ -107,6 +108,31 @@ app.use("/api/v2", apiV2Routes);
 // Global error handling (must be after all routes)
 app.use(errorHandler);
 
+/**
+ * Initialize all schedulers asynchronously to prevent blocking server startup
+ * Each scheduler is wrapped in try-catch to prevent one failure from affecting others
+ */
+async function initializeSchedulersAsync(): Promise<void> {
+  try {
+    // Define all schedulers with their initialization functions
+    const schedulerConfigs = [
+      { name: "Inactive User Email", initFunction: initInactiveUserEmailScheduler },
+      { name: "Subscription Follow-Up", initFunction: initSubscriptionFollowUpScheduler },
+      { name: "Parent Subscription Reminder", initFunction: initParentSubscriptionReminderScheduler },
+      { name: "Assignment Reminder", initFunction: initAssignmentReminderScheduler },
+      { name: "Analytics System", initFunction: initAnalyticsSystem },
+      { name: "Partner Services", initFunction: initPartnerServices },
+      { name: "Subscription Reconciliation", initFunction: startReconciliationJob }
+    ];
+
+    // Initialize all schedulers in parallel with proper error handling
+    await initializeSchedulers(schedulerConfigs);
+  } catch (error) {
+    logger.error("Schedulers", `Critical error during scheduler initialization: ${error instanceof Error ? error.message : String(error)}`);
+    // Don't crash the server if schedulers fail - the server should still start
+  }
+}
+
 async function startServer() {
   try {
     // Connect to the MongoDB database
@@ -137,16 +163,8 @@ async function startServer() {
       console.error(`[SERVER] Server error:`, error);
     });
 
-    // Initialize email schedulers
-    initInactiveUserEmailScheduler();
-    initSubscriptionFollowUpScheduler();
-    initParentSubscriptionReminderScheduler();
-    initAnalyticsSystem();
-    initPartnerServices();
-    initAssignmentReminderScheduler();
-
-    // Initialize subscription reconciliation job
-    startReconciliationJob();
+    // Initialize schedulers asynchronously to avoid blocking server startup
+    initializeSchedulersAsync();
   } catch (error) {
     logger.error("Failed to connect to database", error as string);
     process.exit(1);
