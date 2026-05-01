@@ -3,10 +3,10 @@ import { Request, Response, NextFunction } from "express";
 import logger from "../../utils/chalkLogger";
 
 // Increase points for production environment
-const points = process.env.NODE_ENV === "production" ? 30 : 10; // More lenient in production
+const points = process.env.NODE_ENV === "production" ? 30 : 60; // More lenient in development for course generation
 
 const rateLimiter = new RateLimiterMemory({
-  points, // 30 requests in production, 10 in development
+  points, // 30 requests in production, 60 in development
   duration: 60, // per 60 seconds
 });
 
