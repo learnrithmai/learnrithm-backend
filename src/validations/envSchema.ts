@@ -33,6 +33,7 @@ export const envSchema = z.object({
   // OpenAI configuration
   OPENAI_API_KEY: z.string().default("sk-test-key"), // Temporarily made optional with default
   OPENAI_MODEL: z.string().optional(),
+  OPENAI_BASE_URL: z.string().optional(), // Optional custom OpenAI base URL
   RESPAN_API_KEY: z.string().optional(), // Made optional
 
   // Brevo configuration
