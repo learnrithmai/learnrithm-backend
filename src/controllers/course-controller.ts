@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { v4: uuidv4 } = require("uuid");
 import { sendEmail } from "@/utils/emailUtils";
 import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";

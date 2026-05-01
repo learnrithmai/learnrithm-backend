@@ -7,8 +7,6 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import prisma from "@/config/db/prisma";
-import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
-import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
 import { gradeAssignment } from "@/services/assignment/assignmentGradingService";
 import logger from "@/utils/chalkLogger";
 
