@@ -12,7 +12,7 @@
   },
   "scripts": {
     "dev": "tsx watch --env-file \".env.development.local\" src/server.ts",
-    "build": "npm install --production=false && npx prisma generate && npm run clean && cross-env NODE_ENV=production npx tsup src",
+    "build": "npm install && npx prisma generate && npm run clean && cross-env NODE_ENV=production npx tsup src",
     "start": "node dist/server.js",
     "clean": "rimraf dist",
     "test": "vitest run",
@@ -60,7 +60,6 @@
     "cron": "^4.3.1",
     "date-fns": "^4.1.0",
     "dotenv": "^16.6.1",
-    "expo": "^55.0.15",
     "express": "^4.21.2",
     "express-session": "^1.19.0",
     "express-validator": "^7.2.1",
@@ -153,5 +152,8 @@
     "typescript-eslint": "^8.26.1",
     "vitest": "^3.0.8",
     "zenstack": "^0.5.0"
+  },
+  "overrides": {
+    "uuid": "^14.0.0"
   }
 }
