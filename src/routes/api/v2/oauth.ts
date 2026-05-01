@@ -256,13 +256,15 @@ router.post("/apple/private-email", asyncWrapper(handleAppleWithPrivateEmail));
 // ACCOUNT LINKING ROUTES
 // ────────────────────────────────────────────────────────────────
 
-const linkSocialAccountSchema = z.object({
-  userId: z.string(),
-  provider: z.enum(['google', 'apple']),
-  socialId: z.string(),
-  accessToken: z.string(),
-  idToken: z.string().optional(),
-});
+const linkSocialAccountSchema = {
+  body: z.object({
+    userId: z.string(),
+    provider: z.enum(['google', 'apple']),
+    socialId: z.string(),
+    accessToken: z.string(),
+    idToken: z.string().optional(),
+  }),
+};
 
 /**
  * @swagger
@@ -311,10 +313,12 @@ const linkSocialAccountSchema = z.object({
  */
 router.post("/link", validate(linkSocialAccountSchema), asyncWrapper(linkSocialAccount));
 
-const unlinkSocialAccountSchema = z.object({
-  userId: z.string(),
-  provider: z.enum(['google', 'apple']),
-});
+const unlinkSocialAccountSchema = {
+  body: z.object({
+    userId: z.string(),
+    provider: z.enum(['google', 'apple']),
+  }),
+};
 
 /**
  * @swagger
