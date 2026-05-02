@@ -95,9 +95,9 @@ export async function runCourseGeneration(
   const isDocumentBased = !!(documentContent && documentContent.length > 100);
   const totalTopics = Math.min(Math.max(topicCount, 2), 10);
 
-  // Total steps: validate (1) + generate chunks (N) + merge (1) + complete (1)
+  // Total steps: validate (1) + generate chunks (N) + content generation (1) + merge (1) + complete (1)
   const chunkCount = Math.ceil(totalTopics / CHUNK_SIZE);
-  const totalSteps = 1 + chunkCount + 1 + 1;
+  const totalSteps = 1 + chunkCount + 1 + 1 + 1;
 
   logger.info("CourseGeneration", `Starting job ${jobId}: course="${course}", totalTopics=${totalTopics}, isDocumentBased=${isDocumentBased}`);
 
@@ -159,12 +159,22 @@ export async function runCourseGeneration(
       allTopics = generateFallbackTopics(course || "Course", totalTopics);
     }
 
+    // ---- Generate Content for Subtopics ----
+    jobManager.updateProgress(jobId, {
+      step: totalSteps - 2,
+      totalSteps,
+      currentStepName: "Generating content for subtopics",
+      percentage: 70,
+    });
+
+    await generateContentForSubtopics(allTopics, mainTopic, educationLevel, language, userId);
+
     // ---- Merge & Re-index ----
     jobManager.updateProgress(jobId, {
-      step: totalSteps - 1,
+      step: totalSteps - 2,
       totalSteps,
-      currentStepName: "Finalizing course",
-      percentage: 90,
+      currentStepName: "Finalizing course structure",
+      percentage: 92,
     });
 
     // Re-index order
@@ -182,6 +192,12 @@ export async function runCourseGeneration(
     };
 
     // ---- Complete ----
+    jobManager.updateProgress(jobId, {
+      step: totalSteps,
+      totalSteps,
+      currentStepName: "Course generation complete",
+      percentage: 100,
+    });
     jobManager.completeJob(jobId, result);
   } catch (error) {
     const errMsg =
@@ -626,4 +642,60 @@ function parseTopicsFromResponse(
     logger.error("CourseGeneration", `Response content (first 500 chars): ${content.substring(0, 500)}`);
     return [];
   }
+}
+
+// ---------------------------------------------------------------------------
+// Content Generation Helper
+// ---------------------------------------------------------------------------
+
+async function generateContentForSubtopics(
+  topics: GeneratedTopic[],
+  mainTopic: string,
+  educationLevel: string,
+  language: string,
+  userId: string
+): Promise<void> {
+  const totalSubtopics = topics.reduce((sum, topic) => sum + topic.subtopics.length, 0);
+  let processedSubtopics = 0;
+
+  for (const topic of topics) {
+    for (const subtopic of topic.subtopics) {
+      try {
+        const startTime = Date.now();
+
+        const result = await openaiService.generateSubtopicContent({
+          mainTopic,
+          subtopicTitle: subtopic.title,
+          contentType: "Text",
+          educationLevel,
+          language,
+        });
+
+        // Update the subtopic with generated content
+        subtopic.theory = result.content;
+        subtopic.youtube = ""; // Could be enhanced with YouTube search
+        subtopic.image = "";   // Could be enhanced with image generation
+
+        // Track cost
+        await costTracker.track({
+          userId,
+          endpoint: "generate-course/subtopic-content",
+          model: result.model,
+          usage: result.usage,
+          durationMs: Date.now() - startTime,
+        });
+
+        processedSubtopics++;
+        const progress = Math.round((processedSubtopics / totalSubtopics) * 20) + 70; // 70-90% range
+        logger.debug("CourseGeneration", `Generated content for subtopic ${processedSubtopics}/${totalSubtopics} (${progress}%)`);
+
+      } catch (error) {
+        logger.error("CourseGeneration", `Failed to generate content for subtopic "${subtopic.title}": ${error instanceof Error ? error.message : String(error)}`);
+        // Continue with other subtopics even if one fails
+        subtopic.theory = ""; // Keep empty if generation fails
+      }
+    }
+  }
+
+  logger.success("CourseGeneration", `Generated content for ${processedSubtopics}/${totalSubtopics} subtopics`);
 }
