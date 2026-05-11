@@ -1,4 +1,16 @@
 import logger from "./chalkLogger";
+import type { Prisma, User, Subscription } from "@prisma/client";
+
+// Types for unified subscription checking
+type SubscriptionSource = "revenuecat" | "polar" | "paystack" | "none";
+type UnifiedSubscriptionStatus = {
+  isPro: boolean;
+  source: SubscriptionSource;
+  plan: string | null;
+  expiresAt: Date | null;
+  status: string;
+  details: Record<string, unknown>;
+};
 
 
 // Logging payment information function
@@ -149,4 +161,223 @@ export function formattedPlan(
 
   const prefix = onTrial ? "trial" : "charged";
   return `${prefix}_${period}` as PromisedPlan;
+}
+
+/**
+ * Unified Subscription Checker
+ *
+ * Checks subscription status across ALL payment providers (RevenueCat, Polar, Paystack)
+ * and returns the most favorable status for the user.
+ *
+ * Priority: RevenueCat > Polar/Paystack (based on recency and user experience)
+ *
+ * @param user - User object from database
+ * @param subscriptions - Array of Subscription records (optional, fetched if not provided)
+ * @returns Unified subscription status with source information
+ */
+export async function getUnifiedSubscriptionStatus(
+  user: User,
+  subscriptions?: Subscription[]
+): Promise<UnifiedSubscriptionStatus> {
+  // Default free status
+  const defaultStatus: UnifiedSubscriptionStatus = {
+    isPro: false,
+    source: "none",
+    plan: user.plan || "free",
+    expiresAt: null,
+    status: "free",
+    details: { reason: "No active subscription found" },
+  };
+
+  try {
+    // 1. Check RevenueCat (highest priority - in-app purchases)
+    if (user.isPro === true) {
+      logger.info(`[UnifiedSubscription] User ${user.email} has active RevenueCat subscription`);
+
+      // Check if subscription is expired
+      if (user.subscriptionExpiresAt && new Date(user.subscriptionExpiresAt) < new Date()) {
+        logger.warning(`[UnifiedSubscription] RevenueCat subscription expired for ${user.email}`);
+        // Fall through to check other providers
+      } else {
+        return {
+          isPro: true,
+          source: "revenuecat",
+          plan: user.subscriptionPlan || user.plan || "pro",
+          expiresAt: user.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt) : null,
+          status: user.subscriptionStatus || "active",
+          details: {
+            provider: "RevenueCat",
+            entitlements: user.revenuecatEntitlements || [],
+            purchasedAt: user.subscriptionPurchasedAt,
+          },
+        };
+      }
+    }
+
+    // 2. Check Polar/Paystack (web-based subscriptions)
+    // If subscriptions not provided, fetch them
+    let activeSubscriptions = subscriptions;
+    if (!activeSubscriptions) {
+      // We can't import prisma here due to circular dependencies,
+      // so this should be called with subscriptions provided
+      logger.debug(`[UnifiedSubscription] No subscriptions provided, skipping web-based check`);
+      return defaultStatus;
+    }
+
+    // Find active subscriptions from web providers
+    const webSubscriptions = activeSubscriptions.filter(
+      (sub) =>
+        sub.userId === user.id &&
+        sub.email === user.email &&
+        (sub.status === "active" || sub.status === "trialing") &&
+        (!sub.subscriptionRenewsAt || new Date(sub.subscriptionRenewsAt) > new Date())
+    );
+
+    if (webSubscriptions.length > 0) {
+      // Get the most recent active subscription
+      const latestSubscription = webSubscriptions.sort(
+        (a, b) =>
+          new Date(b.subscriptionCreatedAt || 0).getTime() -
+          new Date(a.subscriptionCreatedAt || 0).getTime()
+      )[0];
+
+      logger.info(`[UnifiedSubscription] User ${user.email} has active web subscription: ${latestSubscription.id}`);
+
+      return {
+        isPro: true,
+        source: "polar", // or paystack - we can distinguish if needed
+        plan: user.plan || "pro",
+        expiresAt: latestSubscription.subscriptionRenewsAt
+          ? new Date(latestSubscription.subscriptionRenewsAt)
+          : null,
+        status: latestSubscription.status,
+        details: {
+          provider: "Web (Polar/Paystack)",
+          subscriptionId: latestSubscription.id,
+          product: latestSubscription.product,
+          currentPeriodEnd: latestSubscription.subscriptionRenewsAt,
+        },
+      };
+    }
+
+    // 3. Check user.plan field (legacy/fallback)
+    if (user.plan && user.plan !== "free") {
+      logger.info(`[UnifiedSubscription] User ${user.email} has plan: ${user.plan}`);
+
+      return {
+        isPro: true,
+        source: "none", // Legacy plan without specific provider
+        plan: user.plan,
+        expiresAt: null,
+        status: "active",
+        details: {
+          provider: "Legacy plan field",
+          note: "Plan exists but no active subscription record found",
+        },
+      };
+    }
+
+    return defaultStatus;
+  } catch (error) {
+    logger.error(`[UnifiedSubscription] Error checking subscription for ${user.email}:`, error);
+    return defaultStatus;
+  }
+}
+
+/**
+ * Determine if user should have Pro access based on ANY payment provider
+ * Simplified version for quick checks
+ *
+ * @param user - User object from database
+ * @param subscriptions - Array of Subscription records (optional)
+ * @returns boolean indicating if user has Pro access
+ */
+export async function isUserPro(
+  user: User,
+  subscriptions?: Subscription[]
+): Promise<boolean> {
+  const status = await getUnifiedSubscriptionStatus(user, subscriptions);
+  return status.isPro;
+}
+
+/**
+ * Get subscription source information for display/debugging
+ *
+ * @param user - User object from database
+ * @param subscriptions - Array of Subscription records (optional)
+ * @returns Detailed subscription information
+ */
+export async function getSubscriptionDetails(
+  user: User,
+  subscriptions?: Subscription[]
+): Promise<{
+  isPro: boolean;
+  source: SubscriptionSource;
+  currentPlan: string | null;
+  expirationDate: Date | null;
+  allSources: {
+    revenuecat: { active: boolean; plan: string | null; expires: Date | null };
+    web: { active: boolean; count: number; latest: string | null };
+    legacy: { active: boolean; plan: string | null };
+  };
+}> {
+  const unifiedStatus = await getUnifiedSubscriptionStatus(user, subscriptions);
+
+  // Check RevenueCat status
+  const revenuecatActive =
+    user.isPro === true &&
+    (!user.subscriptionExpiresAt || new Date(user.subscriptionExpiresAt) > new Date());
+
+  // Check web subscriptions
+  let webActive = false;
+  let webCount = 0;
+  let latestWebSubscription: string | null = null;
+
+  if (subscriptions) {
+    const activeWeb = subscriptions.filter(
+      (sub) =>
+        sub.userId === user.id &&
+        sub.email === user.email &&
+        (sub.status === "active" || sub.status === "trialing") &&
+        (!sub.subscriptionRenewsAt || new Date(sub.subscriptionRenewsAt) > new Date())
+    );
+
+    webActive = activeWeb.length > 0;
+    webCount = activeWeb.length;
+
+    if (activeWeb.length > 0) {
+      const latest = activeWeb.sort(
+        (a, b) =>
+          new Date(b.subscriptionCreatedAt || 0).getTime() -
+          new Date(a.subscriptionCreatedAt || 0).getTime()
+      )[0];
+      latestWebSubscription = latest.id;
+    }
+  }
+
+  // Check legacy plan
+  const legacyActive = user.plan && user.plan !== "free";
+
+  return {
+    isPro: unifiedStatus.isPro,
+    source: unifiedStatus.source,
+    currentPlan: unifiedStatus.plan,
+    expirationDate: unifiedStatus.expiresAt,
+    allSources: {
+      revenuecat: {
+        active: revenuecatActive,
+        plan: user.subscriptionPlan || null,
+        expires: user.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt) : null,
+      },
+      web: {
+        active: webActive,
+        count: webCount,
+        latest: latestWebSubscription,
+      },
+      legacy: {
+        active: legacyActive,
+        plan: user.plan || null,
+      },
+    },
+  };
 }

@@ -2,19 +2,33 @@
  * User Data Controller
  *
  * Additional user-related endpoints beyond CRUD:
- * - GET /user/me — subscription/plan data
+ * - GET /user/me — subscription/plan data (unified across all payment providers)
  * - POST /user/image — update profile image (with auth!)
  * - GET /user/quiz-data — dashboard aggregation
  */
 
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
+import { getUnifiedSubscriptionStatus, getSubscriptionDetails } from "@/utils/paymentUtils";
 
 /** GET /user/me — subscription/plan info for the authenticated user */
 export const getMe = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
 
-  const dbUser = await prisma.user.findUnique({ where: { id: user.id } });
+  // Fetch user and their subscriptions in parallel
+  const [dbUser, userSubscriptions] = await Promise.all([
+    prisma.user.findUnique({ where: { id: user.id } }),
+    prisma.subscription.findMany({
+      where: {
+        userId: user.id,
+        email: user.email,
+      },
+      orderBy: {
+        subscriptionCreatedAt: 'desc',
+      },
+    }),
+  ]);
+
   if (!dbUser) return res.status(404).json({ error: "User not found" });
 
   // Use type assertion for subscription fields (may exist on MongoDB doc but not in schema)
@@ -25,18 +39,57 @@ export const getMe = async (req: Request, res: Response) => {
     currentPeriodStart?: Date | null;
     currentPeriodEnd?: Date | null;
     subscriptionCreated?: Date | null;
+    // RevenueCat fields (now in schema but may need assertion for type safety)
+    isPro?: boolean | null;
+    revenuecatUserId?: string | null;
+    subscriptionPlan?: string | null;
+    subscriptionExpiresAt?: Date | null;
+    subscriptionPurchasedAt?: Date | null;
+    revenuecatEntitlements?: string[] | null;
   };
 
   const u = dbUser as UserWithSubscription;
 
+  // Get unified subscription status across all payment providers
+  const unifiedStatus = await getUnifiedSubscriptionStatus(dbUser, userSubscriptions);
+
+  // Get detailed subscription information for debugging
+  const subscriptionDetails = await getSubscriptionDetails(dbUser, userSubscriptions);
+
   res.json({
-    subscriptionStatus: u.subscriptionStatus || "free",
-    currentPeriodEnd: u.currentPeriodEnd?.toISOString() || null,
+    // Basic user profile fields
+    id: dbUser.id,
+    name: dbUser.name,
+    email: dbUser.email,
+    age: dbUser.age,
+    country: dbUser.country,
+    method: dbUser.method,
+    isVerified: dbUser.isVerified,
+    lastLogin: dbUser.lastLogin?.toISOString() || null,
+    image: dbUser.image || null,
+
+    // Unified subscription status (checks all providers)
+    isPro: unifiedStatus.isPro,
+    subscriptionStatus: unifiedStatus.status,
+    subscriptionPlan: unifiedStatus.plan,
+    subscriptionExpiresAt: unifiedStatus.expiresAt?.toISOString() || null,
+    subscriptionSource: unifiedStatus.source,
+
+    // Legacy fields for backward compatibility
     plan: dbUser.plan || "free",
     polarSubscriptionId: u.polarSubscriptionId,
     polarCustomerId: u.polarCustomerId,
     currentPeriodStart: u.currentPeriodStart?.toISOString() || null,
+    currentPeriodEnd: u.currentPeriodEnd?.toISOString() || null,
     subscriptionCreated: u.subscriptionCreated?.toISOString() || null,
+
+    // RevenueCat-specific fields
+    revenuecatUserId: u.revenuecatUserId || null,
+    revenuecatEntitlements: u.revenuecatEntitlements || [],
+    subscriptionPurchasedAt: u.subscriptionPurchasedAt?.toISOString() || null,
+
+    // Detailed breakdown by provider (for debugging)
+    allSources: subscriptionDetails.allSources,
   });
 };
 

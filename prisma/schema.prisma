@@ -125,7 +125,16 @@ model User {
   image           String?
   institution     String?
   plan            planType? @default(free)
-  
+
+  // RevenueCat Subscription Fields
+  revenuecatUserId        String?   // Maps to RevenueCat app_user_id
+  isPro                   Boolean   @default(false)
+  subscriptionStatus      String?             // e.g. "active", "expired", "cancelled", "billing_issue"
+  subscriptionPlan        String?             // e.g. "pro_monthly", "pro_annual"
+  subscriptionExpiresAt   DateTime?
+  subscriptionPurchasedAt DateTime?
+  revenuecatEntitlements  String[]   @default([])  // Array of active entitlement IDs from RevenueCat
+
   // User Acquisition Data
   howDidYouFindUs String?
   whoAreYou       String?
