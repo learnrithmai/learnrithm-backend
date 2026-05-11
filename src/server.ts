@@ -26,6 +26,7 @@ import logger from "./utils/chalkLogger";
 import apiV2Routes from "@routes/api/v2";
 import paymentRoutes from "@routes/api/v2/payment";
 import paystackRoutes from "@routes/api/v2/paystack";
+import revenuecatRoutes from "./routes/webhooks/revenuecat";
 import { errorHandler } from "./middleware/errorHandler";
 import {
   morganErrorHandler,
@@ -103,6 +104,7 @@ app.use((req: Request, res: Response, next) => {
 // API routes
 app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/v2/payment/paystack", paystackRoutes); // Direct mount for Paystack webhooks (bypasses auth)
+app.use("/api/webhooks/revenuecat", express.json(), revenuecatRoutes); // RevenueCat webhooks (bypasses auth)
 app.use("/api/v2", apiV2Routes);
 
 // Global error handling (must be after all routes)
