@@ -83,7 +83,7 @@ Return valid JSON format:
         },
         { role: "user", content: prompt }
       ],
-      { responseFormat: "json", maxTokens: 4096 }
+      { responseFormat: "json", maxTokens: 50000 }
     );
 
     const generated = JSON.parse(result.content) as GeneratedAssignment;

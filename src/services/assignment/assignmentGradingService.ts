@@ -110,7 +110,7 @@ Return ONLY valid JSON with no additional text:
         },
         { role: "user", content: prompt }
       ],
-      { responseFormat: "json", maxTokens: 4096 }
+      { responseFormat: "json", maxTokens: 50000 }
     );
 
     const gradingResult: GradingResult = JSON.parse(result.content);

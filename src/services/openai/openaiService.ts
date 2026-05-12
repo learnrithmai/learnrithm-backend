@@ -253,8 +253,7 @@ class OpenAIService {
         const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
           model,
           messages: messages as OpenAI.ChatCompletionMessageParam[],
-          temperature,
-          max_tokens: maxTokens,
+          max_completion_tokens: maxTokens,
         };
 
         if (responseFormat === "json") {
@@ -274,6 +273,30 @@ class OpenAIService {
           timeout: timeoutMs,
         });
 
+        // Log response structure for debugging
+        if (!response.choices || response.choices.length === 0) {
+          logger.error("OpenAI Response Error", {
+            model: response.model,
+            hasChoices: !!response.choices,
+            choicesLength: response.choices?.length || 0,
+            fullResponse: JSON.stringify(response, null, 2).substring(0, 500),
+          });
+          throw new Error("OpenAI returned no choices in response");
+        }
+
+        const firstChoice = response.choices[0];
+        if (!firstChoice.message || !firstChoice.message.content) {
+          logger.error("OpenAI Message Error", {
+            model: response.model,
+            hasMessage: !!firstChoice.message,
+            hasContent: !!firstChoice.message?.content,
+            messageContent: firstChoice.message?.content || "undefined",
+            finishReason: firstChoice.finish_reason,
+            fullChoice: JSON.stringify(firstChoice, null, 2),
+          });
+          throw new Error("OpenAI returned empty message content");
+        }
+
         const usage = response.usage
           ? {
               prompt_tokens: response.usage.prompt_tokens,
@@ -283,9 +306,7 @@ class OpenAIService {
           : undefined;
 
         return {
-          content:
-            response.choices[0]?.message?.content ||
-            "No response generated.",
+          content: firstChoice.message.content,
           usage,
           model: response.model,
         };
@@ -318,8 +339,7 @@ class OpenAIService {
       const streamParams: any = {
         model,
         messages: messages as OpenAI.ChatCompletionMessageParam[],
-        temperature,
-        max_tokens: maxTokens,
+        max_completion_tokens: maxTokens,
         stream: true,
       };
 
@@ -413,7 +433,7 @@ Generate exactly ${numberOfTopics} topics. Return JSON:
         },
         { role: "user", content: prompt },
       ],
-      { responseFormat: "json", maxTokens: 4096 },
+      { responseFormat: "json", maxTokens: 50000 },
     );
   }
 
@@ -454,7 +474,7 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
         },
         { role: "user", content: prompt },
       ],
-      { maxTokens: 4096 },
+      { maxTokens: 50000 },
     );
   }
 
@@ -478,40 +498,180 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
       language,
       subtopics,
     } = params;
-    const prompt = `Generate a quiz about "${topic}".
 
-Difficulty: ${difficulty || "Mixed"}
-Number of Questions: ${numberOfQuestions}
-Education Level: ${educationLevel || "Intermediate"}
-Language: ${language || "English"}
-${subtopics?.length ? `Focus on subtopics: ${subtopics.join(", ")}` : ""}
+    logger.info("Generating Quiz with Batching", {
+      topic,
+      numberOfQuestions,
+      difficulty,
+      educationLevel,
+      language,
+    });
 
-Return JSON:
-{
-  "questions": [
-    {
-      "id": 1,
-      "question": "Question text",
-      "options": ["A", "B", "C", "D"],
-      "correctAnswer": "A",
-      "explanation": "Why A is correct",
-      "difficulty": "easy|medium|hard",
-      "topic": "Subtopic name"
+    // Lightning-fast batching: Generate questions in parallel batches
+    // Each batch generates 2 questions, so for 10 questions we make 5 parallel calls
+    const questionsPerBatch = 2;
+    const numberOfBatches = Math.ceil(numberOfQuestions / questionsPerBatch);
+
+    logger.info("Starting parallel quiz generation", {
+      totalQuestions: numberOfQuestions,
+      batches: numberOfBatches,
+      questionsPerBatch,
+    });
+
+    const systemPrompt = "You are an expert quiz generator. Return valid JSON only. No markdown, no extra text. Array of questions with question, options, correctAnswer, explanation.";
+
+    // Create batch promises for parallel execution
+    const batchPromises = Array.from({ length: numberOfBatches }, async (_, batchIndex) => {
+      const batchStartQuestion = batchIndex * questionsPerBatch + 1;
+      const batchEndQuestion = Math.min(batchStartQuestion + questionsPerBatch - 1, numberOfQuestions);
+      const batchQuestionCount = batchEndQuestion - batchStartQuestion + 1;
+
+      const prompt = `Generate ${batchQuestionCount} multiple-choice questions about "${topic}".
+
+Parameters:
+- Difficulty: ${difficulty || "medium"}
+- Education Level: ${educationLevel || "intermediate"}
+- Language: ${language || "english"}
+${subtopics?.length ? `- Focus: ${subtopics.join(", ")}` : ""}
+
+Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"correctAnswer":"A","explanation":"brief"}]}`;
+
+      try {
+        logger.info(`Batch ${batchIndex + 1}/${numberOfBatches}: Generating questions ${batchStartQuestion}-${batchEndQuestion}`);
+
+        const result = await this.chatCompletion(
+          [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+          ],
+          {
+            responseFormat: "json",
+            max_completion_tokens: 4000, // 2 questions = ~2000 tokens max
+            timeoutMs: 30000, // Faster timeout for smaller batches
+          },
+        );
+
+        if (!result.content || result.content.trim() === "") {
+          throw new Error("Empty response");
+        }
+
+        logger.info(`Batch ${batchIndex + 1}/${numberOfBatches}: Success (${result.content.length} chars)`);
+        return result.content;
+      } catch (error) {
+        logger.error(`Batch ${batchIndex + 1}/${numberOfBatches}: Failed`, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    });
+
+    try {
+      // Execute all batches in parallel for maximum speed
+      const batchResults = await Promise.all(batchPromises);
+
+      // Combine all batch results
+      let allQuestions: any[] = [];
+      for (let i = 0; i < batchResults.length; i++) {
+        try {
+          const parsed = JSON.parse(batchResults[i]);
+          if (parsed.questions && Array.isArray(parsed.questions)) {
+            allQuestions = allQuestions.concat(parsed.questions);
+          }
+        } catch (error) {
+          logger.error(`Failed to parse batch ${i + 1} JSON`, { error });
+        }
+      }
+
+      // Trim to exact number requested
+      allQuestions = allQuestions.slice(0, numberOfQuestions);
+
+      if (allQuestions.length === 0) {
+        throw new Error("No valid questions generated from any batch");
+      }
+
+      // Add metadata to each question
+      allQuestions = allQuestions.map((q) => ({
+        ...q,
+        difficulty: q.difficulty || difficulty || "medium",
+        topic: q.topic || topic,
+      }));
+
+      const combinedResult = {
+        questions: allQuestions,
+      };
+
+      const finalContent = JSON.stringify(combinedResult, null, 2);
+
+      logger.info("All quiz batches completed successfully", {
+        totalQuestions: allQuestions.length,
+        requestedQuestions: numberOfQuestions,
+        contentLength: finalContent.length,
+      });
+
+      return {
+        content: finalContent,
+        model: openaiConfig.model,
+      };
+    } catch (error) {
+      logger.error("Parallel quiz generation failed", {
+        topic,
+        numberOfQuestions,
+        error: error instanceof Error ? error.message : String(error),
+      });
+
+      // Fallback: Try sequential generation if parallel fails
+      logger.info("Falling back to sequential generation");
+      return this.generateQuizSequential(params);
     }
-  ]
-}`;
+  }
 
-    return this.chatCompletion(
+  // Fallback sequential generation method
+  private async generateQuizSequential(params: {
+    topic: string;
+    difficulty?: string;
+    numberOfQuestions?: number;
+    educationLevel?: string;
+    language?: string;
+    subtopics?: string[];
+  }): Promise<CompletionResult> {
+    const {
+      topic,
+      difficulty,
+      numberOfQuestions = 10,
+      educationLevel,
+      language,
+      subtopics,
+    } = params;
+
+    const prompt = `Generate ${numberOfQuestions} multiple-choice questions about "${topic}".
+
+Parameters:
+- Difficulty: ${difficulty || "medium"}
+- Education Level: ${educationLevel || "intermediate"}
+- Language: ${language || "english"}
+${subtopics?.length ? `- Focus areas: ${subtopics.join(", ")}` : ""}
+
+Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"correctAnswer":"A","explanation":"brief"}]}`;
+
+    const systemPrompt = "Return valid JSON only. No markdown. Array of questions.";
+
+    const result = await this.chatCompletion(
       [
-        {
-          role: "system",
-          content:
-            "You are an expert quiz generator. Return valid JSON only.",
-        },
+        { role: "system", content: systemPrompt },
         { role: "user", content: prompt },
       ],
-      { responseFormat: "json", maxTokens: 4096 },
+      {
+        responseFormat: "json",
+        max_completion_tokens: 20000,
+        timeoutMs: 90000,
+      },
     );
+
+    if (!result.content || result.content.trim() === "") {
+      throw new Error("Empty response from OpenAI");
+    }
+
+    return result;
   }
 
   // -----------------------------------------------------------------------
@@ -530,43 +690,32 @@ Return JSON:
     }>;
   }): Promise<CompletionResult> {
     const { topic, score, totalQuestions, answeredQuestions } = params;
-    const prompt = `Analyze these quiz results for the topic "${topic}".
 
-Score: ${score}/${totalQuestions}
-${answeredQuestions
-  .map(
-    (q, i) =>
-      `Q${i + 1}: "${q.question}" â€” User: "${q.userAnswer}" â€” Correct: "${q.correctAnswer}" â€” ${q.isCorrect ? "âœ“" : "âœ—"}`,
-  )
-  .join("\n")}
+    // Simplify prompt to reduce token usage
+    const percentage = Math.round((score / totalQuestions) * 100);
+    const incorrectAnswers = answeredQuestions.filter(q => !q.isCorrect);
+    const correctAnswers = answeredQuestions.filter(q => q.isCorrect);
 
-Provide:
-1. Performance summary
-2. Strengths identified
-3. Areas for improvement
-4. Specific recommendations for each incorrect answer
-5. Suggested study topics
+    const prompt = `Analyze quiz results for "${topic}".
 
-Return JSON:
-{
-  "summary": "...",
-  "strengths": ["..."],
-  "weaknesses": ["..."],
-  "recommendations": ["..."],
-  "suggestedTopics": ["..."],
-  "overallFeedback": "..."
-}`;
+Performance: ${score}/${totalQuestions} (${percentage}%)
+Correct: ${correctAnswers.length} | Incorrect: ${incorrectAnswers.length}
+
+Questions analyzed: ${answeredQuestions.map((q, i) =>
+      `Q${i+1}: ${q.isCorrect ? '✓' : '✗'} User: "${q.userAnswer}" Correct: "${q.correctAnswer}"`
+    ).join('\n')}
+
+Provide JSON analysis: {"summary":"...","strengths":["..."],"weaknesses":["..."],"recommendations":["..."],"suggestedTopics":["..."],"overallFeedback":"..."}`;
 
     return this.chatCompletion(
       [
         {
           role: "system",
-          content:
-            "You are an expert educational analyst. Provide actionable insights. Return valid JSON.",
+          content: "You are an expert educational analyst. Return valid JSON only with summary, strengths, weaknesses, recommendations, suggestedTopics, overallFeedback arrays.",
         },
         { role: "user", content: prompt },
       ],
-      { responseFormat: "json", maxTokens: 2048 },
+      { responseFormat: "json", max_completion_tokens: 8000, timeoutMs: 60000 },
     );
   }
 
@@ -651,7 +800,7 @@ Write 3-5 comprehensive paragraphs explaining this topic in detail. Include key 
         },
         { role: "user", content: prompt },
       ],
-      { maxTokens: 4096 },
+      { maxTokens: 50000 },
     );
   }
 
@@ -684,7 +833,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
         },
         { role: "user", content: prompt },
       ],
-      { maxTokens: 100, temperature: 0.3 },
+      { maxTokens: 100 },
     );
   }
 

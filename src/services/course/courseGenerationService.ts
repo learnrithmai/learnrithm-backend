@@ -277,7 +277,7 @@ async function generateTopicsParallel(
           ],
           {
             responseFormat: "json",
-            maxTokens: 4096,
+            maxTokens: 50000,
             timeoutMs: 90000 + chunk.count * 15000,
             retries: 1,
           },
@@ -297,7 +297,7 @@ async function generateTopicsParallel(
             { role: "user", content: prompt },
           ],
           {
-            maxTokens: 4096,
+            maxTokens: 50000,
             timeoutMs: 90000 + chunk.count * 15000,
             retries: 1,
           },

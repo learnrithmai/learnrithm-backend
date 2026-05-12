@@ -316,8 +316,16 @@ export const generateQuiz = async (
   try {
     const parsed = JSON.parse(result.content);
     res.json(parsed);
-  } catch {
-    res.json({ raw: result.content });
+  } catch (error) {
+    logger.error("Quiz Generation JSON Parse Error:", {
+      contentLength: result.content.length,
+      contentPreview: result.content.substring(0, 200),
+      parseError: error instanceof Error ? error.message : String(error),
+    });
+    res.status(500).json({
+      error: "Failed to parse quiz data from AI response",
+      details: "The AI returned invalid JSON. Please try again.",
+    });
   }
 };
 
