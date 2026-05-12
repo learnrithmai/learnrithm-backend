@@ -47,8 +47,8 @@ export const morganSuccessHandler = morgan(successResponseFormat, {
  */
 export const morganErrorHandler = morgan(errorResponseFormat, {
   skip: (req, res) => {
-    // Skip logging for successful requests in production
-    if (ENV.NODE_ENV === 'production' && res.statusCode < 400) {
+    // Skip logging for successful requests (all environments)
+    if (res.statusCode < 400) {
       return true;
     }
 
