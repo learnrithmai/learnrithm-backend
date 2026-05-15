@@ -8,6 +8,7 @@
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import {
+  chatCompletion,
   streamChat,
   listConversations,
   createConversation,
@@ -22,6 +23,7 @@ const router = Router({ mergeParams: true });
 
 // ---- Chat Streaming ----
 router.post("/stream", asyncWrapper(streamChat));
+router.post("/completion", asyncWrapper(chatCompletion));
 
 // ---- Conversation CRUD ----
 router.get("/conversations", asyncWrapper(listConversations));

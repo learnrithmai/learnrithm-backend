@@ -29,6 +29,7 @@ import subscriptionsRouter from "./subscriptions";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
 import assignmentRouter from "./assignments";
+import progressRouter from "./progress";
 
 const router = Router();
 
@@ -52,6 +53,7 @@ router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhook
 //* ---------- Protected routes ------------
 router.use("/user", user);
 router.use("/streak", streakRouter);
+router.use("/progress", progressRouter);
 router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);
