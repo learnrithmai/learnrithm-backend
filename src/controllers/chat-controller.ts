@@ -16,24 +16,158 @@ import { langchainService } from "../services/langchain/langchain-chat-service";
 import openaiService, { ChatMessage } from "../services/openai/openaiService";
 import costTracker from "../services/openai/costTracker";
 import logger from "../utils/chalkLogger";
+import { getUserId, getUserInfo } from "../utils/requestUtils";
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Request/Response Types
 // ---------------------------------------------------------------------------
 
-function getUserId(req: Request): string {
-  const user = req.user as { id?: string } | undefined;
-  return user?.id || "anonymous";
-}
-
-function getUserInfo(req: Request): { id: string; email?: string; name?: string } {
-  const user = req.user as { id?: string; email?: string; name?: string } | undefined;
-  return {
-    id: user?.id || "anonymous",
-    email: user?.email,
-    name: user?.name,
+interface ChatRequest {
+  messages?: ChatMessage[];
+  mode?: string;
+  conversationId?: string;
+  extra?: {
+    sourceContext?: string;
+    selectedQuote?: string | null;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Helper Functions
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve or create a conversation for the given user
+ */
+async function resolveOrCreateConversation(
+  userId: string,
+  conversationId: string | undefined,
+  messages?: ChatMessage[]
+): Promise<string> {
+  try {
+    if (conversationId) {
+      const existing = await prisma.conversation.findFirst({
+        where: { id: conversationId, userId, isDeleted: false },
+        select: { id: true },
+      });
+      if (existing) return conversationId;
+    }
+
+    // Create new conversation
+    const lastUserMsg = messages?.filter((m) => m.role === "user").pop();
+    const title = lastUserMsg?.content?.substring(0, 30) || "New Conversation";
+    const conv = await prisma.conversation.create({
+      data: { userId, title },
+    });
+    return conv.id;
+  } catch (err) {
+    logger.error("ChatController", `Conversation resolution error: ${err}`);
+    throw err;
+  }
+}
+
+/**
+ * Extract the last user message from messages array
+ */
+function extractLastUserMessage(messages: ChatMessage[]): ChatMessage | undefined {
+  return messages.filter((m) => m.role === "user").pop();
+}
+
+// ---------------------------------------------------------------------------
+// POST /chat/completion — Simple non-streaming chat (for ngrok compatibility)
+// ---------------------------------------------------------------------------
+
+export const chatCompletion = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const {
+    messages,
+    mode,
+    conversationId: inputConvId,
+    extra,
+  } = req.body as ChatRequest;
+
+  if (!messages || !Array.isArray(messages) || messages.length === 0) {
+    res.status(400).json({ error: "messages array is required" });
+    return;
+  }
+
+  const { id: userId } = getUserInfo(req);
+  const startTime = Date.now();
+
+  // ---- Resolve or create conversation ----
+  let conversationId: string;
+  try {
+    conversationId = await resolveOrCreateConversation(userId, inputConvId, messages);
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : "Failed to resolve conversation";
+    logger.error("ChatCompletion", errorMsg);
+    res.status(500).json({ success: false, error: errorMsg });
+    return;
+  }
+
+  // ---- Extract latest user message ----
+  const lastUserMsg = extractLastUserMessage(messages);
+  if (!lastUserMsg?.content) {
+    res.status(400).json({ error: "No user message found in messages array" });
+    return;
+  }
+
+  try {
+    let fullText = "";
+
+    // ---- Get response via LangChain (non-streaming) ----
+    for await (const chunk of langchainService.streamChat(
+      {
+        userId,
+        conversationId,
+        mode: mode || "default",
+        sourceContext: extra?.sourceContext,
+      },
+      lastUserMsg.content,
+    )) {
+      fullText += chunk;
+    }
+
+    // ---- Return response as JSON ----
+    logger.info("ChatCompletion", "Response generated", {
+      conversationId,
+      contentLength: fullText.length,
+    });
+
+    res.json({
+      success: true,
+      content: fullText,
+      conversationId,
+    });
+
+    // Cost tracking
+    costTracker.track({
+      userId,
+      endpoint: "chat/completion",
+      model: openaiService.getModel(),
+      durationMs: Date.now() - startTime,
+    });
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    logger.error("ChatCompletion", errorMsg);
+
+    res.status(500).json({
+      success: false,
+      error: errorMsg,
+    });
+
+    costTracker.track({
+      userId,
+      endpoint: "chat/completion",
+      model: openaiService.getModel(),
+      durationMs: Date.now() - startTime,
+      success: false,
+      errorMessage: errorMsg,
+    });
+  }
+};
 
 // ---------------------------------------------------------------------------
 // POST /chat/stream — SSE streaming chat with conversation context
@@ -48,15 +182,7 @@ export const streamChat = async (
     mode,
     conversationId: inputConvId,
     extra,
-  } = req.body as {
-    messages?: ChatMessage[];
-    mode?: string;
-    conversationId?: string;
-    extra?: {
-      sourceContext?: string;
-      selectedQuote?: string | null;
-    };
-  };
+  } = req.body as ChatRequest;
 
   if (!messages || !Array.isArray(messages) || messages.length === 0) {
     res.status(400).json({ error: "messages array is required" });
@@ -67,30 +193,18 @@ export const streamChat = async (
   const startTime = Date.now();
 
   // ---- Resolve or create conversation ----
-  let conversationId = inputConvId;
+  let conversationId: string;
   try {
-    if (conversationId) {
-      const existing = await prisma.conversation.findFirst({
-        where: { id: conversationId, userId, isDeleted: false },
-        select: { id: true },
-      });
-      if (!existing) conversationId = undefined;
-    }
-
-    if (!conversationId) {
-      const lastUserMsg = messages.filter((m) => m.role === "user").pop();
-      const title = lastUserMsg?.content?.substring(0, 30) || "New Conversation";
-      const conv = await prisma.conversation.create({
-        data: { userId, title },
-      });
-      conversationId = conv.id;
-    }
-  } catch (err) {
-    logger.error("ChatStream", `Conversation error: ${err}`);
+    conversationId = await resolveOrCreateConversation(userId, inputConvId, messages);
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : "Failed to resolve conversation";
+    logger.error("ChatStream", errorMsg);
+    res.status(500).json({ success: false, error: errorMsg });
+    return;
   }
 
   // ---- Extract latest user message ----
-  const lastUserMsg = messages.filter((m) => m.role === "user").pop();
+  const lastUserMsg = extractLastUserMessage(messages);
   if (!lastUserMsg?.content) {
     res.status(400).json({ error: "No user message found in messages array" });
     return;
@@ -115,31 +229,46 @@ export const streamChat = async (
   // We only pass the new user message; history is handled internally.
   try {
     let fullText = "";
+    let chunkCount = 0;
 
     for await (const chunk of langchainService.streamChat(
       {
         userId,
-        conversationId: conversationId || "",
+        conversationId,
         mode: mode || "default",
         sourceContext: extra?.sourceContext,
       },
       lastUserMsg.content,
     )) {
-      if (aborted) break;
+      if (aborted) {
+        logger.debug("ChatStream", "Aborted by client");
+        break;
+      }
+
+      chunkCount++;
       fullText += chunk;
+
       res.write(`data: ${JSON.stringify({ type: "text", delta: chunk })}\n\n`);
     }
 
     if (!aborted) {
-      res.write(
-        `data: ${JSON.stringify({
-          type: "done",
-          fullContent: fullText,
-          conversationId,
-          ttftMs: Date.now() - startTime,
-        })}\n\n`,
-      );
+      const doneData = {
+        type: "done",
+        fullContent: fullText,
+        conversationId,
+        ttftMs: Date.now() - startTime,
+      };
+
+      logger.info("ChatStream", "Sending done event", {
+        conversationId,
+        contentLength: fullText.length,
+        totalChunks: chunkCount,
+      });
+
+      res.write(`data: ${JSON.stringify(doneData)}\n\n`);
       res.end();
+    } else {
+      logger.debug("ChatStream", "Client aborted, not sending done event");
     }
 
     // Cost tracking (fire-and-forget)

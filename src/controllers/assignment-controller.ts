@@ -18,6 +18,18 @@ const SubmitAssignmentSchema = z.object({
   fileUrl: z.string().optional(),
   fileName: z.string().optional(),
   fileSize: z.number().optional(),
+}).refine((data) => {
+  // Validate that textContent is provided for text submissions
+  if (data.submissionType === "text" && !data.textContent?.trim()) {
+    return false;
+  }
+  // Validate that fileUrl is provided for file submissions
+  if (data.submissionType === "file" && !data.fileUrl?.trim()) {
+    return false;
+  }
+  return true;
+}, {
+  message: "textContent is required for text submissions, or fileUrl is required for file submissions",
 });
 
 const GetAssignmentSchema = z.object({
@@ -85,20 +97,25 @@ export const submitAssignment = async (req: Request, res: Response) => {
 
   console.log("DEBUG: Submit Assignment Headers:", req.headers);
   console.log("DEBUG: Submit Assignment Body:", req.body);
+  console.log("DEBUG: Assignment ID from params:", id);
 
   try {
     // Ensure assignmentId is set for validation if missing from body
     if (req.body && !req.body.assignmentId) {
+      console.log("DEBUG: Adding assignmentId to body:", id);
       req.body.assignmentId = id;
     }
 
     // Ensure submissionType is set for robustness (default to 'text' if not specified)
     if (req.body && !req.body.submissionType) {
-      logger.warning("Assignment", `submissionType missing in body for assignment ${id}, defaulting...`);
+      logger.warning("Assignment", `submissionType missing in body for assignment ${id}, defaulting to text`);
       req.body.submissionType = req.body.textContent ? 'text' : (req.body.fileUrl ? 'file' : 'text');
     }
 
+    console.log("DEBUG: Attempting to parse with schema");
+    console.log("DEBUG: Body for validation:", JSON.stringify(req.body));
     const data = SubmitAssignmentSchema.parse(req.body);
+    console.log("DEBUG: Schema validation passed:", JSON.stringify(data));
 
     // Verify assignment exists and belongs to user
     const assignment = await prisma.assignment.findUnique({
@@ -121,7 +138,14 @@ export const submitAssignment = async (req: Request, res: Response) => {
     });
 
     if (existingSubmission) {
-      res.status(400).json({ success: false, message: "Assignment already submitted" });
+      console.log("DEBUG: Existing submission found:", existingSubmission.id, "Status:", existingSubmission.status);
+      res.status(400).json({
+        success: false,
+        message: "Assignment already submitted",
+        submissionId: existingSubmission.id,
+        submissionStatus: existingSubmission.status,
+        submittedAt: existingSubmission.submittedAt
+      });
       return;
     }
 
@@ -159,11 +183,29 @@ export const submitAssignment = async (req: Request, res: Response) => {
       submissionId: submission.id
     });
   } catch (error) {
+    console.log("DEBUG: Error caught:", error);
     if (error instanceof z.ZodError) {
+      console.log("DEBUG: Zod validation error:", JSON.stringify(error.errors));
       logger.error("Assignment", `Validation failed for assignment ${id}: ${JSON.stringify(error.errors)}`);
-      res.status(400).json({ success: false, message: "Validation error", errors: error.errors });
+
+      // Provide more specific error messages
+      const firstError = error.errors[0];
+      let errorMessage = "Validation error";
+
+      if (firstError) {
+        if (firstError.code === "invalid_enum_value") {
+          errorMessage = `Invalid submission type. Must be 'text' or 'file'.`;
+        } else if (firstError.code === "too_small") {
+          errorMessage = `${firstError.path.join('.')} is required and cannot be empty.`;
+        } else {
+          errorMessage = `${firstError.message}`;
+        }
+      }
+
+      res.status(400).json({ success: false, message: errorMessage, errors: error.errors });
       return;
     }
+    console.log("DEBUG: Non-Zod error:", error);
     logger.error("Assignment", `Error in submitAssignment: ${error}`);
     res.status(500).json({ success: false, message: "Internal server error" });
   }
