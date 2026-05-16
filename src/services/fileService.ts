@@ -6,13 +6,8 @@
  */
 
 import mammoth from "mammoth";
-
-// pdf-parse has no default ESM export; use dynamic import to load the CJS module
-let pdfParse: (dataBuffer: Buffer) => Promise<{ text: string }>;
-const pdfParseReady = import("pdf-parse").then((m) => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  pdfParse = ((m as any).default ?? m) as typeof pdfParse;
-});
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const pdfParse = require("pdf-parse");
 
 export interface ExtractedDocument {
   content: string;
@@ -70,7 +65,6 @@ export async function extractTextFromFile(
 
 async function extractFromPDF(buffer: Buffer): Promise<string> {
   try {
-    await pdfParseReady;
     const result = await pdfParse(buffer);
     return result.text;
   } catch (error) {
@@ -94,6 +88,15 @@ export const ALLOWED_DOCUMENT_TYPES = [
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "text/plain",
+];
+
+/** Supported MIME types for image upload */
+export const ALLOWED_IMAGE_TYPES = [
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/gif",
+  "image/webp",
 ];
 
 /** Maximum file size: 10 MB */
