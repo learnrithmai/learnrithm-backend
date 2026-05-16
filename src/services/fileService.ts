@@ -7,7 +7,7 @@
 
 import mammoth from "mammoth";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const pdfParse = require("pdf-parse");
+const { PDFParse } = require("pdf-parse");
 
 export interface ExtractedDocument {
   content: string;
@@ -65,7 +65,9 @@ export async function extractTextFromFile(
 
 async function extractFromPDF(buffer: Buffer): Promise<string> {
   try {
-    const result = await pdfParse(buffer);
+    const parser = new PDFParse({ data: buffer });
+    const result = await parser.getText();
+    await parser.destroy();
     return result.text;
   } catch (error) {
     console.error("Error extracting text from PDF:", error);
