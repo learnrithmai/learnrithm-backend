@@ -6,6 +6,7 @@ import { Request, Response } from "express";
 import {
   extractTextFromFile,
   ALLOWED_DOCUMENT_TYPES,
+  ALLOWED_IMAGE_TYPES,
   MAX_DOCUMENT_SIZE,
 } from "@/services/fileService";
 import multer from "multer";
@@ -15,12 +16,15 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_DOCUMENT_SIZE },
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_DOCUMENT_TYPES.includes(file.mimetype)) {
+    const isDocument = ALLOWED_DOCUMENT_TYPES.includes(file.mimetype);
+    const isImage = ALLOWED_IMAGE_TYPES.includes(file.mimetype);
+    
+    if (isDocument || isImage) {
       cb(null, true);
     } else {
       cb(
         new Error(
-          "Unsupported file type. Please upload PDF, DOCX, or TXT files only."
+          "Unsupported file type. Please upload PDF, DOCX, TXT, or image files only."
         )
       );
     }
@@ -29,7 +33,7 @@ const upload = multer({
 
 /**
  * POST /api/v2/upload/extract
- * Accepts a single file via multipart form-data, extracts text, returns JSON.
+ * Accepts a single file via multipart form-data, extracts text for documents, returns image info for images.
  */
 export const uploadAndExtract = (req: Request, res: Response): void => {
   upload(req, res, async (err) => {
@@ -60,29 +64,46 @@ export const uploadAndExtract = (req: Request, res: Response): void => {
     }
 
     try {
-      const result = await extractTextFromFile(
-        req.file.buffer,
-        req.file.originalname,
-        req.file.mimetype,
-        req.file.size
-      );
+      const isImage = ALLOWED_IMAGE_TYPES.includes(req.file.mimetype);
+      
+      if (isImage) {
+        // For images, return image info without text extraction
+        res.json({
+          success: true,
+          fileName: req.file.originalname,
+          fileType: req.file.mimetype,
+          isImage: true,
+          extractedText: null,
+          textLength: 0,
+          originalSize: req.file.size,
+        });
+      } else {
+        // For documents, extract text
+        const result = await extractTextFromFile(
+          req.file.buffer,
+          req.file.originalname,
+          req.file.mimetype,
+          req.file.size
+        );
 
-      res.json({
-        success: true,
-        fileName: result.fileName,
-        fileType: result.fileType,
-        extractedText: result.content,
-        textLength: result.textLength,
-        originalSize: result.originalSize,
-      });
+        res.json({
+          success: true,
+          fileName: result.fileName,
+          fileType: result.fileType,
+          isImage: false,
+          extractedText: result.content,
+          textLength: result.textLength,
+          originalSize: result.originalSize,
+        });
+      }
     } catch (error) {
-      console.error("[upload] Text extraction failed:", error);
+      console.error("[upload] File processing failed:", error);
       res.status(500).json({
         success: false,
         message:
           error instanceof Error
             ? error.message
-            : "Failed to process document",
+            : "Failed to process file",
       });
     }
   });
