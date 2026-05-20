@@ -11,6 +11,7 @@ import {
   linkSocialAccount,
   unlinkSocialAccount,
   appleOAuthHealthCheck,
+  googleOAuthHealthCheck,
 } from "@controllers/oauth-controller";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { z } from "zod";
@@ -97,6 +98,31 @@ router.get("/google/url", asyncWrapper(getGoogleAuthUrl));
  *                   type: string
  */
 router.get("/google/callback", asyncWrapper(handleGoogleCallback));
+
+/**
+ * @swagger
+ * /oauth/google/health:
+ *   get:
+ *     summary: Google OAuth configuration health check
+ *     tags: [OAuth]
+ *     description: Check if Google OAuth is properly configured
+ *     responses:
+ *       200:
+ *         description: Health check results
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   enum: [configured, missing_configuration, misconfigured]
+ *                 configuration:
+ *                   type: object
+ *                 environmentVariables:
+ *                   type: object
+ */
+router.get("/google/health", asyncWrapper(googleOAuthHealthCheck));
 
 // ────────────────────────────────────────────────────────────────
 // APPLE OAUTH ROUTES
