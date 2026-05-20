@@ -1,5 +1,6 @@
 import { Router } from "express";
 import validate from "express-zod-safe";
+import log from "@/utils/chalkLogger";
 
 import {
   getGoogleAuthUrl,
@@ -9,6 +10,7 @@ import {
   handleAppleWithPrivateEmail,
   linkSocialAccount,
   unlinkSocialAccount,
+  appleOAuthHealthCheck,
 } from "@controllers/oauth-controller";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { z } from "zod";
@@ -128,6 +130,33 @@ router.get("/apple/url", asyncWrapper(getAppleAuthUrl));
 
 /**
  * @swagger
+ * /oauth/apple/health:
+ *   get:
+ *     summary: Apple OAuth configuration health check
+ *     tags: [OAuth]
+ *     description: Check if Apple OAuth is properly configured and test client secret generation
+ *     responses:
+ *       200:
+ *         description: Health check results
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   enum: [configured, missing_configuration, misconfigured]
+ *                 configuration:
+ *                   type: object
+ *                 environmentVariables:
+ *                   type: object
+ *                 clientSecretGeneration:
+ *                   type: string
+ */
+router.get("/apple/health", asyncWrapper(appleOAuthHealthCheck));
+
+/**
+ * @swagger
  * /oauth/apple/callback:
  *   post:
  *     summary: Handle Apple Sign In callback
@@ -201,7 +230,24 @@ router.get("/apple/url", asyncWrapper(getAppleAuthUrl));
  *                 existingEmail:
  *                   type: string
  */
-router.post("/apple/callback", asyncWrapper(handleAppleCallback));
+router.post("/apple/callback", asyncWrapper((req: any, res: any, next: any) => {
+  log.info('🍎 Apple OAuth callback request received:', {
+    method: req.method,
+    path: req.path,
+    headers: {
+      'content-type': req.headers['content-type'],
+      'user-agent': req.headers['user-agent'],
+      'origin': req.headers['origin'],
+      'referer': req.headers['referer']
+    },
+    bodyKeys: Object.keys(req.body),
+    hasCode: !!req.body?.code,
+    hasName: !!req.body?.name,
+    ip: req.ip,
+    timestamp: new Date().toISOString()
+  });
+  next();
+}), asyncWrapper(handleAppleCallback));
 
 /**
  * @swagger

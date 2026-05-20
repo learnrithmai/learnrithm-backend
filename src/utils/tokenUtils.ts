@@ -5,6 +5,7 @@ import { Token } from "@prisma/client";
 import { addDays, addMinutes, getUnixTime } from "date-fns";
 import createHttpError from "http-errors";
 import jwt, { JwtPayload } from "jsonwebtoken";
+import log from "@/utils/chalkLogger";
 
 // Define a type with the minimal fields we need to work with the token functions
 type User = {
@@ -316,25 +317,55 @@ export const generateAppleClientSecret = (): string => {
   const teamId = process.env.APPLE_TEAM_ID;
   const clientId = process.env.APPLE_CLIENT_ID;
 
+  log.debug('Apple client secret generation config check:', {
+    hasPrivateKey: !!privateKey,
+    privateKeyLength: privateKey?.length,
+    hasKeyId: !!keyId,
+    hasTeamId: !!teamId,
+    hasClientId: !!clientId,
+    keyIdPrefix: keyId?.substring(0, 8) + '...',
+    teamIdPrefix: teamId?.substring(0, 8) + '...',
+    clientIdPrefix: clientId?.substring(0, 8) + '...'
+  });
+
   if (!privateKey || !keyId || !teamId || !clientId) {
+    log.error('❌ Missing Apple OAuth configuration:', {
+      hasPrivateKey: !!privateKey,
+      hasKeyId: !!keyId,
+      hasTeamId: !!teamId,
+      hasClientId: !!clientId
+    });
     throw new Error("Missing Apple OAuth configuration");
   }
 
-  const now = Math.floor(Date.now() / 1000);
-  const expiration = now + 15777000; // Token expires in 6 months (approx 180 days)
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const expiration = now + 15777000; // Token expires in 6 months (approx 180 days)
 
-  const payload = {
-    iss: teamId,
-    iat: now,
-    exp: expiration,
-    aud: "https://appleid.apple.com",
-    sub: clientId,
-  };
+    const payload = {
+      iss: teamId,
+      iat: now,
+      exp: expiration,
+      aud: "https://appleid.apple.com",
+      sub: clientId,
+    };
 
-  const header = {
-    alg: "ES256",
-    kid: keyId,
-  };
+    const header = {
+      alg: "ES256",
+      kid: keyId,
+    };
 
-  return jwt.sign(payload, privateKey, { algorithm: "ES256", header });
+    log.debug('🔐 Signing Apple client secret JWT with ES256 algorithm...');
+    const clientSecret = jwt.sign(payload, privateKey, { algorithm: "ES256", header });
+    log.debug('✅ Apple client secret generated successfully');
+
+    return clientSecret;
+  } catch (error: any) {
+    log.error('❌ Failed to generate Apple client secret:', {
+      message: error.message,
+      name: error.name,
+      stack: error.stack
+    });
+    throw error;
+  }
 };
