@@ -160,6 +160,82 @@ export const handleGoogleCallback = asyncWrapper(
 // APPLE OAUTH HANDLERS
 // ────────────────────────────────────────────────────────────────
 
+/**
+ * Health check endpoint for Apple OAuth configuration
+ */
+export const appleOAuthHealthCheck = asyncWrapper(
+  async (req: Request, res: Response) => {
+    log.info('🔍 Apple OAuth health check requested');
+
+    const healthStatus = {
+      status: 'unknown',
+      configuration: {
+        clientId: {
+          present: !!appleOAuthConfig.clientId,
+          value: appleOAuthConfig.clientId ? `${appleOAuthConfig.clientId.substring(0, 8)}...` : 'MISSING',
+          prefix: appleOAuthConfig.clientId?.substring(0, 3) || 'N/A'
+        },
+        redirectUri: {
+          present: !!appleOAuthConfig.redirectUri,
+          value: appleOAuthConfig.redirectUri || 'MISSING',
+          isValid: appleOAuthConfig.redirectUri?.startsWith('https://') || false
+        },
+        teamId: {
+          present: !!appleOAuthConfig.teamId,
+          value: appleOAuthConfig.teamId ? `${appleOAuthConfig.teamId.substring(0, 8)}...` : 'MISSING'
+        },
+        keyId: {
+          present: !!appleOAuthConfig.keyId,
+          value: appleOAuthConfig.keyId ? `${appleOAuthConfig.keyId.substring(0, 8)}...` : 'MISSING'
+        },
+      },
+      environmentVariables: {
+        APPLE_CLIENT_ID: !!process.env.APPLE_CLIENT_ID,
+        APPLE_REDIRECT_URI: !!process.env.APPLE_REDIRECT_URI,
+        APPLE_TEAM_ID: !!process.env.APPLE_TEAM_ID,
+        APPLE_KEY_ID: !!process.env.APPLE_KEY_ID,
+        APPLE_PRIVATE_KEY: {
+          present: !!process.env.APPLE_PRIVATE_KEY,
+          length: process.env.APPLE_PRIVATE_KEY?.length || 0,
+          format: process.env.APPLE_PRIVATE_KEY?.includes('BEGIN') ? 'PEM format' : 'Unknown format'
+        }
+      },
+      clientSecretGeneration: 'not_tested',
+      timestamp: new Date().toISOString()
+    };
+
+    // Check if all required config is present
+    const allConfigPresent =
+      healthStatus.configuration.clientId.present &&
+      healthStatus.configuration.redirectUri.present &&
+      healthStatus.configuration.teamId.present &&
+      healthStatus.configuration.keyId.present &&
+      healthStatus.environmentVariables.APPLE_PRIVATE_KEY.present;
+
+    if (allConfigPresent) {
+      healthStatus.status = 'configured';
+      try {
+        // Test client secret generation
+        log.info('🧪 Testing Apple client secret generation...');
+        const clientSecret = generateAppleClientSecret();
+        healthStatus.clientSecretGeneration = 'success';
+        healthStatus.clientSecretLength = clientSecret.length;
+        log.info('✅ Apple client secret generation test passed');
+      } catch (error: any) {
+        healthStatus.clientSecretGeneration = 'failed';
+        healthStatus.clientSecretError = error.message;
+        healthStatus.status = 'misconfigured';
+        log.error('❌ Apple client secret generation test failed:', error.message);
+      }
+    } else {
+      healthStatus.status = 'missing_configuration';
+    }
+
+    log.info('Apple OAuth health check result:', healthStatus.status);
+    res.json(healthStatus);
+  }
+);
+
 export const appleOAuthConfig = {
   clientId: process.env.APPLE_CLIENT_ID || "",
   redirectUri: process.env.APPLE_REDIRECT_URI || "https://app.learnrithm.com/api/auth/apple/callback",
@@ -192,113 +268,266 @@ export const getAppleAuthUrl = asyncWrapper(
 export const handleAppleCallback = asyncWrapper(
   async (req: Request, res: Response) => {
   try {
+    log.info('🍎 Apple OAuth callback initiated');
+
+    // Log request details
     const { code, name: appleName } = req.body;
-
-    if (!code) {
-      return res.status(400).json({ error: 'Authorization code is required' });
-    }
-
-    // Exchange code for tokens
-    const tokenResponse = await axios.post('https://appleid.apple.com/auth/token', {
-      code: code,
-      client_id: appleOAuthConfig.clientId,
-      client_secret: generateAppleClientSecret(),
-      redirect_uri: appleOAuthConfig.redirectUri,
-      grant_type: 'authorization_code',
+    log.info('Apple callback request data:', {
+      hasCode: !!code,
+      codeLength: code?.length,
+      hasName: !!appleName,
+      name: appleName
     });
 
-    const { id_token } = tokenResponse.data;
+    // Validate Apple OAuth configuration
+    log.info('Apple OAuth config check:', {
+      hasClientId: !!appleOAuthConfig.clientId,
+      clientIdPrefix: appleOAuthConfig.clientId?.substring(0, 10) + '...',
+      hasRedirectUri: !!appleOAuthConfig.redirectUri,
+      redirectUri: appleOAuthConfig.redirectUri,
+      hasTeamId: !!appleOAuthConfig.teamId,
+      hasKeyId: !!appleOAuthConfig.keyId
+    });
 
-    // Decode the ID token to get user info
-    const decodedToken = parseJWT(id_token);
-
-    // Handle Apple email privacy
-    const email = decodedToken.email?.toLowerCase();
-    const isEmailPrivate = !email || email.includes('@privaterelay.appleid.com');
-
-    if (isEmailPrivate) {
-      // For private emails, we'll need to ask for email later
-      // Store the Apple user info and return a response indicating email needed
-      log.info(`Apple sign in with private email, user: ${decodedToken.sub}`);
-      return res.status(202).json({
-        needsEmail: true,
-        appleId: decodedToken.sub,
-        name: appleName || decodedToken.name,
+    if (!code) {
+      log.error('❌ Apple OAuth failed: No authorization code provided');
+      return res.status(400).json({
+        error: 'Authorization code is required',
+        details: 'The authorization code from Apple is missing from the request'
       });
     }
 
-    // Check if user exists
-    const user = await prisma.user.findUnique({
-      where: { email },
+    // Validate required configuration
+    if (!appleOAuthConfig.clientId || !appleOAuthConfig.redirectUri) {
+      log.error('❌ Apple OAuth failed: Missing required configuration', {
+        hasClientId: !!appleOAuthConfig.clientId,
+        hasRedirectUri: !!appleOAuthConfig.redirectUri
+      });
+      return res.status(500).json({
+        error: 'Apple OAuth configuration error',
+        details: 'Required Apple OAuth credentials are not configured'
+      });
+    }
+
+    try {
+      log.info('🔑 Generating Apple client secret...');
+      const clientSecret = generateAppleClientSecret();
+      log.info('✅ Apple client secret generated successfully');
+    } catch (secretError: any) {
+      log.error('❌ Failed to generate Apple client secret:', secretError);
+      return res.status(500).json({
+        error: 'Apple client secret generation failed',
+        details: secretError.message || 'Failed to generate JWT for Apple authentication'
+      });
+    }
+
+    log.info('🔄 Exchanging authorization code for tokens...');
+    let tokenResponse;
+    try {
+      tokenResponse = await axios.post('https://appleid.apple.com/auth/token', {
+        code: code,
+        client_id: appleOAuthConfig.clientId,
+        client_secret: generateAppleClientSecret(),
+        redirect_uri: appleOAuthConfig.redirectUri,
+        grant_type: 'authorization_code',
+      }, {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded'
+        }
+      });
+      log.info('✅ Token exchange successful, response status:', tokenResponse.status);
+    } catch (tokenError: any) {
+      log.error('❌ Apple token exchange failed:', {
+        message: tokenError.message,
+        status: tokenError.response?.status,
+        statusText: tokenError.response?.statusText,
+        data: tokenError.response?.data,
+        config: {
+          url: tokenError.config?.url,
+          method: tokenError.config?.method,
+          clientId: appleOAuthConfig.clientId?.substring(0, 10) + '...',
+          redirectUri: appleOAuthConfig.redirectUri
+        }
+      });
+      return res.status(500).json({
+        error: 'Apple token exchange failed',
+        details: tokenError.response?.data?.error_description || tokenError.message,
+        appleError: tokenError.response?.data?.error
+      });
+    }
+
+    const { id_token, access_token, refresh_token } = tokenResponse.data;
+    log.info('Token response received:', {
+      hasIdToken: !!id_token,
+      hasAccessToken: !!access_token,
+      hasRefreshToken: !!refresh_token,
+      idTokenLength: id_token?.length
     });
 
-    if (user) {
-      // User exists - check if they have Apple auth
-      const hasAppleAuth = user.method === 'apple';
+    if (!id_token) {
+      log.error('❌ Apple OAuth failed: No ID token in response', tokenResponse.data);
+      return res.status(500).json({
+        error: 'Invalid Apple token response',
+        details: 'ID token missing from Apple response'
+      });
+    }
 
-      if (hasAppleAuth) {
-        // User already has Apple linked - log them in
-        const authData = await generateAuthTokens(user);
-        const userInterface = toUserInterface(user);
+    try {
+      log.info('🔓 Decoding Apple ID token...');
+      // Decode the ID token to get user info
+      const decodedToken = parseJWT(id_token);
+      log.info('✅ ID token decoded successfully:', {
+        hasEmail: !!decodedToken.email,
+        hasSub: !!decodedToken.sub,
+        email: decodedToken.email?.substring(0, 10) + '...',
+        sub: decodedToken.sub?.substring(0, 10) + '...'
+      });
 
-        log.info(`Apple login for existing user: ${email}`);
-        return res.json({
-          success: "Login successful: " + userInterface.name + "!",
+      // Handle Apple email privacy
+      const email = decodedToken.email?.toLowerCase();
+      const isEmailPrivate = !email || email.includes('@privaterelay.appleid.com');
+
+      log.info('Email privacy check:', {
+        hasEmail: !!email,
+        isPrivate: isEmailPrivate,
+        email: email || 'No email provided'
+      });
+
+      if (isEmailPrivate) {
+        // For private emails, we'll need to ask for email later
+        log.info('📧 Apple sign in with private email, user:', decodedToken.sub);
+        return res.status(202).json({
+          needsEmail: true,
+          appleId: decodedToken.sub,
+          name: appleName || decodedToken.name,
+          accessToken: access_token,
+          refreshToken: refresh_token
+        });
+      }
+
+      log.info('👤 Checking for existing user with email:', email);
+      // Check if user exists
+      const user = await prisma.user.findUnique({
+        where: { email },
+      });
+
+      if (user) {
+        log.info('✅ Existing user found:', {
+          userId: user.id,
+          name: user.name,
+          method: user.method,
+          hasAppleAuth: user.method === 'apple'
+        });
+
+        // User exists - check if they have Apple auth
+        const hasAppleAuth = user.method === 'apple';
+
+        if (hasAppleAuth) {
+          // User already has Apple linked - log them in
+          log.info('🔐 Logging in existing Apple user:', email);
+          const authData = await generateAuthTokens(user);
+          const userInterface = toUserInterface(user);
+
+          log.info('✅ Apple login successful for existing user:', email);
+          return res.json({
+            success: "Login successful: " + userInterface.name + "!",
+            userData: {
+              user: userInterface,
+              tokens: authData,
+            },
+          });
+        } else {
+          // User exists but no Apple auth - offer to link
+          log.info('⚠️ User exists without Apple auth:', { email, existingMethod: user.method });
+          return res.status(409).json({
+            error: 'Account with this email already exists. Please link your Apple account in settings.',
+            requiresAccountLinking: true,
+            existingEmail: email,
+            existingMethod: user.method
+          });
+        }
+      } else {
+        log.info('👤 Creating new Apple user account for email:', email);
+
+        // New user - create account
+        const generatedPassword = Math.random().toString(36).slice(-12) + "Aa1!";
+        const userName = appleName || decodedToken.name || "Apple User";
+
+        log.info('📝 Creating user with data:', {
+          name: userName,
+          email: email,
+          method: 'apple'
+        });
+
+        const newUser = await prisma.user.create({
+          data: {
+            name: userName,
+            email: email,
+            password: await bcrypt.hash(generatedPassword, 10),
+            image: null, // Apple doesn't provide profile picture by default
+            method: 'apple',
+            isVerified: true, // Apple emails are verified
+          },
+        });
+
+        log.info('✅ New user created:', { userId: newUser.id, email: newUser.email });
+
+        try {
+          // Send welcome email
+          log.info('📧 Sending welcome email...');
+          await createOrUpdateContact({
+            email: newUser.email,
+            name: newUser.name,
+            country: newUser.country || undefined,
+            signupMethod: 'apple',
+          });
+
+          // OAuth users are already verified by the provider, no need to send verification email
+          await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
+          log.info('✅ Welcome email and newsletter signup completed');
+        } catch (emailError: any) {
+          log.error('⚠️ Email services failed but continuing:', emailError.message);
+          // Don't fail the auth flow if email services fail
+        }
+
+        const authData = await generateAuthTokens(newUser);
+        const userInterface = toUserInterface(newUser);
+
+        log.info('✅ New Apple user created and logged in successfully:', email);
+        res.json({
+          success: "User " + userInterface.email + " created and logged in successfully!",
           userData: {
             user: userInterface,
             tokens: authData,
           },
         });
-      } else {
-        // User exists but no Apple auth - offer to link
-        log.info(`User exists without Apple auth: ${email}`);
-        return res.status(409).json({
-          error: 'Account with this email already exists. Please link your Apple account in settings.',
-          requiresAccountLinking: true,
-          existingEmail: email,
-        });
       }
-    } else {
-      // New user - create account
-      const generatedPassword = Math.random().toString(36).slice(-12) + "Aa1!";
-      const userName = appleName || decodedToken.name || "Apple User";
-
-      const newUser = await prisma.user.create({
-        data: {
-          name: userName,
-          email: email,
-          password: await bcrypt.hash(generatedPassword, 10),
-          image: null, // Apple doesn't provide profile picture by default
-          method: 'apple',
-          isVerified: true, // Apple emails are verified
-        },
+    } catch (tokenDecodeError: any) {
+      log.error('❌ Failed to decode Apple ID token:', {
+        message: tokenDecodeError.message,
+        stack: tokenDecodeError.stack
       });
-
-      // Send welcome email
-      await createOrUpdateContact({
-        email: newUser.email,
-        name: newUser.name,
-        country: newUser.country || undefined,
-        signupMethod: 'google',
-      });
-      // OAuth users are already verified by the provider, no need to send verification email
-      await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
-
-      const authData = await generateAuthTokens(newUser);
-      const userInterface = toUserInterface(newUser);
-
-      log.info(`New user created via Apple: ${email}`);
-      res.json({
-        success: "User " + userInterface.email + " created and logged in successfully!",
-        userData: {
-          user: userInterface,
-          tokens: authData,
-        },
+      return res.status(500).json({
+        error: 'Apple ID token validation failed',
+        details: tokenDecodeError.message
       });
     }
   } catch (error: any) {
-    log.error('Apple OAuth error:', error);
-    res.status(500).json({ error: 'Apple authentication failed' });
+    log.error('❌ Apple OAuth callback error:', {
+      message: error.message,
+      stack: error.stack,
+      name: error.name,
+      code: error.code,
+      isAxiosError: error.isAxiosError,
+      response: error.response?.data,
+      config: error.config
+    });
+
+    res.status(500).json({
+      error: 'Apple authentication failed',
+      details: error.message,
+      step: 'Unknown error in Apple OAuth flow'
+    });
   }
 });
 
