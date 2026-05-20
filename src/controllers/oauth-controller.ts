@@ -170,10 +170,15 @@ export const appleOAuthHealthCheck = asyncWrapper(
     const healthStatus = {
       status: 'unknown',
       configuration: {
-        clientId: {
+        serviceId: {
           present: !!appleOAuthConfig.clientId,
           value: appleOAuthConfig.clientId ? `${appleOAuthConfig.clientId.substring(0, 8)}...` : 'MISSING',
           prefix: appleOAuthConfig.clientId?.substring(0, 3) || 'N/A'
+        },
+        appId: {
+          present: !!appleOAuthConfig.appId,
+          value: appleOAuthConfig.appId ? `${appleOAuthConfig.appId.substring(0, 8)}...` : 'MISSING',
+          prefix: appleOAuthConfig.appId?.substring(0, 3) || 'N/A'
         },
         redirectUri: {
           present: !!appleOAuthConfig.redirectUri,
@@ -190,7 +195,8 @@ export const appleOAuthHealthCheck = asyncWrapper(
         },
       },
       environmentVariables: {
-        APPLE_CLIENT_ID: !!process.env.APPLE_CLIENT_ID,
+        APPLE_SERVICE_ID: !!process.env.APPLE_SERVICE_ID,
+        APPLE_APP_ID: !!process.env.APPLE_APP_ID,
         APPLE_REDIRECT_URI: !!process.env.APPLE_REDIRECT_URI,
         APPLE_TEAM_ID: !!process.env.APPLE_TEAM_ID,
         APPLE_KEY_ID: !!process.env.APPLE_KEY_ID,
@@ -204,9 +210,9 @@ export const appleOAuthHealthCheck = asyncWrapper(
       timestamp: new Date().toISOString()
     };
 
-    // Check if all required config is present
+    // Check if all required config is present (at least service ID or app ID)
     const allConfigPresent =
-      healthStatus.configuration.clientId.present &&
+      (healthStatus.configuration.serviceId.present || healthStatus.configuration.appId.present) &&
       healthStatus.configuration.redirectUri.present &&
       healthStatus.configuration.teamId.present &&
       healthStatus.configuration.keyId.present &&
@@ -236,8 +242,56 @@ export const appleOAuthHealthCheck = asyncWrapper(
   }
 );
 
+/**
+ * Health check endpoint for Google OAuth configuration
+ */
+export const googleOAuthHealthCheck = asyncWrapper(
+  async (req: Request, res: Response) => {
+    log.info('🔍 Google OAuth health check requested');
+
+    const healthStatus = {
+      status: 'unknown',
+      configuration: {
+        clientId: {
+          present: !!googleOAuthConfig.clientId,
+          value: googleOAuthConfig.clientId ? `${googleOAuthConfig.clientId.substring(0, 8)}...` : 'MISSING'
+        },
+        redirectUri: {
+          present: !!googleOAuthConfig.redirectUri,
+          value: googleOAuthConfig.redirectUri || 'MISSING',
+          isValid: googleOAuthConfig.redirectUri?.startsWith('https://') || false
+        }
+      },
+      environmentVariables: {
+        GOOGLE_CLIENT_ID: !!process.env.GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET: !!process.env.GOOGLE_CLIENT_SECRET,
+        GOOGLE_REDIRECT_URI: !!process.env.GOOGLE_REDIRECT_URI
+      },
+      timestamp: new Date().toISOString()
+    };
+
+    // Check if all required config is present
+    const allConfigPresent =
+      healthStatus.configuration.clientId.present &&
+      healthStatus.configuration.redirectUri.present &&
+      healthStatus.environmentVariables.GOOGLE_CLIENT_SECRET.present;
+
+    if (allConfigPresent) {
+      healthStatus.status = 'configured';
+    } else {
+      healthStatus.status = 'missing_configuration';
+    }
+
+    log.info('Google OAuth health check result:', healthStatus.status);
+    res.json(healthStatus);
+  }
+);
+
 export const appleOAuthConfig = {
-  clientId: process.env.APPLE_CLIENT_ID || "",
+  // Service ID for web-based OAuth authentication
+  clientId: process.env.APPLE_SERVICE_ID || "",
+  // App ID (Bundle ID) for native iOS app authentication
+  appId: process.env.APPLE_APP_ID || "",
   redirectUri: process.env.APPLE_REDIRECT_URI || "https://app.learnrithm.com/api/auth/apple/callback",
   teamId: process.env.APPLE_TEAM_ID || "",
   keyId: process.env.APPLE_KEY_ID || "",
@@ -281,8 +335,10 @@ export const handleAppleCallback = asyncWrapper(
 
     // Validate Apple OAuth configuration
     log.info('Apple OAuth config check:', {
-      hasClientId: !!appleOAuthConfig.clientId,
-      clientIdPrefix: appleOAuthConfig.clientId?.substring(0, 10) + '...',
+      hasServiceId: !!appleOAuthConfig.clientId,
+      serviceIdPrefix: appleOAuthConfig.clientId?.substring(0, 10) + '...',
+      hasAppId: !!appleOAuthConfig.appId,
+      appIdPrefix: appleOAuthConfig.appId?.substring(0, 10) + '...',
       hasRedirectUri: !!appleOAuthConfig.redirectUri,
       redirectUri: appleOAuthConfig.redirectUri,
       hasTeamId: !!appleOAuthConfig.teamId,
@@ -297,10 +353,11 @@ export const handleAppleCallback = asyncWrapper(
       });
     }
 
-    // Validate required configuration
-    if (!appleOAuthConfig.clientId || !appleOAuthConfig.redirectUri) {
+    // Validate required configuration (need at least service ID or app ID)
+    if ((!appleOAuthConfig.clientId && !appleOAuthConfig.appId) || !appleOAuthConfig.redirectUri) {
       log.error('❌ Apple OAuth failed: Missing required configuration', {
-        hasClientId: !!appleOAuthConfig.clientId,
+        hasServiceId: !!appleOAuthConfig.clientId,
+        hasAppId: !!appleOAuthConfig.appId,
         hasRedirectUri: !!appleOAuthConfig.redirectUri
       });
       return res.status(500).json({
@@ -310,8 +367,9 @@ export const handleAppleCallback = asyncWrapper(
     }
 
     try {
-      log.info('🔑 Generating Apple client secret...');
-      const clientSecret = generateAppleClientSecret();
+      // Use Service ID for web-based OAuth (default)
+      log.info('🔑 Generating Apple client secret with Service ID...');
+      const clientSecret = generateAppleClientSecret(true); // true = use service ID
       log.info('✅ Apple client secret generated successfully');
     } catch (secretError: any) {
       log.error('❌ Failed to generate Apple client secret:', secretError);

@@ -311,11 +311,15 @@ export const generateVerifyEmailToken = async (user: User): Promise<string> => {
  * Apple requires a JWT client secret generated from your private key.
  * @returns The generated Apple client secret JWT.
  */
-export const generateAppleClientSecret = (): string => {
+export const generateAppleClientSecret = (useServiceId: boolean = true): string => {
   const privateKey = process.env.APPLE_PRIVATE_KEY;
   const keyId = process.env.APPLE_KEY_ID;
   const teamId = process.env.APPLE_TEAM_ID;
-  const clientId = process.env.APPLE_CLIENT_ID;
+
+  // Use Service ID for web-based OAuth, App ID for native iOS app authentication
+  const clientId = useServiceId
+    ? process.env.APPLE_SERVICE_ID
+    : process.env.APPLE_APP_ID;
 
   log.debug('Apple client secret generation config check:', {
     hasPrivateKey: !!privateKey,
@@ -323,6 +327,7 @@ export const generateAppleClientSecret = (): string => {
     hasKeyId: !!keyId,
     hasTeamId: !!teamId,
     hasClientId: !!clientId,
+    useServiceId: useServiceId,
     keyIdPrefix: keyId?.substring(0, 8) + '...',
     teamIdPrefix: teamId?.substring(0, 8) + '...',
     clientIdPrefix: clientId?.substring(0, 8) + '...'
@@ -333,7 +338,10 @@ export const generateAppleClientSecret = (): string => {
       hasPrivateKey: !!privateKey,
       hasKeyId: !!keyId,
       hasTeamId: !!teamId,
-      hasClientId: !!clientId
+      hasClientId: !!clientId,
+      useServiceId: useServiceId,
+      hasServiceId: !!process.env.APPLE_SERVICE_ID,
+      hasAppId: !!process.env.APPLE_APP_ID
     });
     throw new Error("Missing Apple OAuth configuration");
   }
