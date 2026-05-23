@@ -167,32 +167,58 @@ export const appleOAuthHealthCheck = asyncWrapper(
   async (req: Request, res: Response) => {
     log.info('🔍 Apple OAuth health check requested');
 
+    // Validate private key format
+    const privateKey = process.env.APPLE_PRIVATE_KEY;
+    let privateKeyValidation = {
+      present: !!privateKey,
+      length: privateKey?.length || 0,
+      format: 'Unknown format',
+      hasValidPEMHeaders: false,
+      hasValidEndMarker: false,
+      isValid: false
+    };
+
+    if (privateKey) {
+      privateKeyValidation.format = privateKey.includes('BEGIN') ? 'PEM format' : 'Unknown format';
+      privateKeyValidation.hasValidPEMHeaders = privateKey.includes('BEGIN PRIVATE KEY') || privateKey.includes('BEGIN RSA PRIVATE KEY');
+      privateKeyValidation.hasValidEndMarker = privateKey.includes('END PRIVATE KEY') || privateKey.includes('END RSA PRIVATE KEY');
+      privateKeyValidation.isValid = privateKeyValidation.hasValidPEMHeaders && privateKeyValidation.hasValidEndMarker;
+    }
+
     const healthStatus = {
       status: 'unknown',
       configuration: {
         serviceId: {
           present: !!appleOAuthConfig.clientId,
           value: appleOAuthConfig.clientId ? `${appleOAuthConfig.clientId.substring(0, 8)}...` : 'MISSING',
-          prefix: appleOAuthConfig.clientId?.substring(0, 3) || 'N/A'
+          prefix: appleOAuthConfig.clientId?.substring(0, 3) || 'N/A',
+          format: appleOAuthConfig.clientId?.startsWith('com.') ? 'Reverse domain format' : 'Unknown format'
         },
         appId: {
           present: !!appleOAuthConfig.appId,
           value: appleOAuthConfig.appId ? `${appleOAuthConfig.appId.substring(0, 8)}...` : 'MISSING',
-          prefix: appleOAuthConfig.appId?.substring(0, 3) || 'N/A'
+          prefix: appleOAuthConfig.appId?.substring(0, 3) || 'N/A',
+          format: appleOAuthConfig.appId?.startsWith('com.') ? 'Bundle ID format' : 'Unknown format'
         },
         redirectUri: {
           present: !!appleOAuthConfig.redirectUri,
           value: appleOAuthConfig.redirectUri || 'MISSING',
-          isValid: appleOAuthConfig.redirectUri?.startsWith('https://') || false
+          isValid: appleOAuthConfig.redirectUri?.startsWith('https://') || false,
+          matchesProduction: appleOAuthConfig.redirectUri?.includes('learnrithm.com') || false
         },
         teamId: {
           present: !!appleOAuthConfig.teamId,
-          value: appleOAuthConfig.teamId ? `${appleOAuthConfig.teamId.substring(0, 8)}...` : 'MISSING'
+          value: appleOAuthConfig.teamId ? `${appleOAuthConfig.teamId.substring(0, 8)}...` : 'MISSING',
+          length: appleOAuthConfig.teamId?.length || 0,
+          isValid: appleOAuthConfig.teamId?.length === 10 // Apple Team IDs are typically 10 characters
         },
         keyId: {
           present: !!appleOAuthConfig.keyId,
-          value: appleOAuthConfig.keyId ? `${appleOAuthConfig.keyId.substring(0, 8)}...` : 'MISSING'
+          value: appleOAuthConfig.keyId ? `${appleOAuthConfig.keyId.substring(0, 8)}...` : 'MISSING',
+          length: appleOAuthConfig.keyId?.length || 0,
+          isValid: appleOAuthConfig.keyId?.length === 10 // Apple Key IDs are typically 10 characters
         },
+        privateKey: privateKeyValidation
       },
       environmentVariables: {
         APPLE_SERVICE_ID: !!process.env.APPLE_SERVICE_ID,
@@ -202,8 +228,7 @@ export const appleOAuthHealthCheck = asyncWrapper(
         APPLE_KEY_ID: !!process.env.APPLE_KEY_ID,
         APPLE_PRIVATE_KEY: {
           present: !!process.env.APPLE_PRIVATE_KEY,
-          length: process.env.APPLE_PRIVATE_KEY?.length || 0,
-          format: process.env.APPLE_PRIVATE_KEY?.includes('BEGIN') ? 'PEM format' : 'Unknown format'
+          configured: process.env.APPLE_PRIVATE_KEY !== 'your_apple_private_key_here'
         }
       },
       clientSecretGeneration: 'not_tested',
@@ -215,8 +240,11 @@ export const appleOAuthHealthCheck = asyncWrapper(
       (healthStatus.configuration.serviceId.present || healthStatus.configuration.appId.present) &&
       healthStatus.configuration.redirectUri.present &&
       healthStatus.configuration.teamId.present &&
+      healthStatus.configuration.teamId.isValid &&
       healthStatus.configuration.keyId.present &&
-      healthStatus.environmentVariables.APPLE_PRIVATE_KEY.present;
+      healthStatus.configuration.keyId.isValid &&
+      healthStatus.configuration.privateKey.present &&
+      healthStatus.configuration.privateKey.isValid;
 
     if (allConfigPresent) {
       healthStatus.status = 'configured';
@@ -231,6 +259,15 @@ export const appleOAuthHealthCheck = asyncWrapper(
         healthStatus.clientSecretGeneration = 'failed';
         healthStatus.clientSecretError = error.message;
         healthStatus.status = 'misconfigured';
+        healthStatus.errorDetails = {
+          message: error.message,
+          name: error.name,
+          missingConfig: !healthStatus.environmentVariables.APPLE_SERVICE_ID && !healthStatus.environmentVariables.APPLE_APP_ID ? 'APPLE_SERVICE_ID or APPLE_APP_ID' :
+                          !healthStatus.environmentVariables.APPLE_TEAM_ID ? 'APPLE_TEAM_ID' :
+                          !healthStatus.environmentVariables.APPLE_KEY_ID ? 'APPLE_KEY_ID' :
+                          !healthStatus.environmentVariables.APPLE_PRIVATE_KEY?.present ? 'APPLE_PRIVATE_KEY' :
+                          'Unknown configuration issue'
+        };
         log.error('❌ Apple client secret generation test failed:', error.message);
       }
     } else {
