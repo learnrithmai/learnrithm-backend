@@ -208,6 +208,9 @@ router.get("/apple/health", asyncWrapper(appleOAuthHealthCheck));
  *               name:
  *                 type: object
  *                 description: Name object from Apple
+ *               clientType:
+ *                 type: string
+ *                 description: Optional client hint (e.g., "ios", "native", "web")
  *     responses:
  *       200:
  *         description: Login/signup successful

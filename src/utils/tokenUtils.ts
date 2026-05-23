@@ -318,8 +318,8 @@ export const generateAppleClientSecret = (useServiceId: boolean = true): string 
 
   // Use Service ID for web-based OAuth, App ID for native iOS app authentication
   const clientId = useServiceId
-    ? process.env.APPLE_SERVICE_ID
-    : process.env.APPLE_APP_ID;
+    ? process.env.APPLE_SERVICE_ID?.trim()
+    : process.env.APPLE_APP_ID?.trim();
 
   log.debug('Apple client secret generation config check:', {
     hasPrivateKey: !!privateKey,

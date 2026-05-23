@@ -330,12 +330,88 @@ export const googleOAuthHealthCheck = asyncWrapper(
 
 export const appleOAuthConfig = {
   // Service ID for web-based OAuth authentication
-  clientId: process.env.APPLE_SERVICE_ID || "",
+  clientId: process.env.APPLE_SERVICE_ID?.trim() || "",
   // App ID (Bundle ID) for native iOS app authentication
-  appId: process.env.APPLE_APP_ID || "",
-  redirectUri: process.env.APPLE_REDIRECT_URI || "https://app.learnrithm.com/api/v2/oauth/apple/callback",
-  teamId: process.env.APPLE_TEAM_ID || "",
-  keyId: process.env.APPLE_KEY_ID || "",
+  appId: process.env.APPLE_APP_ID?.trim() || "",
+  redirectUri: process.env.APPLE_REDIRECT_URI?.trim() || "https://app.learnrithm.com/api/v2/oauth/apple/callback",
+  teamId: process.env.APPLE_TEAM_ID?.trim() || "",
+  keyId: process.env.APPLE_KEY_ID?.trim() || "",
+};
+
+type AppleOAuthClientSelection = {
+  clientId: string;
+  useServiceId: boolean;
+  reason: string;
+  clientTypeRaw: string;
+  isNativeUserAgent: boolean;
+};
+
+const resolveAppleOAuthClient = (req: Request): AppleOAuthClientSelection => {
+  const clientTypeRaw = String(req.body?.clientType || req.body?.platform || "").toLowerCase();
+  const userAgent = String(req.headers["user-agent"] || "").toLowerCase();
+  const isNativeUserAgent = /cfnetwork|darwin|ios|iphone|ipad|ipod|learnrithmapp/.test(userAgent);
+
+  const forceServiceId = ["web", "service", "service_id"].includes(clientTypeRaw);
+  const forceAppId = ["native", "ios", "app", "app_id"].includes(clientTypeRaw);
+
+  let useServiceId = true;
+  let reason = "default";
+
+  if (forceServiceId) {
+    useServiceId = true;
+    reason = "clientType=service";
+  } else if (forceAppId) {
+    useServiceId = false;
+    reason = "clientType=app";
+  } else {
+    useServiceId = !isNativeUserAgent;
+    reason = isNativeUserAgent ? "user-agent=native" : "user-agent=web";
+  }
+
+  const clientId = useServiceId ? appleOAuthConfig.clientId : appleOAuthConfig.appId;
+
+  return {
+    clientId,
+    useServiceId,
+    reason,
+    clientTypeRaw,
+    isNativeUserAgent,
+  };
+};
+
+const normalizeAppleName = (rawName: unknown, fallbackName?: string): string => {
+  if (typeof rawName === "string") {
+    const trimmed = rawName.trim();
+    return trimmed || fallbackName?.trim() || "Apple User";
+  }
+
+  if (rawName && typeof rawName === "object") {
+    const nameObj = rawName as {
+      givenName?: string;
+      familyName?: string;
+      middleName?: string;
+      namePrefix?: string;
+      nameSuffix?: string;
+      nickname?: string;
+    };
+    const parts = [
+      nameObj.namePrefix,
+      nameObj.givenName,
+      nameObj.middleName,
+      nameObj.familyName,
+      nameObj.nameSuffix,
+    ].filter((part) => typeof part === "string" && part.trim().length > 0) as string[];
+
+    if (parts.length > 0) {
+      return parts.join(" ");
+    }
+
+    if (typeof nameObj.nickname === "string" && nameObj.nickname.trim()) {
+      return nameObj.nickname.trim();
+    }
+  }
+
+  return fallbackName?.trim() || "Apple User";
 };
 
 /**
@@ -415,8 +491,28 @@ export const handleAppleCallback = asyncWrapper(
       });
     }
 
-    const clientId = appleOAuthConfig.appId || appleOAuthConfig.clientId;
-    const useServiceId = clientId === appleOAuthConfig.clientId;
+    const clientSelection = resolveAppleOAuthClient(req);
+    log.info('Apple OAuth client selection:', {
+      useServiceId: clientSelection.useServiceId,
+      reason: clientSelection.reason,
+      clientType: clientSelection.clientTypeRaw || 'auto',
+      isNativeUserAgent: clientSelection.isNativeUserAgent,
+    });
+
+    if (!clientSelection.clientId) {
+      const missingVariable = clientSelection.useServiceId ? 'APPLE_SERVICE_ID' : 'APPLE_APP_ID';
+      log.error('❌ Apple OAuth failed: Missing client ID for selected flow', {
+        missingVariable,
+        useServiceId: clientSelection.useServiceId,
+      });
+      return res.status(500).json({
+        error: 'Apple OAuth configuration error',
+        details: `Missing ${missingVariable} for ${clientSelection.useServiceId ? 'web' : 'native'} Apple Sign-In`,
+      });
+    }
+
+    const clientId = clientSelection.clientId;
+    const useServiceId = clientSelection.useServiceId;
 
     try {
       log.info('🔑 Generating Apple client secret...', {
@@ -435,13 +531,17 @@ export const handleAppleCallback = asyncWrapper(
     log.info('🔄 Exchanging authorization code for tokens...');
     let tokenResponse;
     try {
-      tokenResponse = await axios.post('https://appleid.apple.com/auth/token', {
-        code: code,
-        client_id: clientId,
-        client_secret: generateAppleClientSecret(useServiceId),
-        redirect_uri: appleOAuthConfig.redirectUri,
-        grant_type: 'authorization_code',
-      }, {
+      const tokenParams = new URLSearchParams();
+      tokenParams.append('code', code);
+      tokenParams.append('client_id', clientId);
+      tokenParams.append('client_secret', generateAppleClientSecret(useServiceId));
+      tokenParams.append('grant_type', 'authorization_code');
+
+      if (useServiceId) {
+        tokenParams.append('redirect_uri', appleOAuthConfig.redirectUri);
+      }
+
+      tokenResponse = await axios.post('https://appleid.apple.com/auth/token', tokenParams.toString(), {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded'
         }
@@ -504,13 +604,35 @@ export const handleAppleCallback = asyncWrapper(
         email: email || 'No email provided'
       });
 
+      const normalizedName = normalizeAppleName(appleName, decodedToken.name);
+
       if (isEmailPrivate) {
+        if (email) {
+          const existingPrivateUser = await prisma.user.findUnique({
+            where: { email },
+          });
+
+          if (existingPrivateUser && existingPrivateUser.method === 'apple') {
+            log.info('🔐 Logging in existing Apple user with private relay email:', email);
+            const authData = await generateAuthTokens(existingPrivateUser);
+            const userInterface = toUserInterface(existingPrivateUser);
+
+            return res.json({
+              success: "Login successful: " + userInterface.name + "!",
+              userData: {
+                user: userInterface,
+                tokens: authData,
+              },
+            });
+          }
+        }
+
         // For private emails, we'll need to ask for email later
         log.info('📧 Apple sign in with private email, user:', decodedToken.sub);
         return res.status(202).json({
           needsEmail: true,
           appleId: decodedToken.sub,
-          name: appleName || decodedToken.name,
+          name: normalizedName,
           accessToken: access_token,
           refreshToken: refresh_token
         });
@@ -562,7 +684,7 @@ export const handleAppleCallback = asyncWrapper(
 
         // New user - create account
         const generatedPassword = Math.random().toString(36).slice(-12) + "Aa1!";
-        const userName = appleName || decodedToken.name || "Apple User";
+        const userName = normalizedName;
 
         log.info('📝 Creating user with data:', {
           name: userName,
@@ -694,9 +816,11 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
     // Create new user with private email
     const generatedPassword = Math.random().toString(36).slice(-12) + "Aa1!";
 
+    const normalizedName = normalizeAppleName(name);
+
     const newUser = await prisma.user.create({
       data: {
-        name: name || "Apple User",
+        name: normalizedName,
         email: email.toLowerCase(),
         password: await bcrypt.hash(generatedPassword, 10),
         image: null,
