@@ -250,10 +250,14 @@ export const appleOAuthHealthCheck = asyncWrapper(
       healthStatus.status = 'configured';
       try {
         // Test client secret generation
-        log.info('🧪 Testing Apple client secret generation...');
-        const clientSecret = generateAppleClientSecret();
+        const useServiceIdForTest = !healthStatus.configuration.appId.present && healthStatus.configuration.serviceId.present;
+        log.info('🧪 Testing Apple client secret generation...', {
+          target: useServiceIdForTest ? 'service_id' : 'app_id'
+        });
+        const clientSecret = generateAppleClientSecret(useServiceIdForTest);
         healthStatus.clientSecretGeneration = 'success';
         healthStatus.clientSecretLength = clientSecret.length;
+        healthStatus.clientSecretTarget = useServiceIdForTest ? 'service_id' : 'app_id';
         log.info('✅ Apple client secret generation test passed');
       } catch (error: any) {
         healthStatus.clientSecretGeneration = 'failed';
@@ -329,7 +333,7 @@ export const appleOAuthConfig = {
   clientId: process.env.APPLE_SERVICE_ID || "",
   // App ID (Bundle ID) for native iOS app authentication
   appId: process.env.APPLE_APP_ID || "",
-  redirectUri: process.env.APPLE_REDIRECT_URI || "https://app.learnrithm.com/api/auth/apple/callback",
+  redirectUri: process.env.APPLE_REDIRECT_URI || "https://app.learnrithm.com/api/v2/oauth/apple/callback",
   teamId: process.env.APPLE_TEAM_ID || "",
   keyId: process.env.APPLE_KEY_ID || "",
 };
@@ -342,8 +346,16 @@ export const getAppleAuthUrl = asyncWrapper(
   try {
     const { state } = req.query;
     const scopes = ['name', 'email'];
+    const authClientId = appleOAuthConfig.clientId || appleOAuthConfig.appId;
 
-    const authUrl = `https://appleid.apple.com/auth/authorize?client_id=${appleOAuthConfig.clientId}&redirect_uri=${encodeURIComponent(appleOAuthConfig.redirectUri)}&response_type=code&response_mode=query&scope=${encodeURIComponent(scopes.join(' '))}&state=${state || 'apple_auth'}`;
+    if (!authClientId) {
+      return res.status(500).json({
+        error: 'Apple OAuth configuration error',
+        details: 'Apple Service ID or App ID is required'
+      });
+    }
+
+    const authUrl = `https://appleid.apple.com/auth/authorize?client_id=${authClientId}&redirect_uri=${encodeURIComponent(appleOAuthConfig.redirectUri)}&response_type=code&response_mode=query&scope=${encodeURIComponent(scopes.join(' '))}&state=${state || 'apple_auth'}`;
 
     log.info('Apple Auth URL generated');
     res.json({ authUrl });
@@ -403,10 +415,14 @@ export const handleAppleCallback = asyncWrapper(
       });
     }
 
+    const clientId = appleOAuthConfig.appId || appleOAuthConfig.clientId;
+    const useServiceId = clientId === appleOAuthConfig.clientId;
+
     try {
-      // Use Service ID for web-based OAuth (default)
-      log.info('🔑 Generating Apple client secret with Service ID...');
-      const clientSecret = generateAppleClientSecret(true); // true = use service ID
+      log.info('🔑 Generating Apple client secret...', {
+        target: useServiceId ? 'service_id' : 'app_id'
+      });
+      const clientSecret = generateAppleClientSecret(useServiceId);
       log.info('✅ Apple client secret generated successfully');
     } catch (secretError: any) {
       log.error('❌ Failed to generate Apple client secret:', secretError);
@@ -421,8 +437,8 @@ export const handleAppleCallback = asyncWrapper(
     try {
       tokenResponse = await axios.post('https://appleid.apple.com/auth/token', {
         code: code,
-        client_id: appleOAuthConfig.clientId,
-        client_secret: generateAppleClientSecret(),
+        client_id: clientId,
+        client_secret: generateAppleClientSecret(useServiceId),
         redirect_uri: appleOAuthConfig.redirectUri,
         grant_type: 'authorization_code',
       }, {
@@ -440,7 +456,7 @@ export const handleAppleCallback = asyncWrapper(
         config: {
           url: tokenError.config?.url,
           method: tokenError.config?.method,
-          clientId: appleOAuthConfig.clientId?.substring(0, 10) + '...',
+          clientId: clientId?.substring(0, 10) + '...',
           redirectUri: appleOAuthConfig.redirectUri
         }
       });
