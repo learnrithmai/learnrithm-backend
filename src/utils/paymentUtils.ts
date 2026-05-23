@@ -216,7 +216,7 @@ export async function getUnifiedSubscriptionStatus(
 
     // 2. Check Polar/Paystack (web-based subscriptions)
     // If subscriptions not provided, fetch them
-    let activeSubscriptions = subscriptions;
+    const activeSubscriptions = subscriptions;
     if (!activeSubscriptions) {
       // We can't import prisma here due to circular dependencies,
       // so this should be called with subscriptions provided
