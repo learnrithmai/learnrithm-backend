@@ -19,6 +19,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:openai": "tsx scripts/test-openai-key.ts",
+    "test:speed": "tsx scripts/test-parallel-speed.ts",
     "lint": "eslint \"src/**/*.{ts,tsx}\" --fix --quiet",
     "type-check": "tsc --noEmit",
     "format": "prettier --write \"src/**/*.{ts,tsx}\"",
@@ -39,6 +40,7 @@
   "homepage": "https://github.com/learnrithmai/learnrithm-backend#readme",
   "description": "",
   "dependencies": {
+    "@adheil_gupta/react-native-latex-renderer": "^1.1.1",
     "@auth/core": "^0.37.4",
     "@auth/express": "^0.8.4",
     "@faker-js/faker": "^9.6.0",
@@ -87,6 +89,7 @@
     "pino": "^9.6.0",
     "rate-limiter-flexible": "^6.2.1",
     "react-dom": "19.2.0",
+    "react-native-webview": "^13.16.1",
     "safe-regex": "^2.1.1",
     "sha1": "^1.1.1",
     "supports-color": "^7.2.0",

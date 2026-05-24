@@ -213,6 +213,33 @@ export const listCourses = async (req: Request, res: Response) => {
   res.json({ success: true, courses });
 };
 
+/** GET /courses/dashboard — optimized list for dashboard (lightweight, limited) */
+export const listDashboardCourses = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string };
+  const limit = parseInt(req.query.limit as string) || 10;
+
+  const courses = await prisma.course.findMany({
+    where: { userEmail: user.email },
+    select: {
+      id: true,
+      title: true,
+      mainTopic: true,
+      subtopic: true,
+      progress: true,
+      completed: true,
+      createdAt: true,
+      updatedAt: true,
+      contentType: true,
+      difficulty: true,
+      // Exclude heavy content and metadata fields
+    },
+    orderBy: { updatedAt: "desc" },
+    take: limit,
+  });
+
+  res.json({ success: true, courses });
+};
+
 /** POST /courses — create (or upsert) a course */
 export const createCourse = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };

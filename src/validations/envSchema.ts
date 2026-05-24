@@ -41,6 +41,9 @@ export const envSchema = z.object({
   CONVERTKIT_FORM_ID: z.string().optional().describe('ConvertKit form ID for newsletter subscription'),
   CONVERTKIT_SEQUENCE_ID: z.string().optional().describe('ConvertKit sequence ID for automated email sequences'),
 
+  // YouTube API configuration
+  YOUTUBE_API_KEY: z.string().optional().describe('YouTube Data API v3 key for searching educational videos'),
+
   // Environment
   NODE_ENV: z.enum(["development", "production"]).default("development"),
   ALLOWED_ORIGINS: z.preprocess((val) => {

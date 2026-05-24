@@ -38,6 +38,7 @@ import {
 import {
   saveQuizResult,
   getQuizResults,
+  getDashboardQuizResults,
   createQuizResult,
   generatePersonalizedCourse,
   generateProgressiveCourse,
@@ -88,6 +89,7 @@ router.post("/upload-document", frontendSessionAuth, uploadAndExtract);
 // ─── Quiz Result & Recommendation routes (require auth) ──────
 router.post("/save-result", frontendSessionAuth, asyncWrapper(saveQuizResult));
 router.get("/results", frontendSessionAuth, asyncWrapper(getQuizResults));
+router.get("/dashboard", frontendSessionAuth, asyncWrapper(getDashboardQuizResults));
 router.post("/results", frontendSessionAuth, asyncWrapper(createQuizResult));
 router.post("/generate-personalized-course", frontendSessionAuth, asyncWrapper(generatePersonalizedCourse));
 router.post("/generate-progressive-course", frontendSessionAuth, asyncWrapper(generateProgressiveCourse));
