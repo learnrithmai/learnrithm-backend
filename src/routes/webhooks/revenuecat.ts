@@ -6,7 +6,7 @@
  * Updates user subscription status in MongoDB based on RevenueCat events.
  */
 
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import { Router } from 'express';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
@@ -47,7 +47,7 @@ interface RevenueCatEvent {
  * In the RevenueCat dashboard, set an Authorization header value (a secret string).
  * Store that same string in REVENUECAT_WEBHOOK_AUTH_HEADER env var.
  */
-function verifyRevenueCatWebhook(req: Request, res: Response, next: Function) {
+function verifyRevenueCatWebhook(req: Request, res: Response, next: NextFunction) {
   const authHeader = req.headers['authorization'];
   const expectedSecret = process.env.REVENUECAT_WEBHOOK_AUTH_HEADER;
 

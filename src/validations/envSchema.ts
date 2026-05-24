@@ -141,6 +141,19 @@ export const envSchema = z.object({
 
   // Local NGROK used
   NGROK_AUTHTOKEN: z.string().optional(),
+
+  // Apple OAuth Configuration
+  APPLE_APP_ID: z.string().optional().describe('Apple App ID (Bundle ID) for native iOS apps'),
+  APPLE_SERVICE_ID: z.string().optional().describe('Apple Service ID for web-based authentication'),
+  APPLE_TEAM_ID: z.string().optional().describe('Apple Team ID from Apple Developer account'),
+  APPLE_KEY_ID: z.string().optional().describe('Apple Key ID from Apple Developer account'),
+  APPLE_PRIVATE_KEY: z.string().optional().describe('Apple Private Key for OAuth'),
+  APPLE_REDIRECT_URI: z.string().url().optional().describe('Apple OAuth redirect URI'),
+
+  // Google OAuth Configuration
+  GOOGLE_CLIENT_ID: z.string().optional().describe('Google OAuth Client ID'),
+  GOOGLE_CLIENT_SECRET: z.string().optional().describe('Google OAuth Client Secret'),
+  GOOGLE_REDIRECT_URI: z.string().url().optional().describe('Google OAuth Redirect URI'),
 });
 
 // Infer ENV type from the schema

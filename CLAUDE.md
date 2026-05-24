@@ -13,6 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm test` - Run tests with Vitest
 - `npm run test:watch` - Run tests in watch mode
 - `npm run test:coverage` - Run tests with coverage report
+- `npm run test:openai` - Test OpenAI API key connectivity
 
 ### Code Quality
 - `npm run lint` - Run ESLint with auto-fix
@@ -21,22 +22,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm run lint-stages` - Run lint, type-check, and format (used in CI)
 
 ### Database Operations (Development)
-- `npm run dev:prisma:db` - Push schema changes to MongoDB
+- `npm run dev:prisma:db` - Push schema changes to MongoDB (uses .env.development.local)
 - `npm run dev:prisma:studio` - Open Prisma Studio GUI
 - `npm run dev:prisma:reset` - Reset database with migrations (safe)
 - `npm run dev:prisma:reset:force` - Force reset database (destructive)
+- `npm run prisma:db` - Production Prisma DB push (uses default .env)
 
 ## Architecture Overview
 
 ### Tech Stack
-- **Backend Framework**: Express.js with TypeScript
+- **Backend Framework**: Express.js with TypeScript (CommonJS modules)
 - **Database**: MongoDB with Prisma ORM
 - **Authentication**: JWT tokens with Passport.js, supports both frontend session tokens and backend JWTs
-- **AI Services**: OpenAI API directly and via LangChain (with MongoDB-backed conversation memory)
+- **AI Services**: OpenAI API directly and via LangChain (with MongoDB-backed conversation memory), optional Respan AI gateway
 - **Email**: ZeptoMail (primary) and Brevo/ConvertKit (newsletters)
 - **Payments**: Polar (subscription webhooks) and Paystack
+- **Message Queuing**: Google Cloud PubSub (optional)
 - **Validation**: Zod schemas in `src/validations/`
 - **Testing**: Vitest
+- **Local Tunneling**: ngrok for webhook testing
+
+**TypeScript Configuration**:
+- Path aliases configured: `@/*`, `@controllers/*`, `@middleware/*`, `@routes/*`, `@utils/*`, `@models/*`
+- All imports use these aliases (e.g., `import apiV2Routes from "@routes/api/v2"`)
+- Module system: CommonJS (`"type": "commonjs"` in package.json)
 
 ### Key Architectural Patterns
 
@@ -63,8 +72,9 @@ The app uses a dual JWT system:
   - `langchain-chat-service.ts` - Chat with MongoDB-backed conversation memory
   - `langchain-memory-service.ts` - Memory management with token budget
   - `langchain-token-utils.ts` - Token counting and budgeting
-- **Respan AI Gateway**: Optional gateway (configured via `RESPAN_API_KEY`)
+- **Optional AI Gateway**: Respan AI gateway (configured via `RESPAN_API_KEY` env var)
 - **Model Selection**: Most AI features use `gpt-4o-mini` by default (configured in individual services)
+- **Custom OpenAI Base URL**: Supports custom OpenAI endpoints via `OPENAI_BASE_URL` env var
 
 #### Scheduled Jobs
 Scheduled services use `node-cron` and are initialized in `server.ts`:
@@ -117,6 +127,20 @@ export const initXScheduler = () => {
 - Custom API errors: `src/utils/apiError.ts`
 - Async wrapper: `src/middleware/asyncWrapper.ts` for try-catch in route handlers
 
+#### File Handling Pattern
+- Document processing service: `src/services/fileService.ts`
+- Supports PDF (pdf-parse), DOCX (mammoth), and plain TXT files
+- Image uploads: JPEG, JPG, PNG, GIF, WEBP (defined in `ALLOWED_IMAGE_TYPES`)
+- Maximum file size: 10 MB (`MAX_DOCUMENT_SIZE`)
+- Content length limit: 50,000 characters (truncates with warning)
+- Returns structured `ExtractedDocument` with metadata (content, fileName, fileType, textLength, originalSize, truncated)
+
+#### Production Deployment Pattern
+- Server configured with `app.set("trust proxy", true)` for deployment behind proxies (Heroku, Railway, Docker/Nginx)
+- Compression middleware enabled for response optimization
+- Security headers configured via Helmet
+- All routes under `src/routes/api/v2/` prefix
+
 ### Project Structure
 
 ```
@@ -151,16 +175,26 @@ src/
 ```
 
 ### Environment Configuration
-- Development: `.env.development.local` (loaded by `npm run dev`)
+- Development: `.env.development.local` (loaded by `npm run dev` via `tsx watch --env-file`)
 - Production: Environment variables set by hosting platform
-- Required vars defined in `src/validations/envSchema.ts`
+- Validation: All environment variables validated via Zod schema in `src/validations/envSchema.ts`
 - Example: `.env.example` (do not commit actual .env files)
+- Critical: `dotenv.config()` must be called before other imports (done at top of `server.ts`)
+
+**Important Environment Variables**:
+- `ALLOWED_ORIGINS`: Array of allowed frontend URLs (supports `exp://` for Expo development)
+- `JWT_SECRET`: Required for token signing (has development default)
+- `OPENAI_API_KEY`: Required for AI features (has test default)
+- `DATABASE_URL`: MongoDB connection string (has localhost default)
+- `PORT`: Server port (defaults to 3000, dev script uses 5000)
 
 ### Important Notes
 
-- **Prisma Schema**: The schema is synchronized with the frontend app. Do not modify without approval (see schema header comment).
+- **Prisma Schema**: The schema is synchronized with the frontend app. Do not modify without approval (see schema header comment: `// !!! DO NOT MODIFY WITHOUT APPROVAL !!!`).
 - **AI Token Budgeting**: LangChain chat service automatically trims conversation history to fit within token limits.
 - **Email Rate Limiting**: Scheduled email jobs send in batches (max 100 emails/minute) with randomized delays.
 - **Payment Webhooks**: Polar and Paystack webhooks bypass authentication and have dedicated security middleware (`webhookSecurity.ts`, `paystackWebhookSecurity.ts`).
-- **File Uploads**: Handled via Multer with configurable limits and error handling (`src/middleware/multer/`).
+- **File Uploads**: Handled via Multer with configurable limits and error handling (`src/middleware/multer/`). Document text extraction is CPU-intensive, so it runs on the backend.
 - **Logging**: Custom chalk logger in `src/utils/chalkLogger.ts` with color-coded log levels.
+- **Local Development**: Use ngrok tunneling (`NGROK_AUTHTOKEN`) for webhook testing in development mode.
+- **Environment Loading**: `dotenv.config()` is called before any other imports in `server.ts` to ensure environment variables are available.
