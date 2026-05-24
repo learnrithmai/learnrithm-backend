@@ -197,6 +197,10 @@ model Course {
   // Timestamps
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+
+  @@index([userEmail])
+  @@index([updatedAt])
+  @@index([userEmail, updatedAt])
 }
 
 model Game {
@@ -720,6 +724,7 @@ model QuizResult {
   @@index([topic])
   @@index([createdAt])
   @@index([userId, createdAt])
+  @@index([userEmail, createdAt])
   @@index([userEmail, topic])
 }
 

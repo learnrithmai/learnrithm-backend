@@ -43,6 +43,7 @@ export const startCourseGeneration = async (
     country,
     school,
     curriculum,
+    selectedTopics,
   } = req.body;
 
   // Validate required fields
@@ -76,6 +77,7 @@ export const startCourseGeneration = async (
     country,
     school,
     curriculum,
+    selectedTopics,
   }).catch((err) => {
     logger.error(
       "CourseGeneration",

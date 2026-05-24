@@ -26,6 +26,7 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import {
   listCourses,
+  listDashboardCourses,
   createCourse,
   getCourse,
   updateCourse,
@@ -54,6 +55,7 @@ router.get("/certificate/verify", asyncWrapper(verifyCertificate));
 
 // ─── Protected routes (require auth) ──────────────────────────
 router.get("/", frontendSessionAuth, asyncWrapper(listCourses));
+router.get("/dashboard", frontendSessionAuth, asyncWrapper(listDashboardCourses));
 router.post("/", frontendSessionAuth, asyncWrapper(createCourse));
 router.post("/fix-completion-status", frontendSessionAuth, asyncWrapper(fixCompletionStatus));
 router.post("/certificate/claim", frontendSessionAuth, asyncWrapper(claimCertificate));

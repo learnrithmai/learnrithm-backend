@@ -11,6 +11,7 @@ import openaiService from "../openai/openaiService";
 import costTracker from "../openai/costTracker";
 import jobManager from "../jobs/jobManager";
 import logger from "../../utils/chalkLogger";
+import youtubeService from "../youtube/youtubeService";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -28,6 +29,7 @@ interface CourseGenerationInput {
   country?: string;
   school?: string;
   curriculum?: string;
+  selectedTopics?: Array<{ id: string; name: string; subtopics: string[] }>;
 }
 
 interface GeneratedTopic {
@@ -66,6 +68,46 @@ const CHUNK_SIZE = 2; // Topics per OpenAI call
 const MAX_DOC_LENGTH = 8000;
 
 // ---------------------------------------------------------------------------
+// Concurrency Limiter
+// ---------------------------------------------------------------------------
+
+/**
+ * Simple semaphore for limiting concurrent OpenAI API requests.
+ * Lifecycle: Created per function call to ensure clean state.
+ * Thread-safe: Node.js single-threaded event loop ensures atomic operations.
+ */
+class ConcurrencyLimiter {
+  private maxConcurrent: number;
+  private running: number;
+  private queue: Array<() => void>;
+
+  constructor(maxConcurrent: number = 8) {
+    this.maxConcurrent = maxConcurrent;
+    this.running = 0;
+    this.queue = [];
+  }
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    // Wait if we've hit the concurrency limit
+    if (this.running >= this.maxConcurrent) {
+      await new Promise<void>(resolve => this.queue.push(resolve));
+    }
+
+    this.running++;
+    try {
+      return await fn();
+    } finally {
+      this.running--;
+      // Process next item in queue if any
+      if (this.queue.length > 0) {
+        const next = this.queue.shift();
+        if (next) next();
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
 
@@ -90,16 +132,18 @@ export async function runCourseGeneration(
     country,
     school,
     curriculum,
+    selectedTopics,
   } = input;
 
   const isDocumentBased = !!(documentContent && documentContent.length > 100);
-  const totalTopics = Math.min(Math.max(topicCount, 2), 10);
+  const hasUserSelections = selectedTopics && selectedTopics.length > 0;
+  const totalTopics = hasUserSelections ? selectedTopics.length : Math.min(Math.max(topicCount, 2), 10);
 
   // Total steps: validate (1) + generate chunks (N) + content generation (1) + merge (1) + complete (1)
   const chunkCount = Math.ceil(totalTopics / CHUNK_SIZE);
   const totalSteps = 1 + chunkCount + 1 + 1 + 1;
 
-  logger.info("CourseGeneration", `Starting job ${jobId}: course="${course}", totalTopics=${totalTopics}, isDocumentBased=${isDocumentBased}`);
+  logger.info("CourseGeneration", `Starting job ${jobId}: course="${course}", totalTopics=${totalTopics}, isDocumentBased=${isDocumentBased}, hasUserSelections=${hasUserSelections}`);
 
   try {
     // ---- Step 1: Validate & Prepare ----
@@ -125,7 +169,21 @@ export async function runCourseGeneration(
 
     let allTopics: GeneratedTopic[];
 
-    if (isDocumentBased) {
+    // If user selected specific topics, use those instead of generating new ones
+    if (hasUserSelections) {
+      logger.info("CourseGeneration", `Using ${selectedTopics.length} user-selected topics`);
+      allTopics = selectedTopics.map((selectedTopic, index) => ({
+        title: selectedTopic.name,
+        subtopics: selectedTopic.subtopics.map((subtopicName) => ({
+          title: subtopicName,
+          theory: "",
+          youtube: "",
+          image: "",
+          done: false,
+        })),
+        order: index + 1,
+      }));
+    } else if (isDocumentBased) {
       allTopics = await generateFromDocument(
         jobId,
         userId,
@@ -167,7 +225,7 @@ export async function runCourseGeneration(
       percentage: 70,
     });
 
-    await generateContentForSubtopics(allTopics, mainTopic, educationLevel, language, userId);
+    await generateContentForSubtopicsParallel(allTopics, mainTopic, educationLevel, language, userId, jobId, totalSteps);
 
     // ---- Merge & Re-index ----
     jobManager.updateProgress(jobId, {
@@ -645,57 +703,124 @@ function parseTopicsFromResponse(
 }
 
 // ---------------------------------------------------------------------------
-// Content Generation Helper
+// Content Generation Helper (Parallel)
 // ---------------------------------------------------------------------------
 
-async function generateContentForSubtopics(
+async function generateContentForSubtopicsParallel(
   topics: GeneratedTopic[],
   mainTopic: string,
   educationLevel: string,
   language: string,
-  userId: string
+  userId: string,
+  jobId: string,
+  totalSteps: number
 ): Promise<void> {
   const totalSubtopics = topics.reduce((sum, topic) => sum + topic.subtopics.length, 0);
-  let processedSubtopics = 0;
+  if (totalSubtopics === 0) {
+    logger.info("CourseGeneration", "No subtopics to generate content for");
+    return;
+  }
+
+  // Collect all subtopic generation tasks
+  const generationTasks = [];
+  const subtopicRefs: Array<{ topic: GeneratedTopic; subtopic: any }> = [];
 
   for (const topic of topics) {
     for (const subtopic of topic.subtopics) {
-      try {
+      generationTasks.push(async () => {
         const startTime = Date.now();
+        let result = null;
+        let success = false;
+        let error = null;
 
-        const result = await openaiService.generateSubtopicContent({
-          mainTopic,
-          subtopicTitle: subtopic.title,
-          contentType: "Text",
-          educationLevel,
-          language,
-        });
+        try {
+          result = await openaiService.generateSubtopicContent({
+            mainTopic,
+            subtopicTitle: subtopic.title,
+            contentType: "Text",
+            educationLevel,
+            language,
+          });
+          success = true;
+        } catch (err) {
+          error = err instanceof Error ? err.message : String(err);
+          logger.error("CourseGeneration", `Failed to generate content for subtopic "${subtopic.title}": ${error}`);
+        }
 
-        // Update the subtopic with generated content
-        subtopic.theory = result.content;
-        subtopic.youtube = ""; // Could be enhanced with YouTube search
-        subtopic.image = "";   // Could be enhanced with image generation
+        // Track cost if successful
+        if (success && result) {
+          await costTracker.track({
+            userId,
+            endpoint: "generate-course/subtopic-content",
+            model: result.model,
+            usage: result.usage,
+            durationMs: Date.now() - startTime,
+          });
 
-        // Track cost
-        await costTracker.track({
-          userId,
-          endpoint: "generate-course/subtopic-content",
-          model: result.model,
-          usage: result.usage,
-          durationMs: Date.now() - startTime,
-        });
+          // Update the subtopic with generated content
+          subtopic.theory = result.content;
+          
+          // Search for YouTube video for this subtopic
+          try {
+            const youtubeResult = await youtubeService.searchVideosForSubtopic(
+              subtopic.title,
+              mainTopic,
+              educationLevel
+            );
+            if (youtubeResult.videos.length > 0) {
+              subtopic.youtube = youtubeResult.videos[0].videoId;
+              logger.debug("CourseGeneration", `Found YouTube video for "${subtopic.title}": ${subtopic.youtube}`);
+            } else {
+              subtopic.youtube = "";
+            }
+          } catch (error) {
+            logger.warn("CourseGeneration", `Failed to search YouTube for "${subtopic.title}":`, error);
+            subtopic.youtube = "";
+          }
+          
+          subtopic.image = "";   // Could be enhanced with image generation
+        } else {
+          // Keep empty if generation fails
+          subtopic.theory = "";
+        }
 
-        processedSubtopics++;
-        const progress = Math.round((processedSubtopics / totalSubtopics) * 20) + 70; // 70-90% range
-        logger.debug("CourseGeneration", `Generated content for subtopic ${processedSubtopics}/${totalSubtopics} (${progress}%)`);
+        return { success, error, subtopicTitle: subtopic.title, durationMs: Date.now() - startTime };
+      });
 
-      } catch (error) {
-        logger.error("CourseGeneration", `Failed to generate content for subtopic "${subtopic.title}": ${error instanceof Error ? error.message : String(error)}`);
-        // Continue with other subtopics even if one fails
-        subtopic.theory = ""; // Keep empty if generation fails
-      }
+      subtopicRefs.push({ topic, subtopic });
     }
   }
 
-  logger.success("CourseGeneration", `Generated content for ${processedSubtopics}/${totalSubtopics} subtopics`);
+  logger.info("CourseGeneration", `Starting parallel generation for ${totalSubtopics} subtopics`);
+
+  // Process all subtopics in parallel with concurrency limiting
+  const MAX_CONCURRENT = 10; // Limit concurrent OpenAI calls to avoid rate limiting
+  const results: Array<any> = [];
+  let completedCount = 0;
+
+  // Process tasks in batches to manage concurrency
+  for (let i = 0; i < generationTasks.length; i += MAX_CONCURRENT) {
+    const batchTasks = generationTasks.slice(i, i + MAX_CONCURRENT);
+    const batchResults = await Promise.allSettled(batchTasks.map(task => task()));
+
+    // Update progress after each batch
+    completedCount += batchResults.length;
+    const progress = Math.round((completedCount / totalSubtopics) * 20) + 70; // 70-90% range
+    jobManager.updateProgress(jobId, {
+      step: totalSteps - 2,
+      totalSteps,
+      percentage: progress,
+      currentStepName: `Generated ${completedCount}/${totalSubtopics} subtopics`
+    });
+    logger.debug("CourseGeneration", `Generated content for ${completedCount}/${totalSubtopics} subtopics (${progress}%)`);
+
+    results.push(...batchResults);
+  }
+
+  // Log results summary
+  const successful = results.filter(r => r.status === "fulfilled" && r.value.success).length;
+  const failed = results.filter(r => r.status === "fulfilled" && !r.value.success).length;
+  const errored = results.filter(r => r.status === "rejected").length;
+
+  logger.success("CourseGeneration", `Parallel generation complete: ${successful} successful, ${failed} failed, ${errored} errored out of ${totalSubtopics} subtopics`);
 }

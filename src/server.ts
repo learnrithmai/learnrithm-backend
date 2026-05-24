@@ -73,8 +73,9 @@ app.use(enhancedOriginEnforcement);
 app.use(rateLimiterMiddleware);
 
 // Parse urlencoded and json request bodies
-app.use(express.urlencoded({ limit: "1mb", extended: true }));
-app.use(express.json({ limit: "1mb" }));
+// Increased limits to handle AI-generated course content which can be very large
+app.use(express.urlencoded({ limit: "10mb", extended: true }));
+app.use(express.json({ limit: "10mb" }));
 
 // Middleware for cookies
 app.use(cookieParser());

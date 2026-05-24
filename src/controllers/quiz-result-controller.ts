@@ -242,6 +242,37 @@ export const getQuizResults = async (
 };
 
 /**
+ * GET /quiz/dashboard
+ *
+ * Optimized list of quiz results for dashboard (lightweight, limited).
+ */
+export const getDashboardQuizResults = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const user = getUser(req);
+  const limit = parseInt(req.query.limit as string) || 10;
+
+  const quizResults = await prisma.quizResult.findMany({
+    where: { userId: user.id },
+    select: {
+      id: true,
+      topic: true,
+      score: true,
+      totalQuestions: true,
+      accuracy: true,
+      createdAt: true,
+      completed: true,
+      // Exclude heavy questions and analysis fields
+    },
+    orderBy: { createdAt: "desc" },
+    take: limit,
+  });
+
+  res.json({ success: true, quizResults });
+};
+
+/**
  * POST /quiz/results
  *
  * Create a bare quiz result without analysis or side-effects.
