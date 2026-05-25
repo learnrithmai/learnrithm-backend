@@ -30,7 +30,9 @@ const router = Router({ mergeParams: true });
 
 
 // Apply validation with the custom error handler
-router.post("/register", validate(registerUserSchema), registerUser);
+router.post("/register", validate(registerUserSchema, {
+  returnDetailedErrors: true,
+}), registerUser);
 
 //test
 router.get("/test", async (req, res) => {

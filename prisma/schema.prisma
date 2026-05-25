@@ -135,17 +135,25 @@ model User {
   subscriptionPurchasedAt DateTime?
   revenuecatEntitlements  String[]   @default([])  // Array of active entitlement IDs from RevenueCat
 
+  // OneSignal Push Notification Fields
+  oneSignalPlayerId String?  // OneSignal device identifier for push notifications
+  oneSignalEnabled  Boolean @default(true)  // User notification preference toggle
+
   // User Acquisition Data
   howDidYouFindUs String?
   whoAreYou       String?
   
   // Privacy and Terms
   privacyPolicy   Boolean   @default(false)
-  
+
   // Account Status
   lastLogin       DateTime?
   createdAt       DateTime? @default(now())
   archived        Boolean   @default(false)
+
+  // Free Tier Usage Tracking
+  coursesGeneratedCount   Int      @default(0)  // Total courses generated (lifetime)
+  quizQuestionsGeneratedCount Int @default(0)  // Total quiz questions generated (cumulative)
 }
 
 //////////////////////////

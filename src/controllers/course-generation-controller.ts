@@ -11,6 +11,7 @@ import { Request, Response } from "express";
 import jobManager from "../services/jobs/jobManager";
 import { runCourseGeneration } from "../services/course/courseGenerationService";
 import logger from "../utils/chalkLogger";
+import { canGenerateCourse, incrementCourseCount } from "@/utils/usageUtils";
 
 // ---------------------------------------------------------------------------
 // Helper
@@ -30,6 +31,17 @@ export const startCourseGeneration = async (
   res: Response,
 ): Promise<void> => {
   const userId = getUserId(req);
+
+  // Check if user can generate a course (server-side enforcement)
+  const courseCheck = await canGenerateCourse(userId);
+  if (!courseCheck.canGenerate) {
+    res.status(403).json({
+      error: courseCheck.reason,
+      requiresUpgrade: true,
+      remainingQuota: courseCheck.remainingQuota,
+    });
+    return;
+  }
 
   const {
     course,
@@ -63,6 +75,14 @@ export const startCourseGeneration = async (
 
   // Create job
   const jobId = jobManager.createJob(userId, "course-generation");
+
+  // Increment course count (atomic operation)
+  try {
+    await incrementCourseCount(userId);
+  } catch (error) {
+    logger.error("Failed to increment course count:", error);
+    // Don't fail the job if increment fails, but log it
+  }
 
   // Start generation in background (don't await)
   runCourseGeneration(jobId, userId, {

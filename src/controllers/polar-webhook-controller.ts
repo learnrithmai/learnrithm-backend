@@ -1,6 +1,7 @@
 ﻿import { Request, Response } from 'express';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
+import { notifyWelcomePro } from '@/services/oneSignalService';
 
 interface PolarWebhookEvent {
     type: string;
@@ -165,6 +166,11 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
         // Continue execution despite referral error
     }
 
+    // Fire-and-forget: welcome to Pro notification
+    notifyWelcomePro(user.id).catch((error) => {
+        log.error('Failed to send welcome Pro notification:', error);
+    });
+
     log.success(`Order paid processed for ${email} - Plan: ${planType}`);
 }
 
@@ -292,6 +298,11 @@ async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void
         // Continue execution despite referral error
     }
 
+    // Fire-and-forget: welcome to Pro notification
+    notifyWelcomePro(user.id).catch((error) => {
+        log.error('Failed to send welcome Pro notification:', error);
+    });
+
     log.success(`Subscription created for ${email} - Plan: ${planType}`);
 }
 
@@ -353,6 +364,12 @@ async function handleSubscriptionUpdated(event: PolarWebhookEvent): Promise<void
             where: { id: user.id },
             data: { plan: planType }
         });
+
+        // Fire-and-forget: welcome to Pro notification
+        notifyWelcomePro(user.id).catch((error) => {
+            log.error('Failed to send welcome Pro notification:', error);
+        });
+
         log.success(`Subscription updated for ${email} - Plan: ${planType}`);
     } else if (status === 'canceled' || status === 'past_due') {
         await prisma.user.update({

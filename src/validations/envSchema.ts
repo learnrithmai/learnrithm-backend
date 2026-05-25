@@ -44,6 +44,10 @@ export const envSchema = z.object({
   // YouTube API configuration
   YOUTUBE_API_KEY: z.string().optional().describe('YouTube Data API v3 key for searching educational videos'),
 
+  // OneSignal configuration
+  ONESIGNAL_REST_API_KEY: z.string().optional().describe('OneSignal REST API key for sending push notifications'),
+  ONESIGNAL_APP_ID: z.string().optional().describe('OneSignal App ID for push notifications'),
+
   // Environment
   NODE_ENV: z.enum(["development", "production"]).default("development"),
   ALLOWED_ORIGINS: z.preprocess((val) => {

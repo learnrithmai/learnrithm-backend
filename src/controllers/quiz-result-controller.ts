@@ -17,6 +17,7 @@ import { z } from "zod";
 import jobManager from "@/services/jobs/jobManager";
 import { runCourseGeneration } from "@/services/course/courseGenerationService";
 import logger from "@/utils/chalkLogger";
+import { notifyQuizGenerated } from "@/services/oneSignalService";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -197,6 +198,11 @@ export const saveQuizResult = async (
   });
 
   recentSaves.set(dedupKey, now);
+
+  // Fire-and-forget: send quiz completion notification
+  notifyQuizGenerated(user.id, quizResult.id, body.topic).catch((error) => {
+    logger.warn('[QuizResult] Failed to send quiz notification:', error);
+  });
 
   // Fire-and-forget: generate personalized course from failed concepts
   if (failedConcepts.length >= 2) {

@@ -137,11 +137,11 @@ export const registerUser = asyncWrapper(
 
         const tokens = await generateAuthTokens(toUserInterface(createdUser));
         return { createdUser, tokens };
-      }); 
-      
+      });
+
       const { createdUser, tokens } = result;
+
       // Build the client user object first, before any email sending
-      // This ensures the client doesn't hang waiting for emails to be sent
       const clientUser: ClientUserCookieSchemaType = {
         user: {
           id: createdUser.id,
@@ -161,8 +161,8 @@ export const registerUser = asyncWrapper(
         userData: clientUser,
       });
 
-      // AFTER sending the response, handle the email sending asynchronously
-      // Use setImmediate instead of process.nextTick for true asynchronous behavior
+      // AFTER the transaction completes, handle the email sending asynchronously
+      // Use setImmediate for true asynchronous behavior
       setImmediate(async () => {
         try {
           console.log("Starting asynchronous email sending process");
@@ -171,9 +171,9 @@ export const registerUser = asyncWrapper(
           const nameParts = (name || '').trim().split(/\s+/);
           const firstName = nameParts[0] || '';
           const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
-          
-          // Sync contact to Brevo
-          await createOrUpdateContact({
+
+          // Sync contact to Brevo (non-blocking)
+          createOrUpdateContact({
             email: normalizedEmail,
             firstName: firstName,
             lastName: lastName,
@@ -182,6 +182,9 @@ export const registerUser = asyncWrapper(
             whoAreYou: whoAreYou || 'Not specified',
             age: age ? Number(age) : undefined,
             signupMethod: method || 'unknown'
+          }).catch(error => {
+            console.warn('Brevo contact sync failed:', error);
+            // Don't throw - allow signup to complete even if sync fails
           });
 
           // Non-blocking ConvertKit newsletter subscription
@@ -194,7 +197,7 @@ export const registerUser = asyncWrapper(
               });
               // Don't throw - allow signup to complete even if newsletter subscription fails
             });
-          
+
           // Prepare user object for emails
           const userObject = {
             name,
