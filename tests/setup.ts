@@ -19,12 +19,13 @@ global.console = {
 };
 
 // Set test environment variables
-process.env.NODE_ENV = 'test';
+process.env.NODE_ENV = 'development';
 
 // Mock environment variables that might be required
 process.env.JWT_SECRET = 'test-jwt-secret';
 process.env.OPENAI_API_KEY = 'test-openai-key';
 process.env.COST_TRACKER_ENABLED = 'false';
+process.env.ALLOWED_ORIGINS = JSON.stringify(['http://localhost:3000']);
 
 // Global test utilities
 export const mockJobId = 'test-job-' + Date.now();

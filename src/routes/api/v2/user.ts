@@ -22,6 +22,7 @@ import {
   updateLanguageSchema,
   updatePasswordSchema,
 } from "@/validations/userSchema";
+import { getUserUsageStats } from "@/utils/usageUtils";
 
 const router = Router({ mergeParams: true });
 
@@ -54,6 +55,16 @@ router.post("/delete-user/:email", validate(getUserSchema), DeleteUserInfo);
 router.get("/me", frontendSessionAuth, asyncWrapper(getMe));
 router.post("/image", frontendSessionAuth, asyncWrapper(updateImage));
 router.get("/quiz-data", frontendSessionAuth, asyncWrapper(getQuizDashboard));
+router.get("/usage", frontendSessionAuth, asyncWrapper(async (req: any, res: any) => {
+  const user = req.user as { id: string };
+
+  try {
+    const usageStats = await getUserUsageStats(user.id);
+    res.json(usageStats);
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch usage statistics' });
+  }
+}));
 
 // â”€â”€â”€ Phase 6: New user endpoints (all require frontendSessionAuth) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 import {

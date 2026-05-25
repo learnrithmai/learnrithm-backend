@@ -30,6 +30,7 @@ import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
 import assignmentRouter from "./assignments";
 import progressRouter from "./progress";
+import onesignalRouter from "./onesignal";
 
 const router = Router();
 
@@ -54,6 +55,7 @@ router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhook
 router.use("/user", user);
 router.use("/streak", streakRouter);
 router.use("/progress", progressRouter);
+router.use("/onesignal", frontendSessionAuth, onesignalRouter);
 router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);

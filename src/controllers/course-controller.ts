@@ -18,6 +18,7 @@ async function generateUUID(): Promise<string> {
 import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
 import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
 import logger from "@/utils/chalkLogger";
+import { notifyCourseGenerated } from "@/services/oneSignalService";
 
 // ─── Zod Schemas ──────────────────────────────────────────
 
@@ -285,6 +286,14 @@ export const createCourse = async (req: Request, res: Response) => {
       metadata: data.metadata,
     },
   });
+
+  // Send push notification for course generation (fire and forget)
+  if (user?.id && course?.id && course?.title) {
+    notifyCourseGenerated(user.id, course.id, course.title).catch((error) => {
+      logger.error('[Course] Failed to send course notification:', error);
+    });
+  }
+
   res.status(201).json({ success: true, course, message: "Course created successfully" });
 };
 

@@ -9,6 +9,7 @@ import { Request, Response } from "express";
 import openaiService, { ChatMessage } from "../services/openai/openaiService";
 import costTracker from "../services/openai/costTracker";
 import logger from "../utils/chalkLogger";
+import { canGenerateQuizQuestions, incrementQuizQuestionCount } from "@/utils/usageUtils";
 
 // ---------------------------------------------------------------------------
 // Helper: extract userId from req.user (set by frontendSessionAuth)
@@ -294,16 +295,38 @@ export const generateQuiz = async (
   }
 
   const userId = getUserId(req);
+  const numQuestions = numberOfQuestions || 10;
+
+  // Check if user can generate quiz questions (server-side enforcement)
+  const quizCheck = await canGenerateQuizQuestions(userId, numQuestions);
+  if (!quizCheck.canGenerate) {
+    res.status(403).json({
+      error: quizCheck.reason,
+      requiresUpgrade: true,
+      remainingQuota: quizCheck.remainingQuota,
+      allowedQuestionCount: quizCheck.allowedQuestionCount,
+    });
+    return;
+  }
+
   const startTime = Date.now();
 
   const result = await openaiService.generateQuiz({
     topic,
     difficulty,
-    numberOfQuestions,
+    numberOfQuestions: numQuestions,
     educationLevel,
     language,
     subtopics,
   });
+
+  // Increment quiz question count (atomic operation)
+  try {
+    await incrementQuizQuestionCount(userId, numQuestions);
+  } catch (error) {
+    logger.error("Failed to increment quiz question count:", error);
+    // Don't fail the response if increment fails, but log it
+  }
 
   await costTracker.track({
     userId,

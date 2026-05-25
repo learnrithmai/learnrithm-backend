@@ -39,6 +39,7 @@ import { initParentSubscriptionReminderScheduler } from "./services/scheduler/pa
 import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
 import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
+import { initStreakReminderScheduler } from "./services/scheduler/streakReminderService";
 import { initializeSchedulers } from "./utils/schedulerUtils";
 
 const app: Application = express();
@@ -123,6 +124,7 @@ async function initializeSchedulersAsync(): Promise<void> {
       { name: "Subscription Follow-Up", initFunction: initSubscriptionFollowUpScheduler },
       { name: "Parent Subscription Reminder", initFunction: initParentSubscriptionReminderScheduler },
       { name: "Assignment Reminder", initFunction: initAssignmentReminderScheduler },
+      { name: "Streak Reminder", initFunction: initStreakReminderScheduler },
       { name: "Analytics System", initFunction: initAnalyticsSystem },
       { name: "Partner Services", initFunction: initPartnerServices },
       { name: "Subscription Reconciliation", initFunction: startReconciliationJob }

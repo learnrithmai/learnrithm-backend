@@ -10,6 +10,7 @@ import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { paystackService } from '@/utils/paystackUtils';
 import type { Prisma } from '@prisma/client';
+import { notifyWelcomePro } from '@/services/oneSignalService';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -164,6 +165,11 @@ async function handleSubscriptionCreate(data: PaystackWebhookBody['data']): Prom
       },
     });
 
+    // Fire-and-forget: welcome to Pro notification
+    notifyWelcomePro(customer.email).catch((error) => {
+      log.error('Failed to send welcome Pro notification:', error);
+    });
+
     log.info(`Updated user ${customer.email} plan to ${mapPlanTypeToEnum(plan.interval)}`);
 
     // Email notification (renewal email for existing subscriptions)
@@ -240,6 +246,11 @@ async function handlePaymentSuccess(data: PaystackWebhookBody['data']): Promise<
         data: {
           plan: mapPlanTypeToEnum((metadata.planType as string) || 'monthly'),
         },
+      });
+
+      // Fire-and-forget: welcome to Pro notification
+      notifyWelcomePro((metadata.userId as string) || customer.email).catch((error) => {
+        log.error('Failed to send welcome Pro notification:', error);
       });
 
       log.info(

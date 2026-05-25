@@ -15,6 +15,7 @@ import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
 import { sendEmail } from "@/utils/emailUtils";
+import { notifyQuizGenerated } from "@/services/oneSignalService";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -180,6 +181,11 @@ export const createSession = async (req: Request, res: Response) => {
            <p>Share link: <a href="${joinLink}">${joinLink}</a></p>
            <p>Questions: ${created.numberOfQuestions}</p>`,
   }).catch((e) => console.warn("[quiz] Creator email failed:", e));
+
+  // Fire-and-forget: push notification for quiz session creation
+  notifyQuizGenerated(user.id, created.id, created.title).catch((e) => {
+    console.warn("[quiz] Push notification failed:", e);
+  });
 
   res.status(201).json({
     success: true,
