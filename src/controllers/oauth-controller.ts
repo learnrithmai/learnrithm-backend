@@ -169,7 +169,7 @@ export const appleOAuthHealthCheck = asyncWrapper(
 
     // Validate private key format
     const privateKey = process.env.APPLE_PRIVATE_KEY;
-    let privateKeyValidation = {
+    const privateKeyValidation = {
       present: !!privateKey,
       length: privateKey?.length || 0,
       format: 'Unknown format',
@@ -333,6 +333,11 @@ export const appleOAuthConfig = {
   clientId: process.env.APPLE_SERVICE_ID?.trim() || "",
   // App ID (Bundle ID) for native iOS app authentication
   appId: process.env.APPLE_APP_ID?.trim() || "",
+  // Native iOS app redirect URI (bundle ID as URL scheme)
+  iosRedirectUri: process.env.APPLE_REDIRECT_URI?.trim() || "com.learnrithm.learnrithmai://oauth/callback",
+  // Web redirect URI for web OAuth authentication
+  webRedirectUri: process.env.APPLE_WEB_REDIRECT_URI?.trim() || "https://app.learnrithm.com/api/v2/oauth/apple/callback",
+  // Default redirect URI (fallback to web)
   redirectUri: process.env.APPLE_REDIRECT_URI?.trim() || "https://app.learnrithm.com/api/v2/oauth/apple/callback",
   teamId: process.env.APPLE_TEAM_ID?.trim() || "",
   keyId: process.env.APPLE_KEY_ID?.trim() || "",
@@ -537,9 +542,20 @@ export const handleAppleCallback = asyncWrapper(
       tokenParams.append('client_secret', generateAppleClientSecret(useServiceId));
       tokenParams.append('grant_type', 'authorization_code');
 
-      if (useServiceId) {
-        tokenParams.append('redirect_uri', appleOAuthConfig.redirectUri);
-      }
+      // For native iOS apps, use the bundle ID as redirect URI
+      // For web apps, use the web redirect URI
+      const redirectUri = useServiceId
+        ? appleOAuthConfig.webRedirectUri
+        : appleOAuthConfig.iosRedirectUri;
+
+      tokenParams.append('redirect_uri', redirectUri);
+
+      log.info('🔄 Apple token exchange parameters:', {
+        clientId: clientId?.substring(0, 10) + '...',
+        redirectUri: redirectUri?.substring(0, 30) + '...',
+        useServiceId,
+        isNative: !useServiceId
+      });
 
       tokenResponse = await axios.post('https://appleid.apple.com/auth/token', tokenParams.toString(), {
         headers: {
@@ -557,7 +573,7 @@ export const handleAppleCallback = asyncWrapper(
           url: tokenError.config?.url,
           method: tokenError.config?.method,
           clientId: clientId?.substring(0, 10) + '...',
-          redirectUri: appleOAuthConfig.redirectUri
+          redirectUri: redirectUri?.substring(0, 30) + '...'
         }
       });
       return res.status(500).json({
