@@ -107,6 +107,9 @@ model User {
   birthDate       DateTime?
   age             Int?
   language        String    @default("english")
+
+  // OAuth Identifiers
+  appleId         String?   @unique // Apple Sign-In user identifier (sub from JWT)
   
   // Contact & Location Information
   country         String?

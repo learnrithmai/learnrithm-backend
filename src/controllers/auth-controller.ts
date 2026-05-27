@@ -507,11 +507,14 @@ export const login = asyncWrapper(
 
 export const logout = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
-    const { jwt: refreshToken } = req.cookies;
+    // Check for refresh token in both cookies (web) and request body (mobile/OAuth)
+    const { jwt: refreshTokenFromCookie } = req.cookies;
+    const { refreshToken: refreshTokenFromBody } = req.body;
+    const refreshToken = refreshTokenFromCookie || refreshTokenFromBody;
 
     if (!refreshToken) {
       res.status(204).json({
-        success: "Refresh token not found in cookies, logout success",
+        success: "Refresh token not found, logout success",
       });
       return;
     }
@@ -534,11 +537,18 @@ export const logout = asyncWrapper(
     if (!refreshTokenDoc) {
       res.status(404).json({ error: "Refresh token not found" });
       return;
-    } await tokenModel.delete({ where: { id: refreshTokenDoc.id } });
-    res.clearCookie(
-      "jwt",
-      getCookieOptions(false, refreshTokenDoc.tokenExpires)
-    );
+    }
+
+    await tokenModel.delete({ where: { id: refreshTokenDoc.id } });
+
+    // Only clear cookie if the token came from cookies (not from request body)
+    if (refreshTokenFromCookie) {
+      res.clearCookie(
+        "jwt",
+        getCookieOptions(false, refreshTokenDoc.tokenExpires)
+      );
+    }
+
     res.status(204).send();
   }
 );

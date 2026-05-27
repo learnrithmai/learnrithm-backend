@@ -41,18 +41,27 @@ const frontendSessionAuth = async (
   try {
     const authHeader = req.headers.authorization;
 
+    console.log('[DEBUG] frontendSessionAuth - Request path:', req.path);
+    console.log('[DEBUG] frontendSessionAuth - Auth header:', authHeader ? `${authHeader.substring(0, 20)}...` : 'missing');
+
     if (!authHeader?.startsWith("Bearer ")) {
+      console.log('[DEBUG] frontendSessionAuth - Missing or invalid Bearer token');
       res.status(401).json({ error: "Authentication required" });
       return;
     }
 
     const token = authHeader.substring(7);
+    console.log('[DEBUG] frontendSessionAuth - Token length:', token.length);
+    console.log('[DEBUG] frontendSessionAuth - Token preview:', token.substring(0, 30) + '...');
 
     // Verify the JWT with the shared secret
     let payload: FrontendSessionPayload;
     try {
       payload = jwt.verify(token, ENV.JWT_SECRET) as FrontendSessionPayload;
+      console.log('[DEBUG] frontendSessionAuth - Token verified successfully');
+      console.log('[DEBUG] frontendSessionAuth - Payload:', JSON.stringify(payload, null, 2));
     } catch (err) {
+      console.log('[DEBUG] frontendSessionAuth - Token verification failed:', err);
       if (err instanceof jwt.TokenExpiredError) {
         res.status(401).json({ error: "Session expired" });
         return;
