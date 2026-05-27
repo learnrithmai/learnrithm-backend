@@ -194,23 +194,21 @@ router.get("/apple/health", asyncWrapper(appleOAuthHealthCheck));
  *           schema:
  *             type: object
  *             required:
- *               - code
+ *               - identityToken
+ *               - user
  *             properties:
- *               code:
+ *               identityToken:
  *                 type: string
- *                 description: Authorization code from Apple
- *               state:
- *                 type: string
- *                 description: State parameter for CSRF protection
+ *                 description: Identity token (JWT) from Apple
  *               user:
- *                 type: object
- *                 description: User info from Apple (name only, email is in ID token)
- *               name:
- *                 type: object
- *                 description: Name object from Apple
- *               clientType:
  *                 type: string
- *                 description: Optional client hint (e.g., "ios", "native", "web")
+ *                 description: Apple user identifier (sub from JWT)
+ *               name:
+ *                 type: string
+ *                 description: User's full name (only on first sign-in)
+ *               email:
+ *                 type: string
+ *                 description: User's email (only on first sign-in)
  *     responses:
  *       200:
  *         description: Login/signup successful
@@ -241,10 +239,6 @@ router.get("/apple/health", asyncWrapper(appleOAuthHealthCheck));
  *                   type: string
  *                 name:
  *                   type: string
- *                 accessToken:
- *                   type: string
- *                 refreshToken:
- *                   type: string
  *       409:
  *         description: Account already exists with this email
  *         content:
@@ -270,8 +264,10 @@ router.post("/apple/callback", asyncWrapper((req: any, res: any, next: any) => {
       'referer': req.headers['referer']
     },
     bodyKeys: Object.keys(req.body),
-    hasCode: !!req.body?.code,
+    hasIdentityToken: !!req.body?.identityToken,
+    hasUser: !!req.body?.user,
     hasName: !!req.body?.name,
+    hasEmail: !!req.body?.email,
     ip: req.ip,
     timestamp: new Date().toISOString()
   });

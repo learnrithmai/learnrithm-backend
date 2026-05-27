@@ -13,7 +13,17 @@ import { getUnifiedSubscriptionStatus, getSubscriptionDetails } from "@/utils/pa
 
 /** GET /user/me — subscription/plan info for the authenticated user */
 export const getMe = async (req: Request, res: Response) => {
+  console.log('[DEBUG] getMe - Called');
+  console.log('[DEBUG] getMe - req.user:', req.user ? 'exists' : 'MISSING');
+
   const user = req.user as { id: string; email: string };
+
+  if (!user || !user.id) {
+    console.log('[DEBUG] getMe - No user or user.id in request');
+    return res.status(400).json({ error: "Invalid user data in request" });
+  }
+
+  console.log('[DEBUG] getMe - User ID:', user.id, 'Email:', user.email);
 
   // Fetch user and their subscriptions in parallel
   const [dbUser, userSubscriptions] = await Promise.all([
