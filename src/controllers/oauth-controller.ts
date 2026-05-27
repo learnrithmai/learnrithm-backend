@@ -264,6 +264,12 @@ export const appleOAuthConfig = {
   clientId: process.env.APPLE_SERVICE_ID?.trim() || "",
   // App ID (Bundle ID) for native iOS app authentication
   appId: process.env.APPLE_APP_ID?.trim() || "com.learnrithm.learnrithmai",
+  appId: process.env.APPLE_APP_ID?.trim() || "",
+  // Native iOS app redirect URI (bundle ID as URL scheme)
+  iosRedirectUri: process.env.APPLE_REDIRECT_URI?.trim() || "com.learnrithm.learnrithmai://oauth/callback",
+  // Web redirect URI for web OAuth authentication
+  webRedirectUri: process.env.APPLE_WEB_REDIRECT_URI?.trim() || "https://app.learnrithm.com/api/v2/oauth/apple/callback",
+  // Default redirect URI (fallback to web)
   redirectUri: process.env.APPLE_REDIRECT_URI?.trim() || "https://app.learnrithm.com/api/v2/oauth/apple/callback",
   teamId: process.env.APPLE_TEAM_ID?.trim() || "",
   keyId: process.env.APPLE_KEY_ID?.trim() || "",
