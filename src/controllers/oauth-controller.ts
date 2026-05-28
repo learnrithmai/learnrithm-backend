@@ -7,6 +7,7 @@ import {
 import { toUserInterface } from "@/utils/userUtils";
 import { createOrUpdateContact } from "@/services/brevoService";
 import { convertKitService } from "@/services/convertkit.service";
+import { getUserCountryFromRequest } from "@/utils/locationUtils";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
 import appleSignin from "apple-signin-auth";
@@ -117,6 +118,10 @@ export const handleGoogleCallback = asyncWrapper(
       const decodedToken = parseJWT(id_token);
       const { given_name, family_name, picture } = decodedToken;
 
+      // Detect country from IP
+      const detectedCountry = await getUserCountryFromRequest(req);
+      log.info(`[Google OAuth] Country detection result: ${detectedCountry || 'Not detected'}`);
+
       const newUser = await prisma.user.create({
         data: {
           name: given_name && family_name ? `${given_name} ${family_name}` : googleUser.name,
@@ -125,6 +130,8 @@ export const handleGoogleCallback = asyncWrapper(
           image: picture || googleUser.picture,
           method: 'google',
           isVerified: true,
+          privacyPolicy: true,
+          ...(detectedCountry && { country: detectedCountry }),
         },
       });
 
@@ -614,11 +621,16 @@ export const handleAppleCallback = asyncWrapper(
       const generatedPassword = Math.random().toString(36).slice(-12) + "Aa1!";
       const userName = name || "Apple User";
 
+      // Detect country from IP
+      const detectedCountry = await getUserCountryFromRequest(req);
+      log.info(`[Apple OAuth] Country detection result: ${detectedCountry || 'Not detected'}`);
+
       log.info('📝 Creating user with data:', {
         name: userName,
         email: email,
         appleId: appleId,
-        method: 'apple'
+        method: 'apple',
+        ...(detectedCountry && { country: detectedCountry }),
       });
 
       const newUser = await prisma.user.create({
@@ -630,7 +642,9 @@ export const handleAppleCallback = asyncWrapper(
           image: null, // Apple doesn't provide profile picture by default
           method: 'apple',
           isVerified: true, // Apple emails are verified
-          lastLogin: new Date()
+          privacyPolicy: true,
+          lastLogin: new Date(),
+          ...(detectedCountry && { country: detectedCountry }),
         },
       });
 
@@ -746,6 +760,10 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
 
     const normalizedName = normalizeAppleName(name);
 
+    // Detect country from IP
+    const detectedCountry = await getUserCountryFromRequest(req);
+    log.info(`[Apple Private Email] Country detection result: ${detectedCountry || 'Not detected'}`);
+
     const newUser = await prisma.user.create({
       data: {
         name: normalizedName,
@@ -754,6 +772,8 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
         image: null,
         method: 'apple',
         isVerified: false, // Private email needs verification
+        privacyPolicy: true,
+        ...(detectedCountry && { country: detectedCountry }),
       },
     });
 
