@@ -147,7 +147,7 @@ model User {
   whoAreYou       String?
   
   // Privacy and Terms
-  privacyPolicy   Boolean   @default(false)
+  privacyPolicy   Boolean   @default(true)
 
   // Account Status
   lastLogin       DateTime?
