@@ -79,12 +79,32 @@ export const handleGoogleCallback = asyncWrapper(
     const googleUser = userInfoResponse.data;
     const email = googleUser.email?.toLowerCase();
 
-    // Check if user exists
+    // Check if user exists (including archived accounts)
     const user = await prisma.user.findUnique({
       where: { email },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        method: true,
+        archived: true,
+        archivedAt: true,
+        createdAt: true,
+      }
     });
 
     if (user) {
+      // Check if account was permanently deleted
+      if (user.archived) {
+        log.warn(`Attempted login with deleted Google account: ${email}`);
+        return res.status(410).json({
+          error: 'This account was permanently deleted.',
+          code: 'ACCOUNT_PERMANENTLY_DELETED',
+          deletedAt: user.archivedAt,
+          suggestion: 'Please sign up with a different email address.',
+        });
+      }
+
       // User exists - check if they have Google auth
       const hasGoogleAuth = user.method === 'google';
 
@@ -388,11 +408,12 @@ export const getAppleAuthUrl = asyncWrapper(
 });
 
 /**
- * Handle Apple Sign In callback
+ * Handle Apple Sign In callback - OPTIMIZED VERSION
  * Updated to use identityToken verification instead of authorization code exchange
  */
 export const handleAppleCallback = asyncWrapper(
   async (req: Request, res: Response) => {
+  const startTime = Date.now();
   try {
     log.info('🍎 Apple OAuth callback initiated (identity token verification)');
 
@@ -445,6 +466,7 @@ export const handleAppleCallback = asyncWrapper(
 
     try {
       log.info('🔐 Verifying Apple identity token...');
+      const verifyStart = Date.now();
       // Verify the identity token using Apple's public keys
       const applePayload = await appleSignin.verifyIdToken(identityToken, {
         audience: appleOAuthConfig.appId, // Your bundle identifier
@@ -454,7 +476,8 @@ export const handleAppleCallback = asyncWrapper(
         sub: applePayload.sub?.substring(0, 10) + '...',
         iss: applePayload.iss,
         aud: applePayload.aud,
-        exp: new Date(Number(applePayload.exp) * 1000).toISOString()
+        exp: new Date(Number(applePayload.exp) * 1000).toISOString(),
+        verificationTime: `${Date.now() - verifyStart}ms`
       });
 
       // Verify that the sub (Apple user ID) matches what was sent from frontend
@@ -501,11 +524,34 @@ export const handleAppleCallback = asyncWrapper(
 
       log.info('👤 Checking for existing user by Apple ID:', appleId);
       // First check if user exists by Apple ID (for returning users)
+      const existingUserCheck = Date.now();
       let user = await prisma.user.findFirst({
-        where: { appleId: appleId }
+        where: { appleId: appleId },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          method: true,
+          archived: true,
+          archivedAt: true,
+          createdAt: true,
+          appleId: true,
+        }
       });
+      log.info(`⏱️ User check took ${Date.now() - existingUserCheck}ms`);
 
       if (user) {
+        // Check if account was permanently deleted
+        if (user.archived) {
+          log.warn(`Attempted login with deleted Apple account (by Apple ID): ${user.email}`);
+          return res.status(410).json({
+            error: 'This account was permanently deleted.',
+            code: 'ACCOUNT_PERMANENTLY_DELETED',
+            deletedAt: user.archivedAt,
+            suggestion: 'Please sign up with a different email address.',
+          });
+        }
+
         log.info('✅ Found existing user by Apple ID:', {
           userId: user.id,
           email: user.email,
@@ -521,23 +567,56 @@ export const handleAppleCallback = asyncWrapper(
         const authData = await generateAuthTokens(user);
         const userInterface = toUserInterface(user);
 
-        log.info('✅ Apple login successful for existing user:', user.email);
+        const totalTime = Date.now() - startTime;
+        log.info('✅ Apple login successful for existing user:', {
+          email: user.email,
+          totalTime: `${totalTime}ms`,
+          performance: totalTime < 2000 ? 'FAST' : totalTime < 4000 ? 'OK' : 'SLOW'
+        });
+
         return res.json({
           success: "Login successful: " + userInterface.name + "!",
           userData: {
             user: userInterface,
             tokens: authData,
           },
+          timing: {
+            total: totalTime,
+            database: 'included'
+          }
         });
       }
 
       // If not found by Apple ID, check by email (for users who signed up previously)
       log.info('👤 Checking for existing user by email:', email);
+      const emailCheckStart = Date.now();
       user = await prisma.user.findUnique({
-        where: { email }
+        where: { email },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          method: true,
+          archived: true,
+          archivedAt: true,
+          createdAt: true,
+          appleId: true,
+        }
       });
+      log.info(`⏱️ Email check took ${Date.now() - emailCheckStart}ms`);
 
       if (user) {
+        // Check if account was permanently deleted
+        if (user.archived) {
+          log.warn(`Attempted login with deleted Apple account (by email): ${email}`);
+          return res.status(410).json({
+            error: 'This account was permanently deleted.',
+            code: 'ACCOUNT_PERMANENTLY_DELETED',
+            deletedAt: user.archivedAt,
+            suggestion: 'Please sign up with a different email address.',
+          });
+        }
+
         log.info('✅ Found existing user by email:', {
           userId: user.id,
           email: user.email,
@@ -562,13 +641,23 @@ export const handleAppleCallback = asyncWrapper(
           const authData = await generateAuthTokens(user);
           const userInterface = toUserInterface(user);
 
-          log.info('✅ Apple login successful for migrated user:', email);
+          const totalTime = Date.now() - startTime;
+          log.info('✅ Apple login successful for migrated user:', {
+            email,
+            totalTime: `${totalTime}ms`,
+            performance: totalTime < 2000 ? 'FAST' : totalTime < 4000 ? 'OK' : 'SLOW'
+          });
+
           return res.json({
             success: "Login successful: " + userInterface.name + "!",
             userData: {
               user: userInterface,
               tokens: authData,
             },
+            timing: {
+              total: totalTime,
+              migration: 'included'
+            }
           });
         } else if (hasAppleAuth && user.appleId) {
           // User exists with Apple auth - log them in
@@ -581,13 +670,23 @@ export const handleAppleCallback = asyncWrapper(
           const authData = await generateAuthTokens(user);
           const userInterface = toUserInterface(user);
 
-          log.info('✅ Apple login successful for existing user:', email);
+          const totalTime = Date.now() - startTime;
+          log.info('✅ Apple login successful for existing user:', {
+            email,
+            totalTime: `${totalTime}ms`,
+            performance: totalTime < 2000 ? 'FAST' : totalTime < 4000 ? 'OK' : 'SLOW'
+          });
+
           return res.json({
             success: "Login successful: " + userInterface.name + "!",
             userData: {
               user: userInterface,
               tokens: authData,
             },
+            timing: {
+              total: totalTime,
+              database: 'included'
+            }
           });
         } else {
           // User exists but no Apple auth - automatically link Apple account and login
@@ -604,13 +703,23 @@ export const handleAppleCallback = asyncWrapper(
           const authData = await generateAuthTokens(user);
           const userInterface = toUserInterface(user);
 
-          log.info('✅ Apple account auto-linked and login successful:', email);
+          const totalTime = Date.now() - startTime;
+          log.info('✅ Apple account auto-linked and login successful:', {
+            email,
+            totalTime: `${totalTime}ms`,
+            performance: totalTime < 2000 ? 'FAST' : totalTime < 4000 ? 'OK' : 'SLOW'
+          });
+
           return res.json({
             success: "Login successful: " + userInterface.name + "!",
             userData: {
               user: userInterface,
               tokens: authData,
             },
+            timing: {
+              total: totalTime,
+              accountLinking: 'included'
+            }
           });
         }
       }
@@ -621,16 +730,26 @@ export const handleAppleCallback = asyncWrapper(
       const generatedPassword = Math.random().toString(36).slice(-12) + "Aa1!";
       const userName = name || "Apple User";
 
-      // Detect country from IP
-      const detectedCountry = await getUserCountryFromRequest(req);
-      log.info(`[Apple OAuth] Country detection result: ${detectedCountry || 'Not detected'}`);
+      // OPTIMIZATION: Make country detection non-blocking
+      // Don't await IP geolocation - it can run in background
+      getUserCountryFromRequest(req)
+        .then(detectedCountry => {
+          if (detectedCountry) {
+            log.info(`[Apple OAuth] Background country detection: ${detectedCountry}`);
+            // Update user country in background if detected
+            prisma.user.update({
+              where: { id: newUser.id },
+              data: { country: detectedCountry }
+            }).catch(err => log.warn('Failed to update user country:', err.message));
+          }
+        })
+        .catch(err => log.warn('Country detection failed:', err.message));
 
       log.info('📝 Creating user with data:', {
         name: userName,
         email: email,
         appleId: appleId,
         method: 'apple',
-        ...(detectedCountry && { country: detectedCountry }),
       });
 
       const newUser = await prisma.user.create({
@@ -644,40 +763,58 @@ export const handleAppleCallback = asyncWrapper(
           isVerified: true, // Apple emails are verified
           privacyPolicy: true,
           lastLogin: new Date(),
-          ...(detectedCountry && { country: detectedCountry }),
+          // Skip country for now - will be updated in background
         },
       });
 
-      log.info('✅ New user created:', { userId: newUser.id, email: newUser.email, appleId: newUser.appleId });
+      log.info('✅ New user created:', {
+        userId: newUser.id,
+        email: newUser.email,
+        appleId: newUser.appleId,
+        creationTime: `${Date.now() - startTime}ms`
+      });
 
-      try {
-        // Send welcome email
-        log.info('📧 Sending welcome email...');
-        await createOrUpdateContact({
-          email: newUser.email,
-          name: newUser.name,
-          country: newUser.country || undefined,
-          signupMethod: 'apple',
-        });
+      // OPTIMIZATION: Make email services non-blocking - don't await them
+      // Fire and forget - this saves 1-4 seconds from auth response time
+      setImmediate(async () => {
+        try {
+          log.info('📧 [Background] Sending welcome email...');
+          await createOrUpdateContact({
+            email: newUser.email,
+            name: newUser.name,
+            country: newUser.country || undefined,
+            signupMethod: 'apple',
+          });
 
-        // OAuth users are already verified by the provider, no need to send verification email
-        await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
-        log.info('✅ Welcome email and newsletter signup completed');
-      } catch (emailError: any) {
-        log.error('⚠️ Email services failed but continuing:', emailError.message);
-        // Don't fail the auth flow if email services fail
-      }
+          // OAuth users are already verified by the provider, no need to send verification email
+          await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
+          log.info('✅ [Background] Welcome email and newsletter signup completed');
+        } catch (emailError: any) {
+          log.error('⚠️ [Background] Email services failed (continuing anyway):', emailError.message);
+          // Don't fail the auth flow if email services fail
+        }
+      });
 
       const authData = await generateAuthTokens(newUser);
       const userInterface = toUserInterface(newUser);
 
-      log.info('✅ New Apple user created and logged in successfully:', email);
+      const totalTime = Date.now() - startTime;
+      log.info('✅ New Apple user created and logged in successfully:', {
+        email,
+        totalTime: `${totalTime}ms`,
+        performance: totalTime < 3000 ? 'FAST' : totalTime < 5000 ? 'OK' : 'SLOW'
+      });
+
       res.json({
         success: "User " + userInterface.email + " created and logged in successfully!",
         userData: {
           user: userInterface,
           tokens: authData,
         },
+        timing: {
+          total: totalTime,
+          verification: 'included'
+        }
       });
     } catch (tokenError: any) {
       log.error('❌ Apple identity token verification failed:', {

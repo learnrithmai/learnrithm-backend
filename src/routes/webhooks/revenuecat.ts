@@ -10,6 +10,8 @@ import { Request, Response, NextFunction } from 'express';
 import { Router } from 'express';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
+import { dispatchPurchaseEvent } from '@/services/adTracking';
+import { sendAppsFlyerSubscription } from '@/services/adTracking/appsflyerService';
 
 const router = Router();
 
@@ -41,6 +43,28 @@ interface RevenueCatEvent {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * Extract price from product ID
+ * This is a simple fallback - in production, fetch actual prices from your product catalog
+ */
+function extractPriceFromProductId(productId: string | undefined): number | undefined {
+  if (!productId) return undefined;
+
+  const productIdLower = productId.toLowerCase();
+
+  // Simple pattern matching based on common naming conventions
+  if (productIdLower.includes('weekly') || productIdLower.includes('week')) {
+    return 4.99; // Example weekly price
+  } else if (productIdLower.includes('monthly') || productIdLower.includes('month')) {
+    return 9.99; // Example monthly price
+  } else if (productIdLower.includes('annual') || productIdLower.includes('yearly') || productIdLower.includes('year')) {
+    return 79.99; // Example annual price
+  }
+
+  // Default fallback
+  return 9.99;
+}
 
 /**
  * Verify the request came from RevenueCat by checking the Authorization header.
@@ -158,6 +182,49 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         },
       });
       log.info(`[RevenueCat Webhook] ✅ Granted pro access to user: ${user.id} (Plan: ${planType})`);
+
+      // Fire ad conversion tracking events (non-blocking)
+      // Extract purchase amount from product_id or use default
+      // In production, you should fetch the actual price from RevenueCat or your product catalog
+      const purchaseAmount = extractPriceFromProductId(product_id) || 9.99; // Default fallback
+      const orderId = `${type}_${app_user_id}_${Date.now()}`;
+
+      // Dispatch to all ad platforms (Meta, TikTok, X)
+      // This runs asynchronously and won't block the webhook response
+      dispatchPurchaseEvent({
+        userId: user.id,
+        amount: purchaseAmount,
+        currency: 'USD',
+        orderId,
+        productName: product_id || 'Pro Subscription',
+        userEmail: user.email,
+        userPhone: user.phoneNumber || undefined,
+        // Note: IP and user agent not available in webhook context
+        // These will be undefined, which is acceptable for CAPI
+      }).catch(err => {
+        // Log errors but don't fail the webhook
+        log.error(`[RevenueCat Webhook] Ad tracking failed:`, err);
+      });
+
+      // Send AppsFlyer subscription event (server-to-server)
+      // Determine if this is a trial, subscription, or renewal
+      const isTrial = product_id?.toLowerCase().includes('trial');
+      const isRenewal = type === 'RENEWAL';
+
+      sendAppsFlyerSubscription({
+        userId: user.id,
+        amount: purchaseAmount,
+        currency: 'USD',
+        orderId,
+        productName: product_id || 'Pro Subscription',
+        userEmail: user.email,
+        isTrial,
+        isRenewal,
+      }).catch(err => {
+        // Log errors but don't fail the webhook
+        log.error(`[RevenueCat Webhook] AppsFlyer tracking failed:`, err);
+      });
+
       break;
     }
 

@@ -15,13 +15,14 @@
 */
 
 import { mbToByte } from "@/utils";
-import { fileFilterPDF, fileFilterPost } from "@/utils/multerUtils";
+import { fileFilterPDF, fileFilterPost, fileFilterProfileImage } from "@/utils/multerUtils";
 import multer, { StorageEngine } from "multer";
 import path from "node:path";
 import fs from "node:fs";
 
 const MAX_FILE_SIZE_PDF_MB = 4;
 const MAX_FILE_SIZE_POST_MB = 2;
+const MAX_FILE_SIZE_PROFILE_IMAGE_MB = 5;
 
 export const PDF_DIR = "/app/docs";
 export const POSTS_DIR = "public/posts";
@@ -64,6 +65,9 @@ const storagePost: StorageEngine = multer.diskStorage({
   },
 });
 
+// Memory storage for profile images (will be converted to base64)
+const storageProfileImage: StorageEngine = multer.memoryStorage();
+
 //? --------- uploader middleware config ----------
 
 export const uploadPDFOptions: multer.Options = {
@@ -79,3 +83,11 @@ export const uploadPostOptions: multer.Options = {
   fileFilter: fileFilterPost,
 };
 export const uploadPost = multer(uploadPostOptions);
+
+// Profile image upload configuration
+export const uploadProfileImageOptions: multer.Options = {
+  storage: storageProfileImage,
+  limits: { fileSize: mbToByte(MAX_FILE_SIZE_PROFILE_IMAGE_MB) },
+  fileFilter: fileFilterProfileImage,
+};
+export const uploadProfileImage = multer(uploadProfileImageOptions);

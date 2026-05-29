@@ -7,6 +7,8 @@ import {
   UpdateUserPassword,
   DeleteUserInfo,
   UpdateUserLanguage,
+  uploadProfileImage,
+  exportUserData,
 } from "@controllers/user-controller";
 import {
   getMe,
@@ -15,9 +17,12 @@ import {
 } from "@/controllers/user-data-controller";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
+import { uploadProfileImage as uploadProfileImageMiddleware } from "@/middleware/multer/multerUploader";
+import { deleteAccountRateLimiter } from "@/middleware/rateLimiter/deleteRateLimiter";
 // import auth from "@/middleware/auth/passportJWTAuth";
 import {
   getUserSchema,
+  deleteUserSchema,
   updateInfoSchema,
   updateLanguageSchema,
   updatePasswordSchema,
@@ -30,6 +35,7 @@ const router = Router({ mergeParams: true });
 // NOTE: /me must come BEFORE /:email to avoid route matching issues
 router.get("/me", frontendSessionAuth, asyncWrapper(getMe));
 router.post("/image", frontendSessionAuth, asyncWrapper(updateImage));
+router.post("/image-upload", frontendSessionAuth, uploadProfileImageMiddleware.single('file'), asyncWrapper(uploadProfileImage));
 router.get("/quiz-data", frontendSessionAuth, asyncWrapper(getQuizDashboard));
 router.get("/usage", frontendSessionAuth, asyncWrapper(async (req: any, res: any) => {
   const user = req.user as { id: string };
@@ -64,8 +70,11 @@ router.post("/update-language", validate(updateLanguageSchema), UpdateUserLangua
 // Update user password
 router.post("/update-password", validate(updatePasswordSchema), UpdateUserPassword); 
 
-// Delete date user infos
-router.post("/delete-user/:email", validate(getUserSchema), DeleteUserInfo);
+// Delete date user infos (with confirmation to prevent accidental deletion)
+router.post("/delete-user/:email", frontendSessionAuth, deleteAccountRateLimiter, validate(deleteUserSchema), DeleteUserInfo);
+
+// Export user data
+router.post("/export-data/:email", validate(getUserSchema), exportUserData);
 
 // â”€â”€â”€ Phase 6: New user endpoints (all require frontendSessionAuth) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 import {

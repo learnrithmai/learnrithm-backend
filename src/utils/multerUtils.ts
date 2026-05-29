@@ -62,3 +62,33 @@ export const fileFilterPDF = (
     cb(new Error("Only PDF files are allowed"));
   }
 };
+
+/**
+ * Middleware function for Multer that filters profile image files.
+ * Only accepts PNG and JPG/JPEG files for profile pictures.
+ *
+ * @param {CustomRequest} req - The Express request object.
+ * @param {Express.Multer.File} file - The file object.
+ * @param {FileFilterCallback} cb - The callback to be invoked when the file has been processed.
+ * @returns {void}
+ */
+export const fileFilterProfileImage = (
+  req: CustomRequest,
+  file: Express.Multer.File,
+  cb: FileFilterCallback,
+): void => {
+  // Accept only PNG and JPG/JPEG files
+  const acceptedMimeTypes = ['image/png', 'image/jpeg', 'image/jpg'];
+  const acceptedExtensions = ['.png', '.jpg', '.jpeg'];
+
+  const mimetypeValid = acceptedMimeTypes.includes(file.mimetype);
+  const extnameValid = acceptedExtensions.includes(
+    path.extname(file.originalname).toLowerCase(),
+  );
+
+  if (mimetypeValid && extnameValid) {
+    return cb(null, true);
+  }
+
+  cb(new Error('Invalid file type. Only PNG and JPG images are allowed for profile pictures.'));
+};

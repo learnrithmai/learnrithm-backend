@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { openaiConfig } from "../../config/openai/openaiConfig";
 import logger from "../../utils/chalkLogger";
 import { ENV } from "../../validations/envSchema";
+import { monitoredAICall, trackTokenUsage, monitorAIStreaming } from "../../utils/aiServiceMonitoring";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -248,8 +249,9 @@ class OpenAIService {
       responseFormat,
     } = options;
 
-    return this.retryWithBackoff(
-      async () => {
+    return monitoredAICall('openai', 'chat_completion', () =>
+      this.retryWithBackoff(
+        async () => {
         const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
           model,
           messages: messages as OpenAI.ChatCompletionMessageParam[],
@@ -305,6 +307,11 @@ class OpenAIService {
             }
           : undefined;
 
+        // Track token usage with Sentry
+        if (usage) {
+          trackTokenUsage('openai', 'chat_completion', usage);
+        }
+
         return {
           content: firstChoice.message.content,
           usage,
@@ -313,6 +320,8 @@ class OpenAIService {
       },
       retries,
       500,
+    ),
+    { model, response_format: responseFormat }
     );
   }
 
@@ -356,15 +365,24 @@ class OpenAIService {
 
       let fullText = "";
 
+      // Wrap callbacks with monitoring
+      const monitoredCallbacks = monitorAIStreaming(
+        'openai',
+        'stream_chat',
+        callbacks.onToken,
+        callbacks.onError,
+        () => callbacks.onDone(fullText)
+      );
+
       for await (const chunk of stream as unknown as AsyncIterable<OpenAI.ChatCompletionChunk>) {
         const delta = chunk.choices[0]?.delta?.content;
         if (delta) {
           fullText += delta;
-          callbacks.onToken(delta);
+          monitoredCallbacks.onToken(delta);
         }
       }
 
-      callbacks.onDone(fullText);
+      monitoredCallbacks.onDone();
     } catch (error) {
       callbacks.onError(
         error instanceof Error ? error : new Error(String(error)),

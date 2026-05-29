@@ -105,6 +105,34 @@ export const getUserSchema = {
   params: z.object({
     email: z.string({ required_error: "User Email is required" }).email(),
   }),
+  // Allow additional query parameters like 'reason' for deletion requests
+  query: z.object({
+    reason: z.string().optional(),
+  }).optional(),
 };
 
 export type GetUserParams = z.infer<typeof getUserSchema.params>;
+
+// ────────────────────────────────────────────────────────────────
+// Delete User Schema (with confirmation to prevent accidental deletion)
+// ────────────────────────────────────────────────────────────────
+export const deleteUserSchema = {
+  params: z.object({
+    email: z.string({ required_error: "User Email is required" }).email(),
+  }),
+  body: z.object({
+    confirmationText: z.string().optional(),
+    confirmationEmail: z.string().optional(),
+  }).refine((data) => {
+    // At least one confirmation field must be provided
+    return !!(data.confirmationText || data.confirmationEmail);
+  }, {
+    message: "Either confirmationText or confirmationEmail is required"
+  }),
+  query: z.object({
+    reason: z.string().optional(),
+  }).optional(),
+};
+
+export type DeleteUserParams = z.infer<typeof deleteUserSchema.params>;
+export type DeleteUserBody = z.infer<typeof deleteUserSchema.body>;
