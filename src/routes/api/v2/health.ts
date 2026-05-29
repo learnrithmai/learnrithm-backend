@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { healthCheck } from '@/controllers/health-controller';
+import sentryHealthRouter from './health/sentry';
 
 const router = Router();
 
@@ -30,5 +31,8 @@ const router = Router();
  *         description: API is unhealthy or degraded
  */
 router.get('/', healthCheck);
+
+// Mount Sentry health check routes
+router.use('/sentry', sentryHealthRouter);
 
 export default router;

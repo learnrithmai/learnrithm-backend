@@ -3,6 +3,11 @@ import dotenv from "dotenv";
 // Load environment variables FIRST, before any other imports
 dotenv.config();
 
+// ADD SENTRY INITIALIZATION - MUST BE SECOND
+import { initializeSentry } from "./config/sentry";
+import * as Sentry from "@sentry/node";
+initializeSentry();
+
 import express, { Application, Request, Response } from "express";
 import passport from "passport";
 import { swaggerOptions } from "./config/swagger-docs/swaggerConfig";
@@ -29,6 +34,13 @@ import paystackRoutes from "@routes/api/v2/paystack";
 import revenuecatRoutes from "./routes/webhooks/revenuecat";
 import { errorHandler } from "./middleware/errorHandler";
 import {
+  sentryUserContextMiddleware,
+  trackAuthEvents,
+  sentryRequestContext,
+  sentryPerformanceTracker,
+  sentryErrorTracker,
+} from "./middleware/auth/sentryUserContext";
+import {
   morganErrorHandler,
   morganSuccessHandler,
 } from "./config/logging/morganConfig";
@@ -41,6 +53,7 @@ import { initPartnerServices } from "./services/partner";
 import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
 import { initStreakReminderScheduler } from "./services/scheduler/streakReminderService";
 import { initializeSchedulers } from "./utils/schedulerUtils";
+import { monitoredJob, setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
 
 const app: Application = express();
 
@@ -49,6 +62,10 @@ app.set("trust proxy", true);
 
 // Set security HTTP headers
 app.use(helmet(helmetOptions));
+
+// ADD SENTRY REQUEST CONTEXT - MUST BE EARLY IN PIPELINE
+app.use(sentryRequestContext);
+app.use(sentryPerformanceTracker);
 
 // Generate Swagger specification from your config
 const swaggerSpec = swaggerJsDoc(swaggerOptions);
@@ -94,6 +111,9 @@ app.disable("x-powered-by");
 app.use(passport.initialize());
 passport.use("jwt", jwtStrategy);
 
+// ADD SENTRY AUTH EVENT TRACKING
+app.use(trackAuthEvents());
+
 // Add a middleware to log all requests for debugging
 // Add request logging middleware for debugging
 app.use((req: Request, res: Response, next) => {
@@ -103,14 +123,26 @@ app.use((req: Request, res: Response, next) => {
   next();
 });
 
+// ADD SENTRY USER CONTEXT MIDDLEWARE
+app.use(sentryUserContextMiddleware);
+
 // API routes
 app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/v2/payment/paystack", paystackRoutes); // Direct mount for Paystack webhooks (bypasses auth)
 app.use("/api/webhooks/revenuecat", express.json(), revenuecatRoutes); // RevenueCat webhooks (bypasses auth)
 app.use("/api/v2", apiV2Routes);
 
+// ADD SENTRY ERROR HANDLER - BEFORE GLOBAL ERROR HANDLER
+// Note: Error handling is automatically handled by the expressIntegration in sentry.init()
+
+// ADD SENTRY ERROR TRACKER
+app.use(sentryErrorTracker);
+
 // Global error handling (must be after all routes)
 app.use(errorHandler);
+
+// Export app for testing
+export { app };
 
 /**
  * Initialize all schedulers asynchronously to prevent blocking server startup
@@ -118,20 +150,47 @@ app.use(errorHandler);
  */
 async function initializeSchedulersAsync(): Promise<void> {
   try {
-    // Define all schedulers with their initialization functions
+    // Define all schedulers with their initialization functions wrapped with monitoring
     const schedulerConfigs = [
-      { name: "Inactive User Email", initFunction: initInactiveUserEmailScheduler },
-      { name: "Subscription Follow-Up", initFunction: initSubscriptionFollowUpScheduler },
-      { name: "Parent Subscription Reminder", initFunction: initParentSubscriptionReminderScheduler },
-      { name: "Assignment Reminder", initFunction: initAssignmentReminderScheduler },
-      { name: "Streak Reminder", initFunction: initStreakReminderScheduler },
-      { name: "Analytics System", initFunction: initAnalyticsSystem },
-      { name: "Partner Services", initFunction: initPartnerServices },
-      { name: "Subscription Reconciliation", initFunction: startReconciliationJob }
+      {
+        name: "Inactive User Email",
+        initFunction: monitoredJob("Inactive User Email", initInactiveUserEmailScheduler)
+      },
+      {
+        name: "Subscription Follow-Up",
+        initFunction: monitoredJob("Subscription Follow-Up", initSubscriptionFollowUpScheduler)
+      },
+      {
+        name: "Parent Subscription Reminder",
+        initFunction: monitoredJob("Parent Subscription Reminder", initParentSubscriptionReminderScheduler)
+      },
+      {
+        name: "Assignment Reminder",
+        initFunction: monitoredJob("Assignment Reminder", initAssignmentReminderScheduler)
+      },
+      {
+        name: "Streak Reminder",
+        initFunction: monitoredJob("Streak Reminder", initStreakReminderScheduler)
+      },
+      {
+        name: "Analytics System",
+        initFunction: monitoredJob("Analytics System", initAnalyticsSystem)
+      },
+      {
+        name: "Partner Services",
+        initFunction: monitoredJob("Partner Services", initPartnerServices)
+      },
+      {
+        name: "Subscription Reconciliation",
+        initFunction: monitoredJob("Subscription Reconciliation", startReconciliationJob)
+      }
     ];
 
     // Initialize all schedulers in parallel with proper error handling
     await initializeSchedulers(schedulerConfigs);
+
+    // Setup periodic job health monitoring
+    setupJobHealthMonitoring();
   } catch (error) {
     logger.error("Schedulers", `Critical error during scheduler initialization: ${error instanceof Error ? error.message : String(error)}`);
     // Don't crash the server if schedulers fail - the server should still start

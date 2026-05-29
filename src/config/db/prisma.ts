@@ -1,6 +1,7 @@
 import { isProd } from "../const";
 import { PrismaClient } from "@prisma/client";
 import log from "@/utils/chalkLogger";
+import { initializePrismaMonitoring } from "./prismaMiddleware";
 
 interface CustomNodeJsGlobal extends Global {
   prisma: PrismaClient;
@@ -22,6 +23,12 @@ const prisma =
       { level: 'warn', emit: 'stdout' },
     ],
     errorFormat: 'pretty',
+    // MongoDB connection timeout settings
+    datasources: {
+      db: {
+        url: process.env.DATABASE_URL,
+      },
+    },
   });
 
 // Prisma error logging
@@ -83,6 +90,12 @@ testConnection().catch((error) => {
   if (isProd) {
     process.exit(1);
   }
+});
+
+// Initialize Sentry Prisma monitoring after connection
+initializePrismaMonitoring().catch((error) => {
+  log.error('Failed to initialize Prisma monitoring:', error);
+  // Non-fatal - continue without monitoring
 });
 
 if (!isProd) {

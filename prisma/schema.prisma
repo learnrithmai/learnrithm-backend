@@ -109,7 +109,7 @@ model User {
   language        String    @default("english")
 
   // OAuth Identifiers
-  appleId         String?   @unique // Apple Sign-In user identifier (sub from JWT)
+  appleId         String? // Apple Sign-In user identifier (sub from JWT) - uniqueness handled in application layer
   
   // Contact & Location Information
   country         String?
@@ -153,6 +153,9 @@ model User {
   lastLogin       DateTime?
   createdAt       DateTime? @default(now())
   archived        Boolean   @default(false)
+  archivedAt      DateTime?
+  archivedReason  String?   // "user_request", "inactivity", "tos_violation"
+  previousData    Json?     // Store minimal data for potential recovery
 
   // Free Tier Usage Tracking
   coursesGeneratedCount   Int      @default(0)  // Total courses generated (lifetime)

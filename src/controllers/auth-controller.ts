@@ -23,6 +23,8 @@ import { toUserInterface } from "@/utils/userUtils";
 import { createOrUpdateContact } from "@/services/brevoService";
 import { convertKitService } from "@/services/convertkit.service";
 import { pinoLog as logger } from "@/config/logging/pinoConfig";
+import { isAccountDeleted, getDeletionInfo } from "@/middleware/auth/deletedAccountCheck";
+import { dispatchRegistrationEvent } from "@/services/adTracking";
 import {
   ForgotPasswordBody,
   LoginBody,
@@ -62,14 +64,36 @@ export const registerUser = asyncWrapper(
 
       const normalizedEmail = email.toLowerCase();
 
-      // Check if user exists.
+      // Check if user exists (including archived accounts)
       const existingUser = await prisma.user.findUnique({
         where: { email: normalizedEmail },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          method: true,
+          archived: true,
+          archivedAt: true,
+          createdAt: true,
+        }
       });
 
       if (existingUser) {
-        res.status(409).json({ errorMsg: "User already exists" });
-        return;
+        if (existingUser.archived) {
+          // Archived account found - DO NOT ALLOW REACTIVATION
+          // Privacy requirement: Account deletion must be permanent
+          return res.status(410).json({
+            errorMsg: "This account was permanently deleted. Account deletion cannot be undone.",
+            code: "ACCOUNT_PERMANENTLY_DELETED",
+            archived: true,
+            deletedAt: existingUser.archivedAt,
+            suggestion: "Please register with a different email address if you wish to create a new account."
+          });
+        } else {
+          // Active account exists
+          res.status(409).json({ errorMsg: "User already exists" });
+          return;
+        }
       }
 
       let hashedPassword: string | null = null;
@@ -197,6 +221,20 @@ export const registerUser = asyncWrapper(
               });
               // Don't throw - allow signup to complete even if newsletter subscription fails
             });
+
+          // Non-blocking ad conversion tracking for new user registration
+          dispatchRegistrationEvent({
+            userId: createdUser.id,
+            userEmail: createdUser.email,
+            // Note: IP and user agent not available in this context
+            // These will be undefined, which is acceptable for CAPI
+          }).catch(error => {
+            logger.warn('Ad tracking registration event failed:', {
+              error: error instanceof Error ? error.message : String(error),
+              userId: createdUser.id,
+            });
+            // Don't throw - allow signup to complete even if ad tracking fails
+          });
 
           // Prepare user object for emails
           const userObject = {
@@ -333,7 +371,52 @@ export const login = asyncWrapper(
     const { email, password, image, method } = req.body as LoginBody;
     const normalizedIdentifier = email.toLowerCase();
     try {
-      // Find user by email
+      // First, check if this email has been soft-deleted
+      // This handles cases where user tries to log in with "deleted" email
+      const deletedUserCheck = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: normalizedIdentifier },
+            // Check deletion records in case email was anonymized
+            {
+              previousData: {
+                path: ["originalEmail"],
+                equals: normalizedIdentifier,
+              },
+            },
+          ],
+          archived: true,
+        },
+        select: {
+          id: true,
+          email: true,
+          archived: true,
+          archivedAt: true,
+          previousData: true,
+          method: true,
+        }
+      });
+
+      // If user account was deleted, return "not found" error
+      // This maintains the illusion that the account is permanently deleted
+      if (deletedUserCheck) {
+        console.log('[Auth] Attempted login with deleted account:', {
+          attemptedEmail: normalizedIdentifier,
+          deletionDate: deletedUserCheck.archivedAt,
+          userExperience: 'Account appears permanently deleted',
+          securityAction: 'Preventing deleted account access',
+          legalReason: 'Data retained for forensic/legal purposes'
+        });
+
+        res.status(401).json({
+          error: "Invalid email or password",
+          code: "ACCOUNT_DELETED",
+          suggestion: "This account was permanently deleted."
+        });
+        return;
+      }
+
+      // Find user by email (only active, non-deleted accounts)
       const user = await prisma.user.findUnique({
         where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
       });
