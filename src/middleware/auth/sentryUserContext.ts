@@ -190,11 +190,11 @@ export const sentryPerformanceTracker = (req: Request, res: Response, next: Next
     const duration = Date.now() - startTime;
 
     try {
-      // Add performance data to current transaction
-      const transaction = Sentry.getCurrentHub()?.getScope()?.getTransaction();
-      if (transaction) {
-        transaction.setData('response_time_ms', duration);
-        transaction.setData('status_code', res.statusCode);
+      // Add performance data to current span
+      const span = Sentry.getActiveSpan();
+      if (span) {
+        span.setAttribute('response_time_ms', duration);
+        span.setAttribute('status_code', res.statusCode);
 
         // Log slow requests
         if (duration > 3000) { // 3 seconds

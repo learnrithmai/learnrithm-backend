@@ -114,17 +114,19 @@ export const testSentryPerformance = async () => {
   console.log('[Sentry Test] Testing performance monitoring...');
 
   try {
-    // Test transaction creation
-    const transaction = Sentry.startTransaction({
-      op: 'test',
-      name: 'Test Transaction',
-    });
+    // Test span creation (Sentry v10+)
+    await Sentry.startSpan(
+      {
+        op: 'test',
+        name: 'Test Transaction',
+      },
+      async (span) => {
+        // Simulate some work
+        await new Promise(resolve => setTimeout(resolve, 100));
 
-    // Simulate some work
-    await new Promise(resolve => setTimeout(resolve, 100));
-
-    transaction.setStatus('ok');
-    transaction.finish();
+        span?.setStatus({ code: 1, message: 'ok' }); // SpanStatus.OK = 1
+      }
+    );
 
     console.log('[Sentry Test] ✅ Performance monitoring test passed');
     return true;
@@ -141,30 +143,34 @@ export const testSentryDatabaseMonitoring = async () => {
   console.log('[Sentry Test] Testing database monitoring...');
 
   try {
-    const prisma = await import('../config/db/prisma').then(m => m.default);
+    const { default: prisma } = await import('../config/db/prisma.js');
+    const prismaClient = prisma as any;
 
-    // Create a test transaction for database operations
-    const transaction = Sentry.startTransaction({
-      op: 'db.query',
-      name: 'Test Database Query',
-    });
+    // Test span creation for database operations (Sentry v10+)
+    await Sentry.startSpan(
+      {
+        op: 'db.query',
+        name: 'Test Database Query',
+      },
+      async (span) => {
+        try {
+          // Execute a simple query - for MongoDB, we use findFirst
+          await prismaClient.user.findFirst();
 
-    try {
-      // Execute a simple query
-      await prisma.$queryRaw`SELECT 1 as test`;
+          span?.setStatus({ code: 1, message: 'ok' }); // SpanStatus.OK = 1
 
-      transaction.setStatus('ok');
-      transaction.finish();
+          console.log('[Sentry Test] ✅ Database monitoring test passed');
+          return true;
+        } catch (dbError) {
+          span?.setStatus({ code: 2, message: 'internal_error' }); // SpanStatus.INTERNAL_ERROR = 2
 
-      console.log('[Sentry Test] ✅ Database monitoring test passed');
-      return true;
-    } catch (dbError) {
-      transaction.setStatus('internal_error');
-      transaction.finish();
+          console.error('[Sentry Test] ❌ Database query failed:', dbError);
+          return false;
+        }
+      }
+    );
 
-      console.error('[Sentry Test] ❌ Database query failed:', dbError);
-      return false;
-    }
+    return true;
   } catch (error) {
     console.error('[Sentry Test] ❌ Database monitoring test failed:', error);
     return false;

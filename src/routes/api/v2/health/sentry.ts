@@ -103,17 +103,19 @@ router.get('/sentry/error', (req: Request, res: Response) => {
  */
 router.get('/sentry/transaction', async (req: Request, res: Response) => {
   try {
-    const transaction = Sentry.startTransaction({
-      op: 'health_check',
-      name: 'Test Transaction from Health Check',
-    });
+    await Sentry.startSpan(
+      {
+        op: 'health_check',
+        name: 'Test Transaction from Health Check',
+      },
+      async (span) => {
+        // Simulate some work
+        await new Promise(resolve => setTimeout(resolve, 100));
 
-    // Simulate some work
-    await new Promise(resolve => setTimeout(resolve, 100));
-
-    transaction.setStatus('ok');
-    transaction.setData('test_endpoint', true);
-    transaction.finish();
+        span?.setStatus('ok');
+        span?.setAttribute('test_endpoint', true);
+      }
+    );
 
     res.json({
       status: 'ok',
@@ -155,40 +157,41 @@ router.get('/sentry/jobs', (req: Request, res: Response) => {
  */
 router.get('/sentry/database', async (req: Request, res: Response) => {
   try {
-    const dbCheck = Sentry.startTransaction({
-      op: 'db.health_check',
-      name: 'Database Health Check',
-    });
+    await Sentry.startSpan(
+      {
+        op: 'db.health_check',
+        name: 'Database Health Check',
+      },
+      async (span) => {
+        try {
+          await prisma.$queryRaw`SELECT 1 as health_check`;
+          span?.setStatus('ok');
 
-    try {
-      await prisma.$queryRaw`SELECT 1 as health_check`;
-      dbCheck.setStatus('ok');
-      dbCheck.finish();
+          res.json({
+            status: 'ok',
+            database: 'connected',
+            message: 'Database connection test successful',
+            timestamp: new Date().toISOString(),
+          });
+        } catch (dbError) {
+          span?.setStatus('internal_error');
 
-      res.json({
-        status: 'ok',
-        database: 'connected',
-        message: 'Database connection test successful',
-        timestamp: new Date().toISOString(),
-      });
-    } catch (dbError) {
-      dbCheck.setStatus('internal_error');
-      dbCheck.finish();
+          // Capture database error
+          Sentry.captureException(dbError, {
+            tags: {
+              health_check: 'database',
+            },
+          });
 
-      // Capture database error
-      Sentry.captureException(dbError, {
-        tags: {
-          health_check: 'database',
-        },
-      });
-
-      res.status(500).json({
-        status: 'error',
-        database: 'disconnected',
-        error: dbError instanceof Error ? dbError.message : String(dbError),
-        timestamp: new Date().toISOString(),
-      });
-    }
+          res.status(500).json({
+            status: 'error',
+            database: 'disconnected',
+            error: dbError instanceof Error ? dbError.message : String(dbError),
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+    );
   } catch (error) {
     res.status(500).json({
       status: 'error',

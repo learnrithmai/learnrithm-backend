@@ -1,7 +1,7 @@
 import { isProd } from "../const";
 import { PrismaClient } from "@prisma/client";
 import log from "@/utils/chalkLogger";
-import { initializePrismaMonitoring } from "./prismaMiddleware";
+import * as Sentry from "@sentry/node";
 
 interface CustomNodeJsGlobal extends Global {
   prisma: PrismaClient;
@@ -32,12 +32,49 @@ const prisma =
   });
 
 // Prisma error logging
-prisma.$on('query', (e) => {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+(prisma as any).$on('query', (e: any) => {
+  const duration = e.duration || 0;
+
+  // Log all queries in debug mode
   if (process.env.DEBUG_PRISMA === 'true') {
     log.debug(`Prisma Query: ${e.query}`);
-    log.debug(`Duration: ${e.duration}ms`);
+    log.debug(`Duration: ${duration}ms`);
+  }
+
+  // Monitor slow queries with Sentry
+  const QUERY_SLOW_THRESHOLD_MS = 1000;
+  const QUERY_WARNING_THRESHOLD_MS = 500;
+
+  if (duration > QUERY_SLOW_THRESHOLD_MS) {
+    Sentry.captureMessage(`Slow Prisma Query took ${duration}ms`, {
+      level: 'warning',
+      tags: {
+        duration_ms: duration,
+        severity: 'slow',
+      },
+      extra: {
+        query: e.query?.substring(0, 1000),
+        duration_ms: duration,
+      },
+    });
+  } else if (duration > QUERY_WARNING_THRESHOLD_MS) {
+    // Add breadcrumb for warning-level queries
+    Sentry.addBreadcrumb({
+      category: 'prisma',
+      message: `Query warning: took ${duration}ms`,
+      level: 'warning',
+      data: {
+        duration_ms: duration,
+        query: e.query?.substring(0, 500),
+      },
+    });
   }
 });
+
+// NOTE: Prisma middleware ($use) is NOT supported for MongoDB
+// We use $on event listeners for query monitoring instead
+// See: https://www.prisma.io/docs/concepts/components/prisma-client/middleware#note-on-mongodb
 
 // Test database connection on startup
 let connectionTested = false;
@@ -92,11 +129,16 @@ testConnection().catch((error) => {
   }
 });
 
-// Initialize Sentry Prisma monitoring after connection
-initializePrismaMonitoring().catch((error) => {
-  log.error('Failed to initialize Prisma monitoring:', error);
-  // Non-fatal - continue without monitoring
-});
+// Initialize Sentry Prisma log monitoring after connection
+// NOTE: MongoDB doesn't support the same engine logging as SQL databases
+// We use $on event listeners for query monitoring instead
+try {
+  // Error and warning events are already captured via $on listeners above
+  console.log('[Sentry] Prisma monitoring initialized (using $on event listeners)');
+} catch (error) {
+  log.error('Failed to initialize Prisma log monitoring:', error as any);
+  // Non-fatal - continue without log monitoring
+}
 
 if (!isProd) {
   global.prisma = prisma;

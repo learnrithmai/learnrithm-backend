@@ -299,12 +299,16 @@ export const trackAIUsage = (
     });
 
     // Track usage metrics
-    if (metadata?.tokensUsed) {
-      Sentry.metrics().increment('ai.tokens_per_user', metadata.tokensUsed, {
-        service,
-        operation,
-      });
-    }
+    // Note: Metrics API changed in Sentry v10 - temporarily disabled
+    // TODO: Update to use the new Sentry v10 metrics API when available
+    // if (metadata?.tokensUsed) {
+    //   Sentry.metrics.increment('ai.tokens_per_user', metadata.tokensUsed, {
+    //     attributes: {
+    //       service,
+    //       operation,
+    //     },
+    //   });
+    // }
   } catch (error) {
     console.error('[Sentry] Error tracking AI usage:', error);
   }
