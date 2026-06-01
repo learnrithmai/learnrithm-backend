@@ -19,6 +19,7 @@ import { ENV } from "@/validations/envSchema";
 import { schedule } from "node-cron";
 import { User } from "@prisma/client";
 import { subDays } from "date-fns";
+import { monitoredJob } from "@/utils/schedulerMonitoring";
 
 // Configuration for reengagement emails
 const INACTIVITY_THRESHOLD_DAYS = 14; // Send emails after 14 days of inactivity
@@ -208,14 +209,19 @@ export const scheduleInactiveUserEmails = (): void => {
   // Run daily at a random minute between 0-59 during each of the specified hours
   EMAIL_HOURS.forEach(hour => {
     const randomMinute = Math.floor(Math.random() * 60); // Random minute between 0-59
-    
+
     // cron format: minute hour day month day-of-week
-    schedule(`${randomMinute} ${hour} * * *`, async () => {
+    const jobCallback = async () => {
       logger.info(`Running scheduled inactive user email job at ${hour}:${randomMinute}`);
       const emailsSent = await processInactiveUserBatch();
       logger.info(`Completed scheduled job. Sent ${emailsSent} reengagement emails`);
-    });
-    
+    };
+
+    // Wrap with monitoring
+    const wrappedCallback = monitoredJob(`Inactive User Email (${hour}:${randomMinute})`, jobCallback);
+
+    schedule(`${randomMinute} ${hour} * * *`, wrappedCallback);
+
     logger.info(`Scheduled inactive user email job to run at ${hour}:${randomMinute} daily`);
   });
 };
