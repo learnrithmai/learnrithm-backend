@@ -9,7 +9,7 @@
 import http from 'http';
 
 // Configuration
-const API_BASE_URL = process.env.API_BASE_URL || 'https://nonarticulative-atypical-jessi.ngrok-free.dev';
+const API_BASE_URL = process.env.API_BASE_URL || 'https://pulvinate-sammy-nonprotective.ngrok-free.dev';
 const AUTH_TOKEN = process.env.AUTH_TOKEN || 'test-token'; // You'll need to provide a valid token
 
 // Test cases with different course sizes
