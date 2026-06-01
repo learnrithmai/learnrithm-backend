@@ -1,6 +1,6 @@
 // src/config/sentry/index.ts
 import * as Sentry from "@sentry/node";
-import { expressIntegration } from "@sentry/node";
+import { expressIntegration, expressErrorHandler } from "@sentry/node";
 import { nodeProfilingIntegration } from "@sentry/profiling-node";
 
 // Get configuration from environment
@@ -127,15 +127,18 @@ export const getSentryConfig = () => ({
  * This should be used BEFORE the global error handler
  */
 export const createSentryErrorHandler = () => {
-  return Sentry.expressErrorHandler();
+  return expressErrorHandler();
 };
 
 /**
  * Create Express request handler for Sentry
- * This should be used at the beginning of the middleware pipeline
+ * In @sentry/node v10, the expressIntegration() handles request tracking automatically.
+ * No separate request handler middleware is needed - just use expressIntegration() in Sentry.init()
  */
 export const createSentryRequestHandler = () => {
-  return Sentry.httpIntegration();
+  // This is kept for API compatibility but does nothing in v10
+  // expressIntegration() in the integrations array handles all request tracking
+  return (req: any, res: any, next: any) => next();
 };
 
 /**

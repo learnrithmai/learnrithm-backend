@@ -31,105 +31,106 @@ export const monitoredAICall = async <T>(
   aiFunction: () => Promise<T>,
   metadata?: Record<string, any>
 ): Promise<T> => {
-  const transaction = Sentry.startTransaction({
-    op: `ai.${service}`,
-    name: `AI: ${operation}`,
-    data: {
-      service,
-      operation,
-      ...metadata,
-    },
-  });
-
   const startTime = Date.now();
 
-  try {
-    // Add AI call breadcrumb
-    Sentry.addBreadcrumb({
-      category: 'ai_service',
-      message: `Starting AI call: ${service}.${operation}`,
-      level: 'info',
-      data: {
+  return await Sentry.startSpan(
+    {
+      op: `ai.${service}`,
+      name: `AI: ${operation}`,
+      attributes: {
         service,
         operation,
         ...metadata,
       },
-    });
+    },
+    async (span) => {
+      try {
+        // Add AI call breadcrumb
+        Sentry.addBreadcrumb({
+          category: 'ai_service',
+          message: `Starting AI call: ${service}.${operation}`,
+          level: 'info',
+          data: {
+            service,
+            operation,
+            ...metadata,
+          },
+        });
 
-    // Execute the AI function
-    const result = await aiFunction();
+        // Execute the AI function
+        const result = await aiFunction();
 
-    const duration = Date.now() - startTime;
-    transaction.setData('duration_ms', duration);
-    transaction.setData('success', true);
+        const duration = Date.now() - startTime;
+        span?.setAttribute('duration_ms', duration);
+        span?.setAttribute('success', true);
 
-    // Log slow AI calls
-    if (duration > AI_SLOW_THRESHOLD_MS) {
-      transaction.setStatus('internal_error');
-      Sentry.captureMessage(`Slow AI Call: ${service}.${operation} took ${duration}ms`, {
-        level: 'warning',
-        tags: {
-          service,
-          operation,
-          duration_ms: duration,
-        },
-        extra: {
-          metadata,
-          duration_ms: duration,
-        },
-      });
-    } else if (duration > AI_WARNING_THRESHOLD_MS) {
-      transaction.setStatus('ok');
-      // Add breadcrumb for warning-level calls
-      Sentry.addBreadcrumb({
-        category: 'ai_service',
-        message: `AI call warning: ${service}.${operation} took ${duration}ms`,
-        level: 'warning',
-        data: {
-          service,
-          operation,
-          duration_ms: duration,
-        },
-      });
-    } else {
-      transaction.setStatus('ok');
+        // Log slow AI calls
+        if (duration > AI_SLOW_THRESHOLD_MS) {
+          span?.setStatus({ code: 2, message: 'internal_error' }); // SpanStatus.INTERNAL_ERROR
+          Sentry.captureMessage(`Slow AI Call: ${service}.${operation} took ${duration}ms`, {
+            level: 'warning',
+            tags: {
+              service,
+              operation,
+              duration_ms: duration,
+            },
+            extra: {
+              metadata,
+              duration_ms: duration,
+            },
+          });
+        } else if (duration > AI_WARNING_THRESHOLD_MS) {
+          span?.setStatus({ code: 1, message: 'ok' }); // SpanStatus.OK
+          // Add breadcrumb for warning-level calls
+          Sentry.addBreadcrumb({
+            category: 'ai_service',
+            message: `AI call warning: ${service}.${operation} took ${duration}ms`,
+            level: 'warning',
+            data: {
+              service,
+              operation,
+              duration_ms: duration,
+            },
+          });
+        } else {
+          span?.setStatus({ code: 1, message: 'ok' }); // SpanStatus.OK
+        }
+
+        return result;
+      } catch (error) {
+        const duration = Date.now() - startTime;
+
+        // Capture AI errors
+        Sentry.captureException(error, {
+          tags: {
+            service,
+            operation,
+            error_type: 'ai_service_error',
+          },
+          extra: {
+            metadata,
+            duration_ms: duration,
+            error_message: error instanceof Error ? error.message : String(error),
+            error_stack: error instanceof Error ? error.stack : undefined,
+          },
+          contexts: {
+            ai_service_call: {
+              service,
+              operation,
+              duration_ms: duration,
+              metadata,
+            },
+          },
+        });
+
+        span?.setStatus({ code: 2, message: 'internal_error' }); // SpanStatus.INTERNAL_ERROR
+        span?.setAttribute('duration_ms', duration);
+        span?.setAttribute('success', false);
+
+        throw error;
+      }
     }
-
-    transaction.finish();
-    return result;
-  } catch (error) {
-    const duration = Date.now() - startTime;
-
-    // Capture AI errors
-    Sentry.captureException(error, {
-      tags: {
-        service,
-        operation,
-        error_type: 'ai_service_error',
-      },
-      extra: {
-        metadata,
-        duration_ms: duration,
-        error_message: error instanceof Error ? error.message : String(error),
-        error_stack: error instanceof Error ? error.stack : undefined,
-      },
-      contexts: {
-        ai_service_call: {
-          service,
-          operation,
-          duration_ms: duration,
-          metadata,
-        },
-      },
-    });
-
-    transaction.setStatus('internal_error');
-    transaction.setData('duration_ms', duration);
-    transaction.setData('success', false);
-    transaction.finish();
-
-    throw error;
-  }
+  );
 };
 
 /**
@@ -159,20 +160,22 @@ export const trackTokenUsage = (
     });
 
     // Send custom metric for token usage
-    Sentry.metrics().increment('ai.tokens.total', usage.total_tokens || 0, {
-      service,
-      operation,
-    });
-
-    Sentry.metrics().increment('ai.tokens.prompt', usage.prompt_tokens || 0, {
-      service,
-      operation,
-    });
-
-    Sentry.metrics().increment('ai.tokens.completion', usage.completion_tokens || 0, {
-      service,
-      operation,
-    });
+    // Note: Metrics API changed in Sentry v10 - temporarily disabled
+    // TODO: Update to use the new Sentry v10 metrics API when available
+    // Sentry.metrics.increment('ai.tokens.total', usage.total_tokens || 0, {
+    //   service,
+    //   operation,
+    // });
+    //
+    // Sentry.metrics.increment('ai.tokens.prompt', usage.prompt_tokens || 0, {
+    //   service,
+    //   operation,
+    // });
+    //
+    // Sentry.metrics.increment('ai.tokens.completion', usage.completion_tokens || 0, {
+    //   service,
+    //   operation,
+    // });
   } catch (error) {
     console.error('[Sentry] Failed to track token usage:', error);
   }
@@ -185,42 +188,43 @@ export const checkAIServiceHealth = async (
   service: AIServiceType,
   healthCheck: () => Promise<boolean>
 ) => {
-  const transaction = Sentry.startTransaction({
-    op: 'ai.health_check',
-    name: `AI Health Check: ${service}`,
-  });
+  return await Sentry.startSpan(
+    {
+      op: 'ai.health_check',
+      name: `AI Health Check: ${service}`,
+    },
+    async (span) => {
+      try {
+        const isHealthy = await healthCheck();
 
-  try {
-    const isHealthy = await healthCheck();
+        span?.setStatus(isHealthy ? { code: 1, message: 'ok' } : { code: 2, message: 'internal_error' });
+        span?.setAttribute('healthy', isHealthy);
 
-    transaction.setStatus(isHealthy ? 'ok' : 'internal_error');
-    transaction.setData('healthy', isHealthy);
-    transaction.finish();
+        if (!isHealthy) {
+          Sentry.captureMessage(`AI Service Health Check Failed: ${service}`, {
+            level: 'error',
+            tags: {
+              service,
+              health_check: 'failed',
+            },
+          });
+        }
 
-    if (!isHealthy) {
-      Sentry.captureMessage(`AI Service Health Check Failed: ${service}`, {
-        level: 'error',
-        tags: {
-          service,
-          health_check: 'failed',
-        },
-      });
+        return isHealthy;
+      } catch (error) {
+        span?.setStatus({ code: 2, message: 'internal_error' });
+
+        Sentry.captureException(error, {
+          tags: {
+            service,
+            health_check: 'error',
+          },
+        });
+
+        return false;
+      }
     }
-
-    return isHealthy;
-  } catch (error) {
-    transaction.setStatus('internal_error');
-    transaction.finish();
-
-    Sentry.captureException(error, {
-      tags: {
-        service,
-        health_check: 'error',
-      },
-    });
-
-    return false;
-  }
+  );
 };
 
 /**
@@ -283,7 +287,7 @@ export const monitorAIStreaming = (
   onDone?: () => void
 ) => {
   let tokenCount = 0;
-  let startTime = Date.now();
+  const startTime = Date.now();
   let firstTokenTime: number | null = null;
 
   const wrappedCallbacks = {

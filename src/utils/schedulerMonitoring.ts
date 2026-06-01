@@ -1,5 +1,6 @@
 // src/utils/schedulerMonitoring.ts
 import * as Sentry from '@sentry/node';
+import { SPAN_STATUS_OK, SPAN_STATUS_ERROR } from '@sentry/core';
 
 /**
  * Job Execution Metrics
@@ -21,78 +22,77 @@ export const monitoredJob = (
   jobFunction: () => Promise<void>
 ) => {
   return async () => {
-    const jobTransaction = Sentry.startTransaction({
-      op: 'scheduled_job',
-      name: `Job: ${jobName}`,
-    });
-
     const startTime = Date.now();
 
-    try {
-      // Add job execution breadcrumb
-      Sentry.addBreadcrumb({
-        category: 'cron_job',
-        message: `Starting job: ${jobName}`,
-        level: 'info',
-        data: {
-          job_name: jobName,
-          timestamp: new Date().toISOString(),
-        },
-      });
+    await Sentry.startSpan(
+      {
+        op: 'scheduled_job',
+        name: `Job: ${jobName}`,
+      },
+      async (span) => {
+        try {
+          // Add job execution breadcrumb
+          Sentry.addBreadcrumb({
+            category: 'cron_job',
+            message: `Starting job: ${jobName}`,
+            level: 'info',
+            data: {
+              job_name: jobName,
+              timestamp: new Date().toISOString(),
+            },
+          });
 
-      // Execute the job
-      await jobFunction();
+          // Execute the job
+          await jobFunction();
 
-      // Record success metrics
-      const duration = Date.now() - startTime;
-      updateJobMetrics(jobName, true, duration);
+          // Record success metrics
+          const duration = Date.now() - startTime;
+          updateJobMetrics(jobName, true, duration);
 
-      jobTransaction.setStatus('ok');
-      jobTransaction.setData('duration_ms', duration);
-      jobTransaction.setData('success', true);
+          span?.setStatus({ code: SPAN_STATUS_OK });
+          span?.setAttribute('duration_ms', duration);
+          span?.setAttribute('success', true);
 
-      // Log successful completion
-      console.log(`[Scheduler] ✅ Job completed: ${jobName} (${duration}ms)`);
+          // Log successful completion
+          console.log(`[Scheduler] ✅ Job completed: ${jobName} (${duration}ms)`);
+        } catch (error) {
+          // Record failure metrics
+          const duration = Date.now() - startTime;
+          updateJobMetrics(jobName, false, duration);
 
-      jobTransaction.finish();
-    } catch (error) {
-      // Record failure metrics
-      const duration = Date.now() - startTime;
-      updateJobMetrics(jobName, false, duration);
+          span?.setStatus({ code: SPAN_STATUS_ERROR });
+          span?.setAttribute('duration_ms', duration);
+          span?.setAttribute('success', false);
 
-      jobTransaction.setStatus('internal_error');
-      jobTransaction.setData('duration_ms', duration);
-      jobTransaction.setData('success', false);
+          // Capture job failure
+          Sentry.captureException(error, {
+            tags: {
+              job_name: jobName,
+              job_type: 'scheduled_task',
+            },
+            extra: {
+              duration_ms: duration,
+              error_message: error instanceof Error ? error.message : String(error),
+              job_metrics: getJobMetrics(jobName),
+            },
+            contexts: {
+              job_execution: {
+                job_name: jobName,
+                duration_ms: duration,
+                timestamp: new Date().toISOString(),
+                metrics: getJobMetrics(jobName),
+              },
+            },
+          });
 
-      // Capture job failure
-      Sentry.captureException(error, {
-        tags: {
-          job_name: jobName,
-          job_type: 'scheduled_task',
-        },
-        extra: {
-          duration_ms: duration,
-          error_message: error instanceof Error ? error.message : String(error),
-          job_metrics: getJobMetrics(jobName),
-        },
-        contexts: {
-          job_execution: {
-            job_name: jobName,
-            duration_ms: duration,
-            timestamp: new Date().toISOString(),
-            metrics: getJobMetrics(jobName),
-          },
-        },
-      });
+          console.error(`[Scheduler] ❌ Job failed: ${jobName}`, error);
 
-      console.error(`[Scheduler] ❌ Job failed: ${jobName}`, error);
-
-      jobTransaction.finish();
-
-      // Re-throw error if you want jobs to fail loudly
-      // or swallow if you want jobs to continue running
-      throw error;
-    }
+          // Re-throw error if you want jobs to fail loudly
+          // or swallow if you want jobs to continue running
+          throw error;
+        }
+      }
+    );
   };
 };
 
