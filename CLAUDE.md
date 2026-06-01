@@ -14,6 +14,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm run test:watch` - Run tests in watch mode
 - `npm run test:coverage` - Run tests with coverage report
 - `npm run test:openai` - Test OpenAI API key connectivity
+- `npm run test:speed` - Run parallel processing speed test
+- `npm run test:onesignal` - Run OneSignal integration tests (full suite)
+- `npm run test:onesignal:simple` - Run simplified OneSignal tests
 
 ### Code Quality
 - `npm run lint` - Run ESLint with auto-fix
@@ -99,16 +102,21 @@ export const initXScheduler = () => {
 ```
 
 #### Middleware Pipeline (in order)
-1. `helmet` - Security headers
-2. `morgan` - HTTP logging
-3. `credentials` - CORS preflight
-4. `cors` - CORS configuration
-5. `enhancedOriginEnforcement` - Bot detection and origin filtering
-6. `rateLimiterMiddleware` - Global rate limiting
-7. `cookieParser` - Cookie parsing
-8. `attachMetadata` - Request metadata (time, IP, user agent)
-9. `compression` - Response compression
-10. `passport.initialize()` - Passport.js setup
+1. `trust proxy` - Enable proxy trust for deployment
+2. `helmet` - Security headers
+3. `sentryRequestContext` - Sentry request context (must be early)
+4. `sentryPerformanceTracker` - Sentry performance monitoring
+5. `swagger-ui` - API documentation at `/api-docs`
+6. `morgan` - HTTP logging (dev + file handlers)
+7. `credentials` - CORS preflight
+8. `cors` - CORS configuration
+9. `enhancedOriginEnforcement` - Bot detection and origin filtering
+10. `rateLimiterMiddleware` - Global rate limiting
+11. `express.json/urlencoded` - Body parsing (10mb limit for AI content)
+12. `cookieParser` - Cookie parsing
+13. `attachMetadata` - Request metadata (time, IP, user agent)
+14. `compression` - Response compression
+15. `passport.initialize()` - Passport.js setup
 
 #### Database Pattern
 - Single Prisma client instance (`src/config/db/prisma.ts`)
@@ -135,11 +143,51 @@ export const initXScheduler = () => {
 - Content length limit: 50,000 characters (truncates with warning)
 - Returns structured `ExtractedDocument` with metadata (content, fileName, fileType, textLength, originalSize, truncated)
 
+#### Testing Pattern
+- Test framework: Vitest with globals enabled
+- Test setup: `tests/setup.ts` (automatically loaded before tests)
+  - Sets test environment variables (JWT_SECRET, OPENAI_API_KEY, etc.)
+  - Mocks console methods to reduce test noise
+  - Exports global test utilities (mockJobId, mockUserId)
+- Path aliases: Configured in `vitest.config.ts` (same as tsconfig.json)
+- Coverage: V8 provider with text/lcov/html reporters
+- When adding tests: Mock environment variables in test files or in setup.ts
+
 #### Production Deployment Pattern
 - Server configured with `app.set("trust proxy", true)` for deployment behind proxies (Heroku, Railway, Docker/Nginx)
 - Compression middleware enabled for response optimization
 - Security headers configured via Helmet
 - All routes under `src/routes/api/v2/` prefix
+
+#### Sentry Integration Pattern
+Sentry is integrated for error tracking and performance monitoring:
+- **Initialization**: Must be first, before any other imports (top of `server.ts`)
+  ```typescript
+  import { initializeSentry } from "./config/sentry";
+  initializeSentry();
+  ```
+- **Middleware Pipeline**: Sentry middleware must be early in pipeline (after helmet, before body parsers)
+  - `sentryRequestContext` - Request context tracking
+  - `sentryPerformanceTracker` - Performance monitoring
+  - `sentryErrorTracker` - Error tracking
+  - `sentryUserContextMiddleware` - User context for errors
+  - `trackAuthEvents` - Authentication event tracking
+- **Job Monitoring**: Use `monitoredJob()` wrapper for scheduled jobs
+  ```typescript
+  export const initXScheduler = () => {
+    schedule('0 9 * * *', monitoredJob('job-name', async () => {
+      // Job logic
+    }));
+  };
+  ```
+
+#### Job Monitoring Pattern
+Scheduled jobs use `monitoredJob()` wrapper from `src/utils/schedulerMonitoring.ts`:
+- Wraps job execution with Sentry transaction tracking
+- Records success/failure metrics and execution time
+- Adds breadcrumbs and captures exceptions with job context
+- Logs completion status with duration
+- Use `setupJobHealthMonitoring()` to initialize health check endpoints
 
 ### Project Structure
 
@@ -198,3 +246,5 @@ src/
 - **Logging**: Custom chalk logger in `src/utils/chalkLogger.ts` with color-coded log levels.
 - **Local Development**: Use ngrok tunneling (`NGROK_AUTHTOKEN`) for webhook testing in development mode.
 - **Environment Loading**: `dotenv.config()` is called before any other imports in `server.ts` to ensure environment variables are available.
+- **Sentry Initialization Order**: `initializeSentry()` must be called immediately after `dotenv.config()` and before any other imports.
+- **Job Health Monitoring**: All scheduled jobs should use `monitoredJob()` wrapper for Sentry tracking and health monitoring.
