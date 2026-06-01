@@ -154,31 +154,65 @@ router.patch(
 /**
  * Test endpoint for OneSignal notifications (development only)
  * @route POST /api/v2/onesignal/test-notification
+ *
+ * Can be used in two ways:
+ * 1. Authenticated request - sends to logged-in user's Player ID
+ * 2. Unauthenticated request - sends to provided Player ID (for testing)
  */
 router.post(
   "/test-notification",
   asyncWrapper(async (req: Request, res: Response) => {
     try {
-      const userId = req.user?.id;
-      if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+      const { playerId, title, message } = req.body;
+
+      // Allow unauthenticated requests for testing if Player ID is provided
+      if (playerId) {
+        console.log('[OneSignal] Test notification requested (by Player ID):', { playerId });
+
+        const { sendNotificationToDevice } = await import("@/services/oneSignalService");
+        const result = await sendNotificationToDevice(
+          playerId,
+          title || "Test Notification",
+          message || "This is a test notification from Learnrithm"
+        );
+
+        if (result.success) {
+          return res.status(200).json({
+            success: true,
+            message: "Test notification sent successfully",
+          });
+        } else {
+          return res.status(500).json({
+            error: result.error || "Failed to send test notification",
+          });
+        }
       }
 
-      const { title, message } = req.body;
+      // Authenticated request - send to logged-in user
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ error: "Unauthorized - provide playerId or authenticate" });
+      }
 
       if (!title || !message) {
         return res.status(400).json({ error: "Title and message are required" });
       }
 
-      console.log('[OneSignal] Test notification requested:', { userId, title, message });
+      console.log('[OneSignal] Test notification requested (authenticated):', { userId, title, message });
 
-      const { notifyWelcomePro } = await import("@/services/oneSignalService");
-      await notifyWelcomePro(userId);
+      const { sendNotificationToUser } = await import("@/services/oneSignalService");
+      const result = await sendNotificationToUser(userId, title, message);
 
-      res.status(200).json({
-        success: true,
-        message: "Test notification sent successfully",
-      });
+      if (result.success) {
+        res.status(200).json({
+          success: true,
+          message: "Test notification sent successfully",
+        });
+      } else {
+        res.status(500).json({
+          error: result.error || "Failed to send test notification",
+        });
+      }
     } catch (error: any) {
       console.error('[OneSignal] Error sending test notification:', error);
       res.status(500).json({
