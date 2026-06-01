@@ -53,7 +53,7 @@ import { initPartnerServices } from "./services/partner";
 import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
 import { initStreakReminderScheduler } from "./services/scheduler/streakReminderService";
 import { initializeSchedulers } from "./utils/schedulerUtils";
-import { monitoredJob, setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
+import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
 
 const app: Application = express();
 
@@ -150,39 +150,41 @@ export { app };
  */
 async function initializeSchedulersAsync(): Promise<void> {
   try {
-    // Define all schedulers with their initialization functions wrapped with monitoring
+    // Define all schedulers with their initialization functions
+    // NOTE: monitoredJob is used inside individual scheduler functions to wrap job callbacks,
+    // not here for the initialization functions
     const schedulerConfigs = [
       {
         name: "Inactive User Email",
-        initFunction: monitoredJob("Inactive User Email", initInactiveUserEmailScheduler)
+        initFunction: initInactiveUserEmailScheduler
       },
       {
         name: "Subscription Follow-Up",
-        initFunction: monitoredJob("Subscription Follow-Up", initSubscriptionFollowUpScheduler)
+        initFunction: initSubscriptionFollowUpScheduler
       },
       {
         name: "Parent Subscription Reminder",
-        initFunction: monitoredJob("Parent Subscription Reminder", initParentSubscriptionReminderScheduler)
+        initFunction: initParentSubscriptionReminderScheduler
       },
       {
         name: "Assignment Reminder",
-        initFunction: monitoredJob("Assignment Reminder", initAssignmentReminderScheduler)
+        initFunction: initAssignmentReminderScheduler
       },
       {
         name: "Streak Reminder",
-        initFunction: monitoredJob("Streak Reminder", initStreakReminderScheduler)
+        initFunction: initStreakReminderScheduler
       },
       {
         name: "Analytics System",
-        initFunction: monitoredJob("Analytics System", initAnalyticsSystem)
+        initFunction: initAnalyticsSystem
       },
       {
         name: "Partner Services",
-        initFunction: monitoredJob("Partner Services", initPartnerServices)
+        initFunction: initPartnerServices
       },
       {
         name: "Subscription Reconciliation",
-        initFunction: monitoredJob("Subscription Reconciliation", startReconciliationJob)
+        initFunction: startReconciliationJob
       }
     ];
 
