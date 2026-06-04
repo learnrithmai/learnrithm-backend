@@ -255,7 +255,7 @@ class OpenAIService {
         const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
           model,
           messages: messages as OpenAI.ChatCompletionMessageParam[],
-          max_completion_tokens: maxTokens,
+          max_tokens: maxTokens,
         };
 
         if (responseFormat === "json") {
@@ -348,7 +348,7 @@ class OpenAIService {
       const streamParams: any = {
         model,
         messages: messages as OpenAI.ChatCompletionMessageParam[],
-        max_completion_tokens: maxTokens,
+        max_tokens: maxTokens,
         stream: true,
       };
 
@@ -564,7 +564,7 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
           ],
           {
             responseFormat: "json",
-            max_completion_tokens: 4000, // 2 questions = ~2000 tokens max
+            maxTokens: 4000, // 2 questions = ~2000 tokens max
             timeoutMs: 30000, // Faster timeout for smaller batches
           },
         );
@@ -680,7 +680,7 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       ],
       {
         responseFormat: "json",
-        max_completion_tokens: 20000,
+        maxTokens: 20000,
         timeoutMs: 90000,
       },
     );
@@ -733,7 +733,7 @@ Provide JSON analysis: {"summary":"...","strengths":["..."],"weaknesses":["..."]
         },
         { role: "user", content: prompt },
       ],
-      { responseFormat: "json", max_completion_tokens: 8000, timeoutMs: 60000 },
+      { responseFormat: "json", maxTokens: 8000, timeoutMs: 60000 },
     );
   }
 

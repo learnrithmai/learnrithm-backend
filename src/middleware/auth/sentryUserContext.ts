@@ -1,7 +1,32 @@
 // src/middleware/auth/sentryUserContext.ts
 import { Request, Response, NextFunction } from 'express';
 import * as Sentry from '@sentry/node';
-import { identifyUser, setRequestContext, trackAuthEvent, clearUser } from '../../lib/sentry/userContext';
+
+// Local implementations for Sentry user context tracking
+const identifyUser = (user: { id?: string; email?: string; name?: string; [key: string]: any }) => {
+  Sentry.setUser({
+    id: user.id,
+    email: user.email,
+    username: user.name || user.email,
+  });
+};
+
+const setRequestContext = (context: Record<string, any>) => {
+  Sentry.setContext('request_context', context);
+};
+
+const trackAuthEvent = (event: string, userId?: string, metadata?: Record<string, any>) => {
+  Sentry.addBreadcrumb({
+    category: 'auth',
+    message: `Auth event: ${event}`,
+    level: 'info',
+    data: { event, userId, ...metadata },
+  });
+};
+
+const clearUser = () => {
+  Sentry.setUser(null);
+};
 
 /**
  * Middleware to add Sentry user context from authenticated requests

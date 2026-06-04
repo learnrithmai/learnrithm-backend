@@ -69,17 +69,17 @@ export const envSchema = z.object({
   CLIENT_URL: z.string().url().default("http://localhost:19006"),
 
   // Server URLs (transformed using the PORT value from process.env)
-  SERVER_URL: z.string().default("http://localhost:5000").transform((url): string =>
+  SERVER_URL: z.string().default("http://localhost:8080").transform((url): string =>
     preprocessUrl(
       url,
-      Number.parseInt(process.env?.PORT as unknown as string) || 5000,
+      Number.parseInt(process.env?.PORT as unknown as string) || 8080,
     ),
   ),
-  SERVER_API_URL: z.string().default("http://localhost:5000/api/v2")
+  SERVER_API_URL: z.string().default("http://localhost:8080/api/v2")
     .transform((url): string =>
       preprocessUrl(
         url,
-        Number.parseInt(process.env?.PORT as unknown as string) || 5000,
+        Number.parseInt(process.env?.PORT as unknown as string) || 8080,
       ),
     )
     .refine((value) => value.includes("api"), {

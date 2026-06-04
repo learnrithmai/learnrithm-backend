@@ -162,20 +162,6 @@ export const trackTokenUsage = (
     // Send custom metric for token usage
     // Note: Metrics API changed in Sentry v10 - temporarily disabled
     // TODO: Update to use the new Sentry v10 metrics API when available
-    // Sentry.metrics.increment('ai.tokens.total', usage.total_tokens || 0, {
-    //   service,
-    //   operation,
-    // });
-    //
-    // Sentry.metrics.increment('ai.tokens.prompt', usage.prompt_tokens || 0, {
-    //   service,
-    //   operation,
-    // });
-    //
-    // Sentry.metrics.increment('ai.tokens.completion', usage.completion_tokens || 0, {
-    //   service,
-    //   operation,
-    // });
   } catch (error) {
     console.error('[Sentry] Failed to track token usage:', error);
   }
