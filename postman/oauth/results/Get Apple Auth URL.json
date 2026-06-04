@@ -1,0 +1,1 @@
+{"authUrl":"https://appleid.apple.com/auth/authorize?client_id=com.learnrithm.learnrithmai&redirect_uri=https%3A%2F%2Fpulvinate-sammy-nonprotective.ngrok-free.dev%2Fapi%2Fv2%2Foauth%2Fapple%2Fcallback&response_type=code&response_mode=query&scope=name%20email&state=random_state_456"}
