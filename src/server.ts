@@ -211,7 +211,7 @@ async function startServer() {
     logger.database("Database Info", `User: ${ENV.DB_USER}`);
 
     // Determine port
-    const port = process.env.PORT || 5000;
+    const port = process.env.PORT || 8080;
 
     // Server configuration logging
     logger.startup("Server Configuration", "Initializing Express server");

@@ -19,7 +19,6 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { uploadProfileImage as uploadProfileImageMiddleware } from "@/middleware/multer/multerUploader";
 import { deleteAccountRateLimiter } from "@/middleware/rateLimiter/deleteRateLimiter";
-// import auth from "@/middleware/auth/passportJWTAuth";
 import {
   getUserSchema,
   deleteUserSchema,
@@ -31,7 +30,7 @@ import { getUserUsageStats } from "@/utils/usageUtils";
 
 const router = Router({ mergeParams: true });
 
-// â”€â”€â”€ Frontend-session-auth protected routes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// â"€â"€â"€ Frontend-session-auth protected routes â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 // NOTE: /me must come BEFORE /:email to avoid route matching issues
 router.get("/me", frontendSessionAuth, asyncWrapper(getMe));
 router.post("/image", frontendSessionAuth, asyncWrapper(updateImage));
@@ -61,14 +60,11 @@ router.post(
   UpdateUserPassword,
 );
 
-// Update user infos UpdateUserLanguage
+// Update user infos
 router.post("/update-info", validate(updateInfoSchema), updateUserInfo);
 
-// Update user language 
+// Update user language
 router.post("/update-language", validate(updateLanguageSchema), UpdateUserLanguage);
-
-// Update user password
-router.post("/update-password", validate(updatePasswordSchema), UpdateUserPassword); 
 
 // Delete date user infos (with confirmation to prevent accidental deletion)
 router.post("/delete-user/:email", frontendSessionAuth, deleteAccountRateLimiter, validate(deleteUserSchema), DeleteUserInfo);
@@ -76,7 +72,7 @@ router.post("/delete-user/:email", frontendSessionAuth, deleteAccountRateLimiter
 // Export user data
 router.post("/export-data/:email", validate(getUserSchema), exportUserData);
 
-// â”€â”€â”€ Phase 6: New user endpoints (all require frontendSessionAuth) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// â"€â"€â"€ Phase 6: New user endpoints (all require frontendSessionAuth) â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 import {
   updateLevel,
   getRecentQuizzes,

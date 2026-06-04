@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import safeRegex from "safe-regex";
 
 /**
  * Converts bytes to megabytes.
@@ -94,33 +93,4 @@ export function generateHashedToken(size: number): string {
 export function signChecker(percent: string): boolean {
   const numericPercent = Number.parseFloat(percent); // Convert string percentage to a number
   return numericPercent > 0;
-}
-
-/**
- * Checks if multiple regular expressions are safe.
- *
- * @param {...RegExp} regexes - The regular expressions to check.
- * @returns {{allSafe: boolean, unsafeRegexes: RegExp[]}} - Returns an object with a boolean property 'allSafe' indicating if all regular expressions are safe, and an 'unsafeRegexes' property containing an array of unsafe regular expressions. If all are safe, 'unsafeRegexes' will be an empty array.
- *
- * @example
- * const durationRegex = /^(\d+(\.\d+)?(ms|s|m|h|d|w|y))$/;
- * const hexRegex = /[\da-f]{128}$/i;
- *
- * const result = isRegexSave(durationRegex, hexRegex, mongodbUriRegex);
- * if (!result.allSafe) {
- * 	result.unsafeRegexes.forEach((regex) => {
- * 		log.error("Unsafe regex:", regex);
- * 	});
- * 	throw createError(500, "One or more regular expressions are not safe.");
- * }
- */
-export function isRegexSave(...regexes: RegExp[]): {
-  allSafe: boolean;
-  unsafeRegexes: RegExp[];
-} {
-  const unsafeRegexes = regexes.filter((regex) => !safeRegex(regex));
-  return {
-    allSafe: unsafeRegexes.length === 0,
-    unsafeRegexes: unsafeRegexes,
-  };
 }

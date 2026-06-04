@@ -1,6 +1,42 @@
 // src/utils/sentryTestUtils.ts
 import * as Sentry from '@sentry/node';
-import { identifyUser, trackAuthEvent, trackAPIError, trackPaymentEvent } from '../lib/sentry/userContext';
+
+// Local implementations for Sentry tracking
+const identifyUser = (user: { id?: string; email?: string; name?: string; [key: string]: any }) => {
+  Sentry.setUser({
+    id: user.id,
+    email: user.email,
+    username: user.name || user.email,
+  });
+};
+
+const trackAuthEvent = (event: string, userId?: string, metadata?: Record<string, any>) => {
+  Sentry.addBreadcrumb({
+    category: 'auth',
+    message: `Auth event: ${event}`,
+    level: 'info',
+    data: { event, userId, ...metadata },
+  });
+};
+
+const trackAPIError = (error: Error, context: Record<string, any>) => {
+  Sentry.captureException(error, {
+    tags: {
+      error_type: 'api_error',
+      ...context,
+    },
+    extra: context,
+  });
+};
+
+const trackPaymentEvent = (event: string, userId?: string, metadata?: Record<string, any>) => {
+  Sentry.addBreadcrumb({
+    category: 'payment',
+    message: `Payment event: ${event}`,
+    level: 'info',
+    data: { event, userId, ...metadata },
+  });
+};
 
 /**
  * Sentry Test Utilities

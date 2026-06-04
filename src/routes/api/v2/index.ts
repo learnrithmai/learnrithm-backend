@@ -12,9 +12,7 @@ import authRouter from "./auth";
 import oauthRouter from "./oauth";
 import healthRouter from "./health";
 import user from "./user";
-import testRouter from "./test";
 import notificationRouter from "./notification";
-import emailTestRouter from "./email-test";
 import analyticsRouter from "./analytics";
 import adminRouter from "./admin";
 import paymentRouter from "./payment";
@@ -24,7 +22,6 @@ import chatRouter from "./chat";
 import uploadRouter from "./upload";
 import quizRouter from "./quiz";
 import courseRouter from "./course";
-import cronRouter from "./cron";
 import subscriptionsRouter from "./subscriptions";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
@@ -62,17 +59,10 @@ router.use("/upload", frontendSessionAuth, uploadRouter);
 router.use("/quiz", quizRouter);
 router.use("/course", courseRouter);
 router.use("/assignments", frontendSessionAuth, assignmentRouter);
-router.use("/cron", cronRouter);
 router.use("/subscriptions", subscriptionsRouter);
 router.use("/admin/notifications", notificationRouter);
 router.use("/admin", adminRouter);
 router.use("/analytics", analyticsRouter);
-
-// Test routes (only accessible in development)
-if (isDev) {
-  router.use("/test", testRouter);
-  router.use("/email-test", emailTestRouter);
-}
 
 router
   .route("/upload")
