@@ -1,0 +1,716 @@
+{
+  "info": {
+    "name": "Learnrithm OAuth Tests",
+    "description": "Comprehensive OAuth API tests for Learnrithm backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://89a4-154-121-81-70.ngrok-free.app",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "testEmail",
+      "value": "test@example.com",
+      "type": "string"
+    },
+    {
+      "key": "testPassword",
+      "value": "Test123456",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01. Normal OAuth (Email/Password)",
+      "item": [
+        {
+          "name": "Health Check - Auth Method",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/check-auth-method",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "check-auth-method"]
+            },
+            "description": "Check if an email is already registered and what auth method it uses"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response has method', () => {",
+                  "    const json = pm.response.json();",
+                  "    pm.expect(json).to.have.property('method');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Validate Signup Email",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/validate-signup-email",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "validate-signup-email"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response indicates email availability', () => {",
+                  "    const json = pm.response.json();",
+                  "    pm.expect(json).to.have.property('available');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register New User",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Name\": \"Test User\",\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\",\n  \"country\": \"United States\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "register"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 201 or 200', () => {",
+                  "    pm.expect([200, 201]).to.include(pm.response.code);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (json.userData && json.userData.tokens) {",
+                  "    pm.collectionVariables.set('accessToken', json.userData.tokens.access.token);",
+                  "    pm.collectionVariables.set('refreshToken', json.userData.tokens.refresh.token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login with Email/Password",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "login"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Has user data', () => {",
+                  "    pm.expect(json).to.have.property('userData');",
+                  "});",
+                  "pm.test('Has tokens', () => {",
+                  "    pm.expect(json.userData).to.have.property('tokens');",
+                  "});",
+                  "// Save tokens for future requests",
+                  "if (json.userData && json.userData.tokens) {",
+                  "    pm.collectionVariables.set('accessToken', json.userData.tokens.access.token);",
+                  "    pm.collectionVariables.set('refreshToken', json.userData.tokens.refresh.token);",
+                  "    console.log('Tokens saved:', {",
+                  "        access: json.userData.tokens.access.token.substring(0, 20) + '...',",
+                  "        refresh: json.userData.tokens.refresh.token.substring(0, 20) + '...'",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh Access Token",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/refresh-tokens",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "refresh-tokens"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Has new access token', () => {",
+                  "    pm.expect(json).to.have.property('access');",
+                  "});",
+                  "// Update access token",
+                  "if (json.access && json.access.token) {",
+                  "    pm.collectionVariables.set('accessToken', json.access.token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send Verification Email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/send-verification-email",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "send-verification-email"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 204 or 200', () => {",
+                  "    pm.expect([200, 204]).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/forgot-password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "forgot-password"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 204 or 404', () => {",
+                  "    pm.expect([204, 404]).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "auth", "logout"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 204', () => {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Normal email/password authentication flow"
+    },
+    {
+      "name": "02. Google OAuth",
+      "item": [
+        {
+          "name": "Google OAuth Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/google/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "google", "health"]
+            },
+            "description": "Check if Google OAuth is properly configured"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Has status field', () => {",
+                  "    pm.expect(json).to.have.property('status');",
+                  "    console.log('Google OAuth Status:', json.status);",
+                  "});",
+                  "pm.test('Has configuration', () => {",
+                  "    pm.expect(json).to.have.property('configuration');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Google Auth URL",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/google/url?state=random_state_123",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "google", "url"],
+              "query": [
+                {
+                  "key": "state",
+                  "value": "random_state_123"
+                }
+              ]
+            },
+            "description": "Get the Google OAuth authorization URL to redirect the user to Google's consent screen"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Has authUrl', () => {",
+                  "    pm.expect(json).to.have.property('authUrl');",
+                  "    pm.expect(json.authUrl).to.include('accounts.google.com');",
+                  "    console.log('Google Auth URL:', json.authUrl);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Google OAuth Callback (Manual)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/google/callback?code=TEST_CODE&state=random_state_123",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "google", "callback"],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "TEST_CODE",
+                  "description": "Authorization code from Google (replace with real code)"
+                },
+                {
+                  "key": "state",
+                  "value": "random_state_123"
+                }
+              ]
+            },
+            "description": "Handle Google OAuth callback - NOTE: Replace TEST_CODE with actual authorization code from Google"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "// This test will fail with TEST_CODE - use real authorization code",
+                  "pm.test('Status is 200 or 409 (conflict)', () => {",
+                  "    pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (pm.response.code === 200) {",
+                  "    pm.test('Has user data on success', () => {",
+                  "        pm.expect(json).to.have.property('userData');",
+                  "    });",
+                  "    // Save tokens",
+                  "    if (json.userData && json.userData.tokens) {",
+                  "        pm.collectionVariables.set('accessToken', json.userData.tokens.access.token);",
+                  "        pm.collectionVariables.set('refreshToken', json.userData.tokens.refresh.token);",
+                  "    }",
+                  "} else if (pm.response.code === 409) {",
+                  "    pm.test('Account linking required', () => {",
+                  "        pm.expect(json).to.have.property('requiresAccountLinking');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Google OAuth flow for authentication"
+    },
+    {
+      "name": "03. iOS/Apple OAuth",
+      "item": [
+        {
+          "name": "Apple OAuth Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/apple/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "apple", "health"]
+            },
+            "description": "Check if Apple OAuth is properly configured (App ID, Team ID, Key ID, Private Key)"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Has status field', () => {",
+                  "    pm.expect(json).to.have.property('status');",
+                  "    console.log('Apple OAuth Status:', json.status);",
+                  "});",
+                  "pm.test('Has configuration', () => {",
+                  "    pm.expect(json).to.have.property('configuration');",
+                  "});",
+                  "pm.test('Has verification method', () => {",
+                  "    pm.expect(json).to.have.property('verificationMethod');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Apple Auth URL",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/apple/url?state=random_state_456",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "apple", "url"],
+              "query": [
+                {
+                  "key": "state",
+                  "value": "random_state_456"
+                }
+              ]
+            },
+            "description": "Get the Apple Sign In authorization URL (for web-based flow)"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Has authUrl', () => {",
+                  "    pm.expect(json).to.have.property('authUrl');",
+                  "    pm.expect(json.authUrl).to.include('appleid.apple.com');",
+                  "    console.log('Apple Auth URL:', json.authUrl);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Apple OAuth Callback (iOS Native)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identityToken\": \"TEST_APPLE_ID_TOKEN\",\n  \"user\": \"001234.abcd1234efgh5678\",\n  \"email\": \"testuser@icloud.com\",\n  \"name\": {\n    \"firstName\": \"Test\",\n    \"lastName\": \"User\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/apple/callback",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "apple", "callback"]
+            },
+            "description": "Handle Apple Sign In callback from iOS native app - NOTE: Replace TEST_APPLE_ID_TOKEN with actual identity token from Apple"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "// This test will fail with test token - use real identity token from Apple",
+                  "pm.test('Status is 200, 202, or 409', () => {",
+                  "    pm.expect([200, 202, 409]).to.include(pm.response.code);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (pm.response.code === 200) {",
+                  "    pm.test('Login successful', () => {",
+                  "        pm.expect(json).to.have.property('userData');",
+                  "    });",
+                  "    // Save tokens",
+                  "    if (json.userData && json.userData.tokens) {",
+                  "        pm.collectionVariables.set('accessToken', json.userData.tokens.access.token);",
+                  "        pm.collectionVariables.set('refreshToken', json.userData.tokens.refresh.token);",
+                  "        console.log('Apple Login - Tokens saved');",
+                  "    }",
+                  "} else if (pm.response.code === 202) {",
+                  "    pm.test('Private email - needs email input', () => {",
+                  "        pm.expect(json).to.have.property('needsEmail');",
+                  "    });",
+                  "} else if (pm.response.code === 409) {",
+                  "    pm.test('Account exists - linking required', () => {",
+                  "        pm.expect(json).to.have.property('requiresAccountLinking');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Apple OAuth with Private Email",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"appleId\": \"001234.abcd1234efgh5678\",\n  \"email\": \"user@privaterelay.appleid.com\",\n  \"name\": \"Private Email User\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/apple/private-email",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "apple", "private-email"]
+            },
+            "description": "Handle Apple Sign In with private relay email"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200 or 409', () => {",
+                  "    pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (pm.response.code === 200) {",
+                  "    pm.test('Account created with private email', () => {",
+                  "        pm.expect(json).to.have.property('userData');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Apple/iOS Sign In OAuth flow"
+    },
+    {
+      "name": "04. Account Linking",
+      "item": [
+        {
+          "name": "Link Social Account",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"USER_ID_HERE\",\n  \"provider\": \"google\",\n  \"socialId\": \"GOOGLE_USER_ID\",\n  \"accessToken\": \"GOOGLE_ACCESS_TOKEN\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/link",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "link"]
+            },
+            "description": "Link a social account (Google/Apple) to an existing email account"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "// This requires a real user ID - test will show structure",
+                  "pm.test('Status is 200 or 404', () => {",
+                  "    pm.expect([200, 404]).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unlink Social Account",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"USER_ID_HERE\",\n  \"provider\": \"google\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/oauth/unlink",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "oauth", "unlink"]
+            },
+            "description": "Unlink a social account from a user account"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200 or 404', () => {",
+                  "    pm.expect([200, 404]).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Link and unlink social accounts to existing user accounts"
+    },
+    {
+      "name": "05. Protected Endpoint Test",
+      "item": [
+        {
+          "name": "Get User Profile (Protected)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v2/user/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v2", "user", "me"]
+            },
+            "description": "Test a protected endpoint using the access token"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Has user data', () => {",
+                  "    pm.expect(json).to.have.property('user');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Test protected endpoints using access tokens from OAuth flows"
+    }
+  ]
+}

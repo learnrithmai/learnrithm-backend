@@ -1,0 +1,1 @@
+[{"type":"body","errors":{"issues":[{"code":"invalid_type","expected":"string","received":"undefined","path":["email"],"message":"Required : undefined"},{"expected":"'normal' | 'google' | 'facebook' | 'apple' | 'instagram' | 'twitter'","received":"undefined","code":"invalid_type","path":["method"],"message":"Required : undefined"}],"name":"ZodError"}}]
