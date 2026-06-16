@@ -375,16 +375,7 @@ export const login = asyncWrapper(
       // This handles cases where user tries to log in with "deleted" email
       const deletedUserCheck = await prisma.user.findFirst({
         where: {
-          OR: [
-            { email: normalizedIdentifier },
-            // Check deletion records in case email was anonymized
-            {
-              previousData: {
-                path: ["originalEmail"],
-                equals: normalizedIdentifier,
-              },
-            },
-          ],
+          email: normalizedIdentifier,
           archived: true,
         },
         select: {
@@ -480,8 +471,8 @@ export const login = asyncWrapper(
         success: `Login successful: ${user.name}!`,
         userData: clientUser,
       });
-      } catch (error: unknown) {
-        console.error("Error in login:", error);
+    } catch (error: unknown) {
+      console.error("Error in login:", error);
 
       // Check if this error relates to null howDidYouFindUs
       if (error instanceof Error &&

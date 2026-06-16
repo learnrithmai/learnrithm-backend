@@ -1,7 +1,7 @@
 # Learnrithm OAuth API Test Report
 
 **Test Date:** June 2, 2026\
-**Test Environment:** `https://89a4-154-121-81-70.ngrok-free.app`\
+**Test Environment:** <https://6110-154-121-28-154.ngrok-free.app/>\
 **Test Collection:** Learnrithm OAuth Tests\
 **Total Tests:** 17\
 **Passed:** 3\
@@ -27,46 +27,46 @@ The OAuth API tests reveal critical issues with request body validation and OAut
 
 ### Category: Normal OAuth (Email/Password)
 
-| Test | Status | Response Time | Issue |
-| --- | --- | --- | --- |
-| Check Auth Method | ❌ FAIL | &lt;100ms | Missing `email` parameter |
-| Validate Signup Email | ❌ FAIL | &lt;100ms | Invalid email format sent |
-| Register New User | ❌ FAIL | &lt;100ms | Missing required fields: name, email, method, age, privacyPolicy |
-| Login | ❌ FAIL | &lt;100ms | Missing required fields: email, method |
-| Refresh Tokens | ❌ FAIL | &lt;100ms | Missing `refreshToken` in request |
-| Send Verification Email | ❌ FAIL | &lt;100ms | Missing user authentication |
-| Forgot Password | ❌ FAIL | &lt;100ms | Missing `email` parameter |
-| Logout | ❌ FAIL | &lt;100ms | Empty response file |
+| Test                    | Status  | Response Time | Issue                                                            |
+| ----------------------- | ------- | ------------- | ---------------------------------------------------------------- |
+| Check Auth Method       | ❌ FAIL | &lt;100ms     | Missing `email` parameter                                        |
+| Validate Signup Email   | ❌ FAIL | &lt;100ms     | Invalid email format sent                                        |
+| Register New User       | ❌ FAIL | &lt;100ms     | Missing required fields: name, email, method, age, privacyPolicy |
+| Login                   | ❌ FAIL | &lt;100ms     | Missing required fields: email, method                           |
+| Refresh Tokens          | ❌ FAIL | &lt;100ms     | Missing `refreshToken` in request                                |
+| Send Verification Email | ❌ FAIL | &lt;100ms     | Missing user authentication                                      |
+| Forgot Password         | ❌ FAIL | &lt;100ms     | Missing `email` parameter                                        |
+| Logout                  | ❌ FAIL | &lt;100ms     | Empty response file                                              |
 
 ### Category: Google OAuth
 
-| Test | Status | Response Time | Issue |
-| --- | --- | --- | --- |
-| Google OAuth Health Check | ⚠️ PARTIAL | &lt;100ms | Configuration detected but env vars not set |
-| Get Google Auth URL | ✅ PASS | &lt;100ms | Returns valid OAuth URL |
-| Google OAuth Callback | ❌ FAIL | &lt;100ms | Invalid test authorization code |
+| Test                      | Status     | Response Time | Issue                                       |
+| ------------------------- | ---------- | ------------- | ------------------------------------------- |
+| Google OAuth Health Check | ⚠️ PARTIAL | &lt;100ms     | Configuration detected but env vars not set |
+| Get Google Auth URL       | ✅ PASS    | &lt;100ms     | Returns valid OAuth URL                     |
+| Google OAuth Callback     | ❌ FAIL    | &lt;100ms     | Invalid test authorization code             |
 
 ### Category: Apple/iOS OAuth
 
-| Test | Status | Response Time | Issue |
-| --- | --- | --- | --- |
-| Apple OAuth Health Check | ✅ PASS | &lt;100ms | Returns correct configuration status |
-| Get Apple Auth URL | ✅ PASS | &lt;100ms | Returns valid OAuth URL |
-| Apple OAuth Callback (iOS) | ❌ FAIL | &lt;100ms | Missing identityToken |
-| Apple OAuth with Private Email | ❌ FAIL | &lt;100ms | Missing Apple ID and email |
+| Test                           | Status  | Response Time | Issue                                |
+| ------------------------------ | ------- | ------------- | ------------------------------------ |
+| Apple OAuth Health Check       | ✅ PASS | &lt;100ms     | Returns correct configuration status |
+| Get Apple Auth URL             | ✅ PASS | &lt;100ms     | Returns valid OAuth URL              |
+| Apple OAuth Callback (iOS)     | ❌ FAIL | &lt;100ms     | Missing identityToken                |
+| Apple OAuth with Private Email | ❌ FAIL | &lt;100ms     | Missing Apple ID and email           |
 
 ### Category: Account Linking
 
-| Test | Status | Response Time | Issue |
-| --- | --- | --- | --- |
-| Link Social Account | ❌ FAIL | &lt;100ms | Missing: userId, provider, socialId, accessToken |
-| Unlink Social Account | ❌ FAIL | &lt;100ms | Missing: userId, provider |
+| Test                  | Status  | Response Time | Issue                                            |
+| --------------------- | ------- | ------------- | ------------------------------------------------ |
+| Link Social Account   | ❌ FAIL | &lt;100ms     | Missing: userId, provider, socialId, accessToken |
+| Unlink Social Account | ❌ FAIL | &lt;100ms     | Missing: userId, provider                        |
 
 ### Category: Protected Endpoints
 
-| Test | Status | Response Time | Issue |
-| --- | --- | --- | --- |
-| Get User Profile | ❌ FAIL | &lt;100ms | Invalid session token (no valid auth) |
+| Test             | Status  | Response Time | Issue                                 |
+| ---------------- | ------- | ------------- | ------------------------------------- |
+| Get User Profile | ❌ FAIL | &lt;100ms     | Invalid session token (no valid auth) |
 
 ---
 
@@ -202,27 +202,27 @@ GOOGLE_REDIRECT_URI=https://app.learnrithm.com/api/auth/google/callback
 
 ### Priority 1: Fix Test Configuration
 
-| Action | Owner | Est. Time |
-| --- | --- | --- |
-| Configure Postman collection variables with test data | QA | 15 min |
-| Add example request bodies to each request | QA | 30 min |
-| Create pre-request scripts for test data generation | QA | 30 min |
+| Action                                                | Owner | Est. Time |
+| ----------------------------------------------------- | ----- | --------- |
+| Configure Postman collection variables with test data | QA    | 15 min    |
+| Add example request bodies to each request            | QA    | 30 min    |
+| Create pre-request scripts for test data generation   | QA    | 30 min    |
 
 ### Priority 2: Configure Google OAuth
 
-| Action | Owner | Est. Time |
-| --- | --- | --- |
-| Add Google OAuth credentials to `.env.development.local` | Dev | 5 min |
-| Update Google redirect URI for ngrok testing | Dev | 5 min |
-| Re-test Google OAuth flow | QA | 15 min |
+| Action                                                   | Owner | Est. Time |
+| -------------------------------------------------------- | ----- | --------- |
+| Add Google OAuth credentials to `.env.development.local` | Dev   | 5 min     |
+| Update Google redirect URI for ngrok testing             | Dev   | 5 min     |
+| Re-test Google OAuth flow                                | QA    | 15 min    |
 
 ### Priority 3: Implement OAuth Test Flow
 
-| Action | Owner | Est. Time |
-| --- | --- | --- |
-| Create real Google OAuth flow test (manual steps) | QA | 30 min |
-| Create real Apple Sign In flow test (manual steps) | QA | 30 min |
-| Document OAuth testing procedures | QA | 30 min |
+| Action                                             | Owner | Est. Time |
+| -------------------------------------------------- | ----- | --------- |
+| Create real Google OAuth flow test (manual steps)  | QA    | 30 min    |
+| Create real Apple Sign In flow test (manual steps) | QA    | 30 min    |
+| Document OAuth testing procedures                  | QA    | 30 min    |
 
 ---
 
@@ -307,13 +307,13 @@ Use the `code` parameter value in the callback test.
 
 ## 📈 Test Coverage Summary
 
-| Category | Coverage | Status |
-| --- | --- | --- |
-| Normal Auth (Email/Password) | 100% | ✅ Validation Working |
-| Google OAuth | 100% | ⚠️ Needs Configuration |
-| Apple/iOS OAuth | 100% | ✅ Configured & Working |
-| Account Linking | 100% | ✅ Validation Working |
-| Protected Endpoints | 100% | ✅ Auth Working |
+| Category                     | Coverage | Status                  |
+| ---------------------------- | -------- | ----------------------- |
+| Normal Auth (Email/Password) | 100%     | ✅ Validation Working   |
+| Google OAuth                 | 100%     | ⚠️ Needs Configuration  |
+| Apple/iOS OAuth              | 100%     | ✅ Configured & Working |
+| Account Linking              | 100%     | ✅ Validation Working   |
+| Protected Endpoints          | 100%     | ✅ Auth Working         |
 
 ---
 
