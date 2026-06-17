@@ -359,3 +359,44 @@ export async function notifyInactiveUser(userId: string, daysInactive: number): 
     }
   );
 }
+
+/**
+ * Register Expo token with OneSignal for marketing campaigns
+ * This allows OneSignal to send notifications to Expo devices
+ */
+export async function registerExpoTokenWithOneSignal(
+  externalUserId: string,
+  expoToken: string,
+  platform: string
+): Promise<{success: boolean; error?: string}> {
+  try {
+    await axios.post(
+      'https://onesignal.com/api/v1/players',
+      {
+        app_id: ONESIGNAL_APP_ID,
+        device_type: platform === 'ios' ? 0 : 1, // 0 for iOS, 1 for Android
+        identifier: expoToken, // Use Expo token as device identifier
+        external_user_id: externalUserId, // Link to your user ID
+        notification_types: 1, // Enable notifications
+        // Store metadata for debugging
+        tags: {
+          platform: platform,
+          token_source: 'expo_notifications',
+          app: 'learnrithm',
+          registered_at: new Date().toISOString()
+        }
+      },
+      {
+        headers: {
+          'Authorization': `Basic ${ONESIGNAL_REST_API_KEY}`,
+          'Content-Type': 'application/json'
+        }
+      }
+    );
+
+    return { success: true };
+  } catch (error: any) {
+    console.error('[OneSignal] Registration failed:', error);
+    return { success: false, error: error.message };
+  }
+}
