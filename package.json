@@ -23,7 +23,9 @@
     "dev:prisma:studio": "dotenv -e .env.development.local -- prisma studio",
     "dev:prisma:reset": "dotenv -e .env.development.local -- prisma migrate reset",
     "dev:prisma:reset:force": "dotenv -e .env.development.local -- prisma migrate reset -f",
-    "prisma:db": "prisma db push"
+    "prisma:db": "prisma db push",
+    "test:openai": "node test-openai-key.js",
+    "test:pdf": "node test-pdf-extraction.js"
   },
   "repository": {
     "type": "git",

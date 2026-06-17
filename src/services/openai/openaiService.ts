@@ -255,7 +255,7 @@ class OpenAIService {
         const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
           model,
           messages: messages as OpenAI.ChatCompletionMessageParam[],
-          max_tokens: maxTokens,
+          max_completion_tokens: maxTokens,
         };
 
         if (responseFormat === "json") {
@@ -348,7 +348,7 @@ class OpenAIService {
       const streamParams: any = {
         model,
         messages: messages as OpenAI.ChatCompletionMessageParam[],
-        max_tokens: maxTokens,
+        max_completion_tokens: maxTokens,
         stream: true,
       };
 
