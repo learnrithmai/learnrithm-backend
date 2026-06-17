@@ -1,7 +1,5 @@
 {
   "compilerOptions": {
-    "baseUrl": "src",
-    "ignoreDeprecations": "6.0",
     "typeRoots": ["./node_modules/@types", "./src/@types"],
     "target": "ESNext",
     "module": "Node16",
@@ -19,13 +17,13 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "paths": {
-      "zod_utilz": ["node_modules/zod_utilz/index.ts"],
-      "@/*": ["*"],
-      "@controllers/*": ["controllers/*"],
-      "@middleware/*": ["middleware/*"],
-      "@routes/*": ["routes/*"],
-      "@utils/*": ["utils/*"],
-      "@models/*": ["models/*"]
+      "zod_utilz": ["./node_modules/zod_utilz/index.ts"],
+      "@/*": ["./src/*"],
+      "@controllers/*": ["./src/controllers/*"],
+      "@middleware/*": ["./src/middleware/*"],
+      "@routes/*": ["./src/routes/*"],
+      "@utils/*": ["./src/utils/*"],
+      "@models/*": ["./src/models/*"]
     }
   },
   "ts-node": {
