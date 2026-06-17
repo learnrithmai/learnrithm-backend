@@ -44,13 +44,13 @@ Learnrithm OAuth Tests/
 
 The collection uses the following variables (configure in Postman Environment or Collection Variables):
 
-| Variable | Description | Example Value |
-|----------|-------------|---------------|
-| `baseUrl` | API base URL | `https://89a4-154-121-81-70.ngrok-free.app` |
-| `testEmail` | Test email for registration | `test@example.com` |
-| `testPassword` | Test password | `Test123456` |
-| `accessToken` | Auto-filled after login | - |
-| `refreshToken` | Auto-filled after login | - |
+| Variable       | Description                 | Example Value                                 |
+| -------------- | --------------------------- | --------------------------------------------- |
+| `baseUrl`      | API base URL                | <https://6110-154-121-28-154.ngrok-free.app/> |
+| `testEmail`    | Test email for registration | `test@example.com`                            |
+| `testPassword` | Test password               | `Test123456`                                  |
+| `accessToken`  | Auto-filled after login     | \-                                            |
+| `refreshToken` | Auto-filled after login     | \-                                            |
 
 ### 3. Update Base URL
 
@@ -80,6 +80,7 @@ Before running tests, update the `baseUrl` variable to match your current ngrok 
 3. **Manual Callback** → Handle OAuth callback (requires real authorization code)
 
 **Note:** For Google OAuth callback test:
+
 - Get authorization code from actual Google OAuth flow
 - Replace `TEST_CODE` in the callback request
 - The test will save tokens automatically on success
@@ -92,6 +93,7 @@ Before running tests, update the `baseUrl` variable to match your current ngrok 
 4. **Private Email** → Handle Apple private relay email
 
 **Note:** For Apple OAuth callback test:
+
 - Get identity token from actual Apple Sign In
 - Replace `TEST_APPLE_ID_TOKEN` in the callback request
 - The test will save tokens automatically on success
@@ -112,6 +114,7 @@ Click **Send** on any request to run it individually.
 ### Automated Token Handling
 
 The collection automatically saves `accessToken` and `refreshToken` when:
+
 - Register New User succeeds
 - Login succeeds
 - Google/Apple OAuth callback succeeds
@@ -123,11 +126,13 @@ Tokens are then used automatically in protected endpoints.
 ### Google OAuth Testing
 
 1. Your Google OAuth redirect URI must be configured to match your ngrok URL:
+
    ```
    https://your-ngrok-url.ngrok-free.app/api/v2/oauth/google/callback
    ```
 
 2. To get a real authorization code:
+
    - Use the "Get Google Auth URL" request
    - Open the returned URL in a browser
    - Complete the OAuth flow
@@ -146,6 +151,7 @@ Tokens are then used automatically in protected endpoints.
 ### Account Linking
 
 Account linking requires:
+
 - Existing user account (created via email/password)
 - Social account ID from Google/Apple
 - Social account access token
@@ -182,7 +188,7 @@ Tests will log results to Postman Console (View → Show Postman Console).
 
 ### "Authorization code expired"
 
-- Google authorization codes expire quickly (~10 minutes)
+- Google authorization codes expire quickly (\~10 minutes)
 - Get a fresh authorization code and retry
 
 ## 📝 Example Response Format
@@ -220,11 +226,11 @@ Full API documentation available at: `{{baseUrl}}/api-docs`
 ## 📧 Support
 
 For issues or questions:
+
 - Check the [CLAUDE.md](../CLAUDE.md) documentation
 - Review server logs for detailed error messages
 - Verify environment variables are properly configured
 
 ---
 
-**Last Updated:** 2025-06-03
-**Version:** 1.0.0
+**Last Updated:** 2025-06-03 **Version:** 1.0.0

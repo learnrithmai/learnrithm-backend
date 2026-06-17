@@ -1,15 +1,17 @@
-# CLAUDE.md
+# [CLAUDE.md](http://CLAUDE.md)
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Common Development Commands
 
 ### Development
+
 - `npm run dev` - Start development server with hot reload (uses tsx watch with .env.development.local)
 - `npm run build` - Build for production (runs Prisma generate, cleans dist, transpiles with tsup)
 - `npm start` - Run production build from dist/server.js
 
 ### Testing
+
 - `npm test` - Run tests with Vitest
 - `npm run test:watch` - Run tests in watch mode
 - `npm run test:coverage` - Run tests with coverage report
@@ -19,12 +21,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm run test:onesignal:simple` - Run simplified OneSignal tests
 
 ### Code Quality
+
 - `npm run lint` - Run ESLint with auto-fix
 - `npm run type-check` - Run TypeScript type checking
 - `npm run format` - Format code with Prettier
 - `npm run lint-stages` - Run lint, type-check, and format (used in CI)
 
 ### Database Operations (Development)
+
 - `npm run dev:prisma:db` - Push schema changes to MongoDB (uses .env.development.local)
 - `npm run dev:prisma:studio` - Open Prisma Studio GUI
 - `npm run dev:prisma:reset` - Reset database with migrations (safe)
@@ -34,6 +38,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Architecture Overview
 
 ### Tech Stack
+
 - **Backend Framework**: Express.js with TypeScript (CommonJS modules)
 - **Database**: MongoDB with Prisma ORM
 - **Authentication**: JWT tokens with Passport.js, supports both frontend session tokens and backend JWTs
@@ -46,6 +51,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Local Tunneling**: ngrok for webhook testing
 
 **TypeScript Configuration**:
+
 - Path aliases configured: `@/*`, `@controllers/*`, `@middleware/*`, `@routes/*`, `@utils/*`, `@models/*`
 - All imports use these aliases (e.g., `import apiV2Routes from "@routes/api/v2"`)
 - Module system: CommonJS (`"type": "commonjs"` in package.json)
@@ -53,6 +59,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Key Architectural Patterns
 
 #### Route Structure
+
 - All API routes are under `src/routes/api/v2/`
 - Main entry point: `src/routes/api/v2/index.ts`
 - Public routes: `/auth`, `/payment` (webhooks bypass auth)
@@ -60,16 +67,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - AI rate-limited routes: `/ai`, `/chat` have additional `aiRateLimiter`
 
 #### Authentication Pattern
+
 The app uses a dual JWT system:
+
 1. **Frontend Session Tokens**: Created by frontend, verified by `frontendSessionAuth` middleware
+
    - Payload format: `{ user: { id, email, name, ... }, iat, exp }`
    - Signed with HS256 using `JWT_SECRET`
    - Middleware extracts user ID from `payload.user.id` or `payload.sub`
 
 2. **Backend JWT**: Standard Passport.js JWT strategy (`passportJWTAuth`)
+
    - Traditional JWT with `sub` claim for user ID
 
 #### AI Services Architecture
+
 - **Direct OpenAI**: `src/services/openai/openaiService.ts` - Direct API calls for simple use cases
 - **LangChain Integration**: `src/services/langchain/`
   - `langchain-chat-service.ts` - Chat with MongoDB-backed conversation memory
@@ -80,7 +92,9 @@ The app uses a dual JWT system:
 - **Custom OpenAI Base URL**: Supports custom OpenAI endpoints via `OPENAI_BASE_URL` env var
 
 #### Scheduled Jobs
+
 Scheduled services use `node-cron` and are initialized in `server.ts`:
+
 - `initInactiveUserEmailScheduler()` - Re-engagement emails for inactive users (14+ days)
 - `initSubscriptionFollowUpScheduler()` - Subscription follow-up emails
 - `initParentSubscriptionReminderScheduler()` - Parent subscription reminders
@@ -88,9 +102,11 @@ Scheduled services use `node-cron` and are initialized in `server.ts`:
 - `startReconciliationJob()` - Subscription reconciliation (`src/jobs/reconcile.ts`)
 
 Scheduler pattern:
+
 ```typescript
 export const initXScheduler = () => {
-  schedule('0 9 * * *', async () => { // 9 AM daily
+  schedule('0 9 * * *', async () => {
+    // 9 AM daily
     // Process in batches
     const items = await fetchBatch();
     for (const item of items) {
@@ -102,15 +118,16 @@ export const initXScheduler = () => {
 ```
 
 #### Middleware Pipeline (in order)
-1. `trust proxy` - Enable proxy trust for deployment
-2. `helmet` - Security headers
-3. `sentryRequestContext` - Sentry request context (must be early)
-4. `sentryPerformanceTracker` - Sentry performance monitoring
-5. `swagger-ui` - API documentation at `/api-docs`
-6. `morgan` - HTTP logging (dev + file handlers)
-7. `credentials` - CORS preflight
-8. `cors` - CORS configuration
-9. `enhancedOriginEnforcement` - Bot detection and origin filtering
+
+1.  `trust proxy` - Enable proxy trust for deployment
+2.  `helmet` - Security headers
+3.  `sentryRequestContext` - Sentry request context (must be early)
+4.  `sentryPerformanceTracker` - Sentry performance monitoring
+5.  `swagger-ui` - API documentation at `/api-docs`
+6.  `morgan` - HTTP logging (dev + file handlers)
+7.  `credentials` - CORS preflight
+8.  `cors` - CORS configuration
+9.  `enhancedOriginEnforcement` - Bot detection and origin filtering
 10. `rateLimiterMiddleware` - Global rate limiting
 11. `express.json/urlencoded` - Body parsing (10mb limit for AI content)
 12. `cookieParser` - Cookie parsing
@@ -119,6 +136,7 @@ export const initXScheduler = () => {
 15. `passport.initialize()` - Passport.js setup
 
 #### Database Pattern
+
 - Single Prisma client instance (`src/config/db/prisma.ts`)
 - In development: Reuses global instance to avoid connection pool exhaustion
 - In production: Creates fresh instance per request
@@ -126,16 +144,19 @@ export const initXScheduler = () => {
 - All models use MongoDB ObjectId IDs
 
 #### Validation Pattern
+
 - Zod schemas in `src/validations/` (e.g., `userSchema.ts`, `authSchema.ts`)
 - Environment validation: `ENV` object from `envSchema.ts`
 - Use `express-zod-safe` for route-level validation integration
 
 #### Error Handling
+
 - Global error handler: `src/middleware/errorHandler.ts`
 - Custom API errors: `src/utils/apiError.ts`
 - Async wrapper: `src/middleware/asyncWrapper.ts` for try-catch in route handlers
 
 #### File Handling Pattern
+
 - Document processing service: `src/services/fileService.ts`
 - Supports PDF (pdf-parse), DOCX (mammoth), and plain TXT files
 - Image uploads: JPEG, JPG, PNG, GIF, WEBP (defined in `ALLOWED_IMAGE_TYPES`)
@@ -144,6 +165,7 @@ export const initXScheduler = () => {
 - Returns structured `ExtractedDocument` with metadata (content, fileName, fileType, textLength, originalSize, truncated)
 
 #### Testing Pattern
+
 - Test framework: Vitest with globals enabled
 - Test setup: `tests/setup.ts` (automatically loaded before tests)
   - Sets test environment variables (JWT_SECRET, OPENAI_API_KEY, etc.)
@@ -154,35 +176,48 @@ export const initXScheduler = () => {
 - When adding tests: Mock environment variables in test files or in setup.ts
 
 #### Production Deployment Pattern
+
 - Server configured with `app.set("trust proxy", true)` for deployment behind proxies (Heroku, Railway, Docker/Nginx)
 - Compression middleware enabled for response optimization
 - Security headers configured via Helmet
 - All routes under `src/routes/api/v2/` prefix
 
 #### Sentry Integration Pattern
+
 Sentry is integrated for error tracking and performance monitoring:
+
 - **Initialization**: Must be first, before any other imports (top of `server.ts`)
+
   ```typescript
-  import { initializeSentry } from "./config/sentry";
+  import { initializeSentry } from './config/sentry';
   initializeSentry();
   ```
+
 - **Middleware Pipeline**: Sentry middleware must be early in pipeline (after helmet, before body parsers)
+
   - `sentryRequestContext` - Request context tracking
   - `sentryPerformanceTracker` - Performance monitoring
   - `sentryErrorTracker` - Error tracking
   - `sentryUserContextMiddleware` - User context for errors
   - `trackAuthEvents` - Authentication event tracking
+
 - **Job Monitoring**: Use `monitoredJob()` wrapper for scheduled jobs
+
   ```typescript
   export const initXScheduler = () => {
-    schedule('0 9 * * *', monitoredJob('job-name', async () => {
-      // Job logic
-    }));
+    schedule(
+      '0 9 * * *',
+      monitoredJob('job-name', async () => {
+        // Job logic
+      })
+    );
   };
   ```
 
 #### Job Monitoring Pattern
+
 Scheduled jobs use `monitoredJob()` wrapper from `src/utils/schedulerMonitoring.ts`:
+
 - Wraps job execution with Sentry transaction tracking
 - Records success/failure metrics and execution time
 - Adds breadcrumbs and captures exceptions with job context
@@ -223,6 +258,7 @@ src/
 ```
 
 ### Environment Configuration
+
 - Development: `.env.development.local` (loaded by `npm run dev` via `tsx watch --env-file`)
 - Production: Environment variables set by hosting platform
 - Validation: All environment variables validated via Zod schema in `src/validations/envSchema.ts`
@@ -230,6 +266,7 @@ src/
 - Critical: `dotenv.config()` must be called before other imports (done at top of `server.ts`)
 
 **Important Environment Variables**:
+
 - `ALLOWED_ORIGINS`: Array of allowed frontend URLs (supports `exp://` for Expo development)
 - `JWT_SECRET`: Required for token signing (has development default)
 - `OPENAI_API_KEY`: Required for AI features (has test default)
