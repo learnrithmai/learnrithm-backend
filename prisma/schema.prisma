@@ -17,7 +17,7 @@ type AuditLogDetails {
   completionTokens Int?
   durationMs       Int?
   email            String?
-  /// Multiple data types found: Float: 81%, Int: 19% out of 105 sampled entries
+  /// Multiple data types found: Float: 87.5%, Int: 12.5% out of 120 sampled entries
   estimatedCost    Json?
   existingUser     Boolean?
   method           String?
@@ -85,7 +85,7 @@ type CourseMetadataFailedConceptsCoreConceptsSubtopics {
 }
 
 type MessagesFiles {
-  analysis MessagesFilesAnalysis?
+  analysis MessagesFilesAnalysis
   id       String?
   name     String
   size     Int?
@@ -381,7 +381,7 @@ type QuizAnalysisRecommendedResources {
 type QuizResultFailedConcepts {
   correctAnswer String?
   explanation   String
-  /// Multiple data types found: String: 77.4%, Int: 22.6% out of 31 sampled entries
+  /// Multiple data types found: String: 81.6%, Int: 18.4% out of 38 sampled entries
   id            Json
   question      String
   userAnswer    String?
@@ -392,7 +392,7 @@ type QuizResultQuestions {
   difficulty     String?
   educationLevel String?
   explanation    String?
-  /// Multiple data types found: String: 10.4%, Int: 89.6% out of 1974 sampled entries
+  /// Multiple data types found: String: 10.9%, Int: 89.1% out of 1986 sampled entries
   id             Json?
   isAiGenerated  Boolean?
   isCorrect      Boolean?
@@ -588,6 +588,41 @@ type UserLearningProfileLearningTrajectoryStateProbabilities {
   learning   Float
   mastering  Float
   struggling Float
+}
+
+type UserPreviousData {
+  completeUserData     UserPreviousDataCompleteUserData
+  dataRetainedUntil    String
+  deletionDate         String
+  deletionReason       String
+  legalRetentionReason String
+  originalEmail        String
+  originalName         String
+}
+
+type UserPreviousDataCompleteUserData {
+  birthDate       String
+  country         String
+  createdAt       String
+  email           String
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  facebook        Json?
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  howDidYouFindUs Json?
+  image           String
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  instagram       Json?
+  isVerified      Boolean
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  linkedin        Json?
+  method          String
+  name            String
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  phoneNumber     Json?
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  whoAreYou       Json?
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  x               Json?
 }
 
 type UserProgressTopicProgress {
@@ -1189,7 +1224,7 @@ model AssignmentSubmission {
 model AuditLog {
   id           String          @id @default(auto()) @map("_id") @db.ObjectId
   action       String
-  /// Multiple data types found: String: 0.2%, DateTime (Date): 99.8% out of 1000 sampled entries
+  /// Multiple data types found: String: 0.5%, DateTime (Date): 99.5% out of 1000 sampled entries
   createdAt    Json
   details      AuditLogDetails
   entityId     String?
@@ -1330,7 +1365,7 @@ model Notifier {
   email      String
   notify     DateTime @db.Date
   notifyType String
-  /// Multiple data types found: String: 4%, String (ObjectId): 96% out of 1000 sampled entries
+  /// Multiple data types found: String: 3.1%, String (ObjectId): 96.9% out of 1000 sampled entries
   userId     Json
 }
 
@@ -1574,14 +1609,17 @@ model Transaction {
 }
 
 model User {
-  id                          String    @id @default(auto()) @map("_id") @db.ObjectId
+  id                          String            @id @default(auto()) @map("_id") @db.ObjectId
   age                         BigInt?
+  appleId                     String?
   archived                    Boolean?
-  birthDate                   DateTime? @db.Date
+  archivedAt                  DateTime?         @db.Date
+  archivedReason              String?
+  birthDate                   DateTime?         @db.Date
   country                     String?
   coursesGeneratedCount       BigInt?
-  createdAt                   DateTime  @db.Date
-  email                       String    @unique
+  createdAt                   DateTime          @db.Date
+  email                       String            @unique
   facebook                    String?
   howDidYouFindUs             String?
   image                       String?
@@ -1590,7 +1628,7 @@ model User {
   isPro                       Boolean?
   isVerified                  Boolean
   language                    String?
-  lastLogin                   DateTime  @db.Date
+  lastLogin                   DateTime          @db.Date
   linkedin                    String?
   method                      String
   name                        String
@@ -1608,10 +1646,14 @@ model User {
   password                    String?
   phoneNumber                 String?
   plan                        String
+<<<<<<< HEAD
   subscriptionStatus          String?
   subscriptionPlan            String?
   subscriptionExpiresAt       DateTime? @db.Date
   subscriptionPurchasedAt     DateTime? @db.Date
+=======
+  previousData                UserPreviousData?
+>>>>>>> 22077340ffc7b2650c8925be43a96846641c10ec
   privacyPolicy               Boolean?
   quizQuestionsGeneratedCount BigInt?
   /// Could not determine type: the field only had null or empty values in the sample set.
@@ -1865,7 +1907,7 @@ model messages {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   content        String
   conversationId String   @db.ObjectId
-  /// Multiple data types found: String: 89.5%, Array(MessagesFiles): 10.5% out of 329 sampled entries
+  /// Multiple data types found: String: 87.4%, Array(MessagesFiles): 12.6% out of 318 sampled entries
   files          Json?
   role           String
   timestamp      DateTime @db.Date
