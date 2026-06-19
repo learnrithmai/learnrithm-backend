@@ -635,8 +635,8 @@ export const exportUserData = asyncWrapper(
         progress: userProgress,
         subscriptions: userSubscriptions,
         usageStats: {
-          coursesGenerated: user.coursesGeneratedCount,
-          quizQuestionsGenerated: user.quizQuestionsGeneratedCount,
+          coursesGenerated: user.coursesGeneratedCount ? Number(user.coursesGeneratedCount) : 0,
+          quizQuestionsGenerated: user.quizQuestionsGeneratedCount ? Number(user.quizQuestionsGeneratedCount) : 0,
         },
       };
 

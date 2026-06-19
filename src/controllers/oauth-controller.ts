@@ -88,7 +88,6 @@ export const handleGoogleCallback = asyncWrapper(
         name: true,
         method: true,
         archived: true,
-        archivedAt: true,
         createdAt: true,
       }
     });
@@ -100,7 +99,6 @@ export const handleGoogleCallback = asyncWrapper(
         return res.status(410).json({
           error: 'This account was permanently deleted.',
           code: 'ACCOUNT_PERMANENTLY_DELETED',
-          deletedAt: user.archivedAt,
           suggestion: 'Please sign up with a different email address.',
         });
       }
@@ -533,9 +531,7 @@ export const handleAppleCallback = asyncWrapper(
           name: true,
           method: true,
           archived: true,
-          archivedAt: true,
           createdAt: true,
-          appleId: true,
         }
       });
       log.info(`⏱️ User check took ${Date.now() - existingUserCheck}ms`);
@@ -547,7 +543,6 @@ export const handleAppleCallback = asyncWrapper(
           return res.status(410).json({
             error: 'This account was permanently deleted.',
             code: 'ACCOUNT_PERMANENTLY_DELETED',
-            deletedAt: user.archivedAt,
             suggestion: 'Please sign up with a different email address.',
           });
         }
@@ -598,9 +593,7 @@ export const handleAppleCallback = asyncWrapper(
           name: true,
           method: true,
           archived: true,
-          archivedAt: true,
           createdAt: true,
-          appleId: true,
         }
       });
       log.info(`⏱️ Email check took ${Date.now() - emailCheckStart}ms`);
@@ -612,7 +605,6 @@ export const handleAppleCallback = asyncWrapper(
           return res.status(410).json({
             error: 'This account was permanently deleted.',
             code: 'ACCOUNT_PERMANENTLY_DELETED',
-            deletedAt: user.archivedAt,
             suggestion: 'Please sign up with a different email address.',
           });
         }

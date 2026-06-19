@@ -1374,7 +1374,7 @@ model QuizAnalysis {
   modelUsed            String?
   needsImprovement     String[]
   quizResultId         String                             @unique @db.ObjectId
-  recommendedResources QuizAnalysisRecommendedResources[]
+  quizResult           QuizResult?                        @relation("QuizAnalysis", fields: [quizResultId], references: [id])
   strengthsAnalysis    String
 }
 
@@ -1434,6 +1434,7 @@ model QuizResult {
   userCountry       String?
   userEmail         String
   userId            String                     @db.ObjectId
+  analysis          QuizAnalysis?                        @relation("QuizAnalysis")
 
   @@index([userEmail])
   @@index([userId])
@@ -1607,6 +1608,10 @@ model User {
   password                    String?
   phoneNumber                 String?
   plan                        String
+  subscriptionStatus          String?
+  subscriptionPlan            String?
+  subscriptionExpiresAt       DateTime? @db.Date
+  subscriptionPurchasedAt     DateTime? @db.Date
   privacyPolicy               Boolean?
   quizQuestionsGeneratedCount BigInt?
   /// Could not determine type: the field only had null or empty values in the sample set.

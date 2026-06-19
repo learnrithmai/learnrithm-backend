@@ -97,9 +97,6 @@ export async function getDeletionInfo(email: string): Promise<{
       where: { email },
       select: {
         archived: true,
-        archivedAt: true,
-        archivedReason: true,
-        previousData: true,
       }
     });
 
@@ -107,15 +104,8 @@ export async function getDeletionInfo(email: string): Promise<{
       return { isDeleted: false };
     }
 
-    const deletionRecord = user.previousData as any;
-
     return {
       isDeleted: true,
-      deletionDate: user.archivedAt,
-      deletionReason: user.archivedReason,
-      legalRetentionUntil: deletionRecord?.dataRetainedUntil
-        ? new Date(deletionRecord.dataRetainedUntil)
-        : undefined,
     };
   } catch (error) {
     console.error('[Deletion Info] Error:', error);

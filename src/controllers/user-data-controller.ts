@@ -71,7 +71,7 @@ export const getMe = async (req: Request, res: Response) => {
     id: dbUser.id,
     name: dbUser.name,
     email: dbUser.email,
-    age: dbUser.age,
+    age: dbUser.age ? Number(dbUser.age) : null,
     country: dbUser.country,
     method: dbUser.method,
     isVerified: dbUser.isVerified,

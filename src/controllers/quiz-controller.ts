@@ -389,6 +389,7 @@ export const submitSession = async (req: Request, res: Response) => {
         timeSpent: timeSpent ?? null,
         completed: true,
         failedQuestionIds,
+        createdAt: new Date(),
       },
     });
 

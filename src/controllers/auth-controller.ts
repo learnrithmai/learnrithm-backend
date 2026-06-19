@@ -73,7 +73,6 @@ export const registerUser = asyncWrapper(
           name: true,
           method: true,
           archived: true,
-          archivedAt: true,
           createdAt: true,
         }
       });
@@ -86,7 +85,6 @@ export const registerUser = asyncWrapper(
             errorMsg: "This account was permanently deleted. Account deletion cannot be undone.",
             code: "ACCOUNT_PERMANENTLY_DELETED",
             archived: true,
-            deletedAt: existingUser.archivedAt,
             suggestion: "Please register with a different email address if you wish to create a new account."
           });
         } else {
@@ -382,8 +380,6 @@ export const login = asyncWrapper(
           id: true,
           email: true,
           archived: true,
-          archivedAt: true,
-          previousData: true,
           method: true,
         }
       });
@@ -393,7 +389,6 @@ export const login = asyncWrapper(
       if (deletedUserCheck) {
         console.log('[Auth] Attempted login with deleted account:', {
           attemptedEmail: normalizedIdentifier,
-          deletionDate: deletedUserCheck.archivedAt,
           userExperience: 'Account appears permanently deleted',
           securityAction: 'Preventing deleted account access',
           legalReason: 'Data retained for forensic/legal purposes'
@@ -531,8 +526,6 @@ export const login = asyncWrapper(
               facebook: true,
               x: true,
               archived: true,
-              youtube: true,
-              tiktok: true,
               privacyPolicy: true,
             },
           });
