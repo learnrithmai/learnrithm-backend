@@ -1,7 +1,7 @@
 import prisma from "@/config/db/prisma";
 import { ENV } from "@/validations/envSchema";
-import { TokenType } from "@prisma/client";
-import { Token } from "@prisma/client";
+import { TokenType } from "@/types/prisma";
+import { Token } from "@/types/prisma";
 import { addDays, addMinutes, getUnixTime } from "date-fns";
 import createHttpError from "http-errors";
 import jwt, { JwtPayload } from "jsonwebtoken";
@@ -135,7 +135,7 @@ export const saveToken = async (
       email: normalizedEmail,
       userId,
       tokenExpires: expires,
-      tokenType: type,
+      tokenType: type as string,
     },
   });
 };

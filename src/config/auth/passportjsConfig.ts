@@ -7,7 +7,7 @@ import {
 import { ENV } from "../../validations/envSchema";
 import { JwtPayload } from "jsonwebtoken";
 import prisma from "../../config/db/prisma";
-import { TokenType } from "@prisma/client";
+import { TokenType } from "@/types/prisma";
 
 /**
  * JWT options for passport strategy.

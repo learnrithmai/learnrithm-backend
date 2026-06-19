@@ -175,6 +175,7 @@ export const saveQuizResult = async (
         completed: true,
         failedQuestionIds,
         failedConcepts: failedConcepts.length > 0 ? JSON.parse(JSON.stringify(failedConcepts)) : undefined,
+        createdAt: new Date(),
       },
     });
 
@@ -314,6 +315,7 @@ export const createQuizResult = async (
       timeSpent: body.timeSpent ?? null,
       completed: body.completed,
       failedQuestionIds,
+      createdAt: new Date(),
     },
   });
 
