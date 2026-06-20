@@ -1,10 +1,5 @@
 import { isDev } from "@/config/const";
 import { swaggerOptions } from "@/config/swagger-docs/swaggerConfig";
-import { multerErrorHandler } from "@/middleware/multer/multerErrorHandler";
-import {
-  uploadPDF,
-  uploadPDFOptions,
-} from "@/middleware/multer/multerUploader";
 import { Router } from "express";
 import swaggerJsdoc from "swagger-jsdoc";
 import swaggerUi from "swagger-ui-express";
@@ -65,9 +60,5 @@ router.use("/subscriptions", subscriptionsRouter);
 router.use("/admin/notifications", notificationRouter);
 router.use("/admin", adminRouter);
 router.use("/analytics", analyticsRouter);
-
-router
-  .route("/upload")
-  .post(uploadPDF.single("files"), multerErrorHandler(uploadPDFOptions));
 
 export default router;

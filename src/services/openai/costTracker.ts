@@ -104,6 +104,7 @@ class CostTracker {
           },
           success,
           errorMessage,
+          createdAt: new Date().toISOString(),
         },
       });
 

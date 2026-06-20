@@ -9,31 +9,30 @@ interface CustomNodeJsGlobal extends Global {
 
 declare const global: CustomNodeJsGlobal;
 
-const prisma =
-  global.prisma ||
-  new PrismaClient({
-    omit: {
-      user: {
-        password: true,
-      },
+// Base PrismaClient with event logging
+const basePrisma = new PrismaClient({
+  omit: {
+    user: {
+      password: true,
     },
-    log: [
-      { level: 'query', emit: 'event' },
-      { level: 'error', emit: 'stdout' },
-      { level: 'warn', emit: 'stdout' },
-    ],
-    errorFormat: 'pretty',
-    // MongoDB connection timeout settings
-    datasources: {
-      db: {
-        url: process.env.DATABASE_URL,
-      },
+  },
+  log: [
+    { level: 'query', emit: 'event' },
+    { level: 'error', emit: 'stdout' },
+    { level: 'warn', emit: 'stdout' },
+  ],
+  errorFormat: 'pretty',
+  // MongoDB connection timeout settings
+  datasources: {
+    db: {
+      url: process.env.DATABASE_URL,
     },
-  });
+  },
+});
 
-// Prisma error logging
+// Prisma error logging (on base client before extension)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-(prisma as any).$on('query', (e: any) => {
+(basePrisma as any).$on('query', (e: any) => {
   const duration = e.duration || 0;
 
   // Log all queries in debug mode
@@ -83,7 +82,7 @@ const testConnection = async () => {
 
   try {
     log.info('🔌 Testing database connection...');
-    await prisma.$connect();
+    await basePrisma.$connect();
     log.info('✅ Database connected successfully');
     connectionTested = true;
   } catch (error: any) {
@@ -139,6 +138,27 @@ try {
   log.error('Failed to initialize Prisma log monitoring:', error as any);
   // Non-fatal - continue without log monitoring
 }
+
+// Create extended Prisma client with BigInt serialization
+const prisma = basePrisma.$extends({
+  name: 'bigintSerialization',
+  query: {
+    $allOperations: ({ query, args }) => {
+      const result = query(args);
+      // Convert BigInt values to Numbers for JSON serialization
+      return Promise.resolve(result).then((data) => {
+        if (data && typeof data === 'object') {
+          return JSON.parse(
+            JSON.stringify(data, (_, value) =>
+              typeof value === 'bigint' ? Number(value) : value
+            )
+          );
+        }
+        return data;
+      });
+    },
+  },
+});
 
 if (!isProd) {
   global.prisma = prisma;
