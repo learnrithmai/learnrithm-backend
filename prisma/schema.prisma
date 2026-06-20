@@ -1612,6 +1612,7 @@ model User {
   id                          String            @id @default(auto()) @map("_id") @db.ObjectId
   age                         BigInt?
   appleId                     String?
+  googleId                    String?            // Added for native Google Sign-In
   archived                    Boolean?
   archivedAt                  DateTime?         @db.Date
   archivedReason              String?
