@@ -154,10 +154,14 @@ export const envSchema = z.object({
   APPLE_PRIVATE_KEY: z.string().optional().describe('Apple Private Key for OAuth'),
   APPLE_REDIRECT_URI: z.string().url().optional().describe('Apple OAuth redirect URI'),
 
-  // Google OAuth Configuration
-  GOOGLE_CLIENT_ID: z.string().optional().describe('Google OAuth Client ID'),
-  GOOGLE_CLIENT_SECRET: z.string().optional().describe('Google OAuth Client Secret'),
-  GOOGLE_REDIRECT_URI: z.string().url().optional().describe('Google OAuth Redirect URI'),
+  // Google Sign-In Configuration (Native)
+  GOOGLE_CLIENT_ID: z.string().optional().describe('Google Client ID for Android apps'),
+  GOOGLE_IOS_CLIENT_ID: z.string().optional().describe('Google Client ID for iOS apps'),
+  GOOGLE_WEB_CLIENT_ID: z.string().optional().describe('Google Client ID for web/testing'),
+
+  // Legacy Google OAuth Configuration (Web-based - being deprecated)
+  GOOGLE_CLIENT_SECRET: z.string().optional().describe('Google OAuth Client Secret (deprecated)'),
+  GOOGLE_REDIRECT_URI: z.string().url().optional().describe('Google OAuth Redirect URI (deprecated)'),
 });
 
 // Infer ENV type from the schema

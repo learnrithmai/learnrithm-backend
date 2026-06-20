@@ -3,126 +3,18 @@ import validate from "express-zod-safe";
 import log from "@/utils/chalkLogger";
 
 import {
-  getGoogleAuthUrl,
-  handleGoogleCallback,
   getAppleAuthUrl,
   handleAppleCallback,
   handleAppleWithPrivateEmail,
   linkSocialAccount,
   unlinkSocialAccount,
   appleOAuthHealthCheck,
-  googleOAuthHealthCheck,
 } from "@controllers/oauth-controller";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { z } from "zod";
 
 const router = Router({ mergeParams: true });
 
-// ────────────────────────────────────────────────────────────────
-// GOOGLE OAUTH ROUTES
-// ────────────────────────────────────────────────────────────────
-
-/**
- * @swagger
- * /oauth/google/url:
- *   get:
- *     summary: Get Google OAuth authorization URL
- *     tags: [OAuth]
- *     parameters:
- *       - in: query
- *         name: state
- *         schema:
- *           type: string
- *         description: Optional state parameter for CSRF protection
- *     responses:
- *       200:
- *         description: Returns Google OAuth URL
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 authUrl:
- *                   type: string
- *                   example: "https://accounts.google.com/o/oauth2/v2/auth?client_id=..."
- */
-router.get("/google/url", asyncWrapper(getGoogleAuthUrl));
-
-/**
- * @swagger
- * /oauth/google/callback:
- *   get:
- *     summary: Handle Google OAuth callback
- *     tags: [OAuth]
- *     parameters:
- *       - in: query
- *         name: code
- *         required: true
- *         schema:
- *           type: string
- *         description: Authorization code from Google
- *       - in: query
- *         name: state
- *         schema:
- *           type: string
- *         description: State parameter for CSRF protection
- *     responses:
- *       200:
- *         description: Login/signup successful
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: string
- *                 userData:
- *                   type: object
- *                   properties:
- *                     user:
- *                       $ref: '#/components/schemas/User'
- *                     tokens:
- *                       $ref: '#/components/schemas/AuthTokens'
- *       409:
- *         description: Account already exists with this email
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 error:
- *                   type: string
- *                 requiresAccountLinking:
- *                   type: boolean
- *                 existingEmail:
- *                   type: string
- */
-router.get("/google/callback", asyncWrapper(handleGoogleCallback));
-
-/**
- * @swagger
- * /oauth/google/health:
- *   get:
- *     summary: Google OAuth configuration health check
- *     tags: [OAuth]
- *     description: Check if Google OAuth is properly configured
- *     responses:
- *       200:
- *         description: Health check results
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 status:
- *                   type: string
- *                   enum: [configured, missing_configuration, misconfigured]
- *                 configuration:
- *                   type: object
- *                 environmentVariables:
- *                   type: object
- */
-router.get("/google/health", asyncWrapper(googleOAuthHealthCheck));
 
 // ────────────────────────────────────────────────────────────────
 // APPLE OAUTH ROUTES

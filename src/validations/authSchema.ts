@@ -156,3 +156,31 @@ export const verifyEmailSchema = {
 
 
 export type VerifyEmailQuery = z.infer<typeof verifyEmailSchema.query>;
+
+// ────────────────────────────────────────────────────────
+// Google Native Sign-In Schema
+// ────────────────────────────────────────────────────────
+
+export const googleNativeAuthSchema = {
+  body: z.object({
+    idToken: z.string().min(1, { message: "Google ID token is required" }),
+  }),
+};
+
+export type GoogleNativeAuthBody = z.infer<typeof googleNativeAuthSchema.body>;
+
+export const linkGoogleAccountSchema = {
+  body: z.object({
+    idToken: z.string().min(1, { message: "Google ID token is required" }),
+  }),
+};
+
+export type LinkGoogleAccountBody = z.infer<typeof linkGoogleAccountSchema.body>;
+
+export const unlinkGoogleAccountSchema = {
+  body: z.object({
+    userId: z.string().min(1, { message: "User ID is required" }),
+  }),
+};
+
+export type UnlinkGoogleAccountBody = z.infer<typeof unlinkGoogleAccountSchema.body>;

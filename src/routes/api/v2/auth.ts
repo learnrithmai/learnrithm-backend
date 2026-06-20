@@ -17,6 +17,7 @@ import {
   validateReferralPost,
   checkAuthMethod,
 } from "@/controllers/auth-support-controller";
+import { googleNativeAuth, linkGoogleAccount, unlinkGoogleAccount } from "@controllers/googleAuthController";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import {
   registerUserSchema,
@@ -24,6 +25,9 @@ import {
   forgotPasswordSchema,
   resetPasswordSchema,
   verifyEmailSchema,
+  googleNativeAuthSchema,
+  linkGoogleAccountSchema,
+  unlinkGoogleAccountSchema,
 } from "@/validations/authSchema";
 
 const router = Router({ mergeParams: true });
@@ -74,6 +78,100 @@ router.post("/validate-signup-email", asyncWrapper(validateSignupEmail));
 router.get("/validate-referral", asyncWrapper(validateReferralGet));
 router.post("/validate-referral", asyncWrapper(validateReferralPost));
 router.post("/check-auth-method", asyncWrapper(checkAuthMethod));
+
+// ────────────────────────────────────────────────────────
+// Google Native Sign-In Routes
+// ────────────────────────────────────────────────────────
+
+/**
+ * @swagger
+ * /auth/google-native:
+ *   post:
+ *     summary: Sign in with Google (native)
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - idToken
+ *             properties:
+ *               idToken:
+ *                 type: string
+ *                 description: Google ID token from native Sign-In
+ *     responses:
+ *       201:
+ *         description: User created successfully
+ *       200:
+ *         description: User signed in successfully
+ *       401:
+ *         description: Invalid Google ID token
+ *       409:
+ *         description: Account linking required
+ */
+router.post("/google-native", validate(googleNativeAuthSchema), asyncWrapper(googleNativeAuth));
+
+/**
+ * @swagger
+ * /auth/link-google:
+ *   post:
+ *     summary: Link Google account to existing user
+ *     tags: [Auth]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - idToken
+ *             properties:
+ *               idToken:
+ *                 type: string
+ *                 description: Google ID token from native Sign-In
+ *     responses:
+ *       200:
+ *         description: Google account linked successfully
+ *       401:
+ *         description: Invalid Google ID token
+ *       409:
+ *         description: Google account already linked
+ */
+router.post("/link-google", validate(linkGoogleAccountSchema), asyncWrapper(linkGoogleAccount));
+
+/**
+ * @swagger
+ * /auth/unlink-google:
+ *   post:
+ *     summary: Unlink Google account from user
+ *     tags: [Auth]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - userId
+ *             properties:
+ *               userId:
+ *                 type: string
+ *                 description: User ID to unlink Google account from
+ *     responses:
+ *       200:
+ *         description: Google account unlinked successfully
+ *       400:
+ *         description: Cannot unlink without password backup
+ *       404:
+ *         description: User not found
+ */
+router.post("/unlink-google", validate(unlinkGoogleAccountSchema), asyncWrapper(unlinkGoogleAccount));
 
 export default router;
 
