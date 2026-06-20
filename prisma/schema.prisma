@@ -1646,14 +1646,11 @@ model User {
   password                    String?
   phoneNumber                 String?
   plan                        String
-<<<<<<< HEAD
   subscriptionStatus          String?
   subscriptionPlan            String?
   subscriptionExpiresAt       DateTime? @db.Date
   subscriptionPurchasedAt     DateTime? @db.Date
-=======
   previousData                UserPreviousData?
->>>>>>> 22077340ffc7b2650c8925be43a96846641c10ec
   privacyPolicy               Boolean?
   quizQuestionsGeneratedCount BigInt?
   /// Could not determine type: the field only had null or empty values in the sample set.
