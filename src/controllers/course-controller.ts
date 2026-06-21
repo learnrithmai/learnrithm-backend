@@ -276,7 +276,7 @@ export const createCourse = async (req: Request, res: Response) => {
       mainTopic: data.mainTopic,
       subtopic: data.subtopic,
       difficulty: data.difficulty,
-      userId: user.id,
+      // userId: user.id, // Temporarily commented out - schema expects Json? but passing String
       userEmail: user.email,
       originalCourseName: data.originalCourseName,
       selectedSubtopics: data.selectedSubtopics,
