@@ -12,6 +12,7 @@ import {
   getRemainingQuizQuestionQuota,
 } from '@/config/freeTierLimits';
 import { notifyLimitApproaching, notifyLimitReached } from '@/services/oneSignalService';
+import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import logger from '@/utils/chalkLogger';
 
 export interface UsageStats {
@@ -52,17 +53,39 @@ export async function incrementCourseCount(userId: string) {
     const remainingCourses = limits.maxCourses - coursesGenerated;
     const percentageUsed = (coursesGenerated / limits.maxCourses) * 100;
 
-    // Send warning at 80% usage
+    // Send warning at 80% usage via both OneSignal and Expo
     if (percentageUsed >= 80 && remainingCourses > 0) {
+      // OneSignal notification
       notifyLimitApproaching(userId, 'courses', Math.round(percentageUsed)).catch((error) => {
-        logger.warn('[Usage] Failed to send limit approaching notification:', error);
+        logger.warn('[Usage] Failed to send OneSignal limit approaching notification:', error);
+      });
+
+      // Expo notification with Gen Z messaging
+      sendExpoNotificationToUsers(
+        [userId],
+        '📢 Course stash getting low!',
+        `${remainingCourses} courses remaining. You\'re lowkey crushing it! Pro tip: Upgrade now to unlock unlimited learning! 💫`,
+        { type: 'limit_warning', limitType: 'courses' }
+      ).catch((error) => {
+        logger.warn('[Usage] Failed to send Expo limit approaching notification:', error);
       });
     }
 
-    // Send limit reached notification
+    // Send limit reached notification via both OneSignal and Expo
     if (remainingCourses === 0) {
+      // OneSignal notification
       notifyLimitReached(userId, 'courses').catch((error) => {
-        logger.warn('[Usage] Failed to send limit reached notification:', error);
+        logger.warn('[Usage] Failed to send OneSignal limit reached notification:', error);
+      });
+
+      // Expo notification with Gen Z messaging
+      sendExpoNotificationToUsers(
+        [userId],
+        '⛔ Course limit hit! You\'ve been cooking!',
+        'Free tier courses maxed out. Upgrade to Pro for unlimited courses and keep leveling up! 💪',
+        { type: 'limit_reached', limitType: 'courses' }
+      ).catch((error) => {
+        logger.warn('[Usage] Failed to send Expo limit reached notification:', error);
       });
     }
   }
@@ -104,17 +127,39 @@ export async function incrementQuizQuestionCount(
     const remainingQuestions = limits.maxQuizQuestions - questionsGenerated;
     const percentageUsed = (questionsGenerated / limits.maxQuizQuestions) * 100;
 
-    // Send warning at 80% usage
+    // Send warning at 80% usage via both OneSignal and Expo
     if (percentageUsed >= 80 && remainingQuestions > 0) {
+      // OneSignal notification
       notifyLimitApproaching(userId, 'quiz questions', Math.round(percentageUsed)).catch((error) => {
-        logger.warn('[Usage] Failed to send limit approaching notification:', error);
+        logger.warn('[Usage] Failed to send OneSignal limit approaching notification:', error);
+      });
+
+      // Expo notification with Gen Z messaging
+      sendExpoNotificationToUsers(
+        [userId],
+        '📢 Heads up! Quiz limit approaching',
+        `${remainingQuestions} questions remaining. You're lowkey killing it - consider upgrading to keep the streak alive! 🔥`,
+        { type: 'limit_warning', limitType: 'quiz' }
+      ).catch((error) => {
+        logger.warn('[Usage] Failed to send Expo limit approaching notification:', error);
       });
     }
 
-    // Send limit reached notification
+    // Send limit reached notification via both OneSignal and Expo
     if (remainingQuestions <= 0) {
+      // OneSignal notification
       notifyLimitReached(userId, 'quiz questions').catch((error) => {
-        logger.warn('[Usage] Failed to send limit reached notification:', error);
+        logger.warn('[Usage] Failed to send OneSignal limit reached notification:', error);
+      });
+
+      // Expo notification with Gen Z messaging
+      sendExpoNotificationToUsers(
+        [userId],
+        '⛔ Quiz limit reached! No cap, you\'ve been grinding!',
+        'Free tier quiz stash empty. Upgrade to Pro for unlimited quizzes and keep the streak alive! Let\'s gooo! 🚀',
+        { type: 'limit_reached', limitType: 'quiz' }
+      ).catch((error) => {
+        logger.warn('[Usage] Failed to send Expo limit reached notification:', error);
       });
     }
   }

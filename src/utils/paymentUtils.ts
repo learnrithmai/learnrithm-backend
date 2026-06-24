@@ -191,6 +191,16 @@ export async function getUnifiedSubscriptionStatus(
 
   try {
     // 1. Check RevenueCat (highest priority - in-app purchases)
+    // Debug logging to diagnose subscription status
+    logger.info(`[UnifiedSubscription] Checking user ${user.email}:`, {
+      isPro: user.isPro,
+      isProType: typeof user.isPro,
+      subscriptionStatus: user.subscriptionStatus,
+      subscriptionPlan: user.subscriptionPlan,
+      subscriptionExpiresAt: user.subscriptionExpiresAt,
+      plan: user.plan,
+    });
+
     if (user.isPro === true) {
       logger.info(`[UnifiedSubscription] User ${user.email} has active RevenueCat subscription`);
 
@@ -199,6 +209,7 @@ export async function getUnifiedSubscriptionStatus(
         logger.warning(`[UnifiedSubscription] RevenueCat subscription expired for ${user.email}`);
         // Fall through to check other providers
       } else {
+        logger.success(`[UnifiedSubscription] Returning Pro status for ${user.email} from RevenueCat`);
         return {
           isPro: true,
           source: "revenuecat",
@@ -212,6 +223,8 @@ export async function getUnifiedSubscriptionStatus(
           },
         };
       }
+    } else {
+      logger.debug(`[UnifiedSubscription] User ${user.email} isPro is not true (value: ${user.isPro})`);
     }
 
     // 2. Check Polar/Paystack (web-based subscriptions)

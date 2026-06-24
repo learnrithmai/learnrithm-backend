@@ -56,8 +56,16 @@ async function resolveOrCreateConversation(
     // Create new conversation
     const lastUserMsg = messages?.filter((m) => m.role === "user").pop();
     const title = lastUserMsg?.content?.substring(0, 30) || "New Conversation";
+    const now = new Date();
     const conv = await prisma.conversation.create({
-      data: { userId, title },
+      data: {
+        userId,
+        title,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+        isDeleted: false,
+      },
     });
     return conv.id;
   } catch (err) {
@@ -310,6 +318,7 @@ export const listConversations = async (
 ): Promise<void> => {
   const userId = getUserId(req);
 
+  // Optimized query - removed slow _count operation that was causing 20+ second timeouts
   const conversations = await prisma.conversation.findMany({
     where: { userId, isDeleted: false },
     select: {
@@ -317,21 +326,12 @@ export const listConversations = async (
       title: true,
       createdAt: true,
       updatedAt: true,
-      _count: { select: { messages: true } },
     },
     orderBy: { updatedAt: "desc" },
     take: 50,
   });
 
-  res.json(
-    conversations.map((c) => ({
-      id: c.id,
-      title: c.title,
-      createdAt: c.createdAt,
-      updatedAt: c.updatedAt,
-      messageCount: c._count.messages,
-    })),
-  );
+  res.json(conversations);
 };
 
 // ---------------------------------------------------------------------------
@@ -349,6 +349,10 @@ export const createConversation = async (
     data: {
       userId,
       title: title || "New Conversation",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      deletedAt: null,
+      isDeleted: false,
     },
   });
 

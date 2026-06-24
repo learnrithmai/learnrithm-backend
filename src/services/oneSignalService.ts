@@ -333,13 +333,40 @@ export async function notifyLimitReached(
 }
 
 /**
- * Welcome to Pro notification
+ * Welcome to Pro notification (Gen Z style)
  */
 export async function notifyWelcomePro(userId: string): Promise<void> {
+  // Array of celebratory Gen Z messages for variety
+  const genZMessages = [
+    {
+      title: '🎉 WELCOME TO PRO LEVEL!',
+      message: 'You just unlocked unlimited learning! No cap, you\'re absolutely crushing it! Let\'s gooo! 🔥'
+    },
+    {
+      title: '💪 BOSS MOVE! Pro activated',
+      message: 'Unlimited quizzes, unlimited courses, zero limits. You\'re lowkey unstoppable now! 🚀'
+    },
+    {
+      title: '⚡ LEVEL UP COMPLETE!',
+      message: 'Pro status secured! Time to absolutely slay your learning journey! Let\'s get it! 🌟'
+    },
+    {
+      title: '🔓 UNLIMITED POWER!',
+      message: 'No more limits, just pure learning freedom. You chose wisely, fam! 💫'
+    },
+    {
+      title: '🏆 PRO PLAYER MOMENT!',
+      message: 'Welcome to the big leagues! You just invested in yourself - that\'s a major W! 🎯'
+    }
+  ];
+
+  // Pick a random message for variety
+  const randomMessage = genZMessages[Math.floor(Math.random() * genZMessages.length)];
+
   await sendNotificationToUser(
     userId,
-    "Welcome to Pro! 🎉",
-    "All features are now unlocked. Enjoy enhanced learning!",
+    randomMessage.title,
+    randomMessage.message,
     {
       type: 'welcome_pro',
     }

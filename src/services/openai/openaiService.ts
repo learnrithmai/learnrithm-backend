@@ -287,7 +287,27 @@ class OpenAIService {
         }
 
         const firstChoice = response.choices[0];
-        if (!firstChoice.message || !firstChoice.message.content) {
+        if (!firstChoice.message) {
+          logger.error("OpenAI Message Error", {
+            model: response.model,
+            hasMessage: !!firstChoice.message,
+            finishReason: firstChoice.finish_reason,
+            fullChoice: JSON.stringify(firstChoice, null, 2),
+          });
+          throw new Error("OpenAI returned no message in choice");
+        }
+
+        // Handle truncated responses due to token limits
+        if (!firstChoice.message.content && firstChoice.finish_reason === "length") {
+          logger.warn("OpenAI Response Truncated", {
+            model: response.model,
+            finishReason: firstChoice.finish_reason,
+            message: "Response was truncated due to max_tokens limit, but no content was returned",
+          });
+          throw new Error("OpenAI response was truncated and returned no content - try reducing max_tokens or using a model with higher token limits");
+        }
+
+        if (!firstChoice.message.content) {
           logger.error("OpenAI Message Error", {
             model: response.model,
             hasMessage: !!firstChoice.message,

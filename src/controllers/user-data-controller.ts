@@ -87,7 +87,11 @@ export const getMe = async (req: Request, res: Response) => {
     isPro: unifiedStatus.isPro,
     subscriptionStatus: unifiedStatus.status,
     subscriptionPlan: unifiedStatus.plan,
-    subscriptionExpiresAt: unifiedStatus.expiresAt?.toISOString() || null,
+    subscriptionExpiresAt: unifiedStatus.expiresAt
+      ? (typeof unifiedStatus.expiresAt === 'string'
+          ? unifiedStatus.expiresAt
+          : unifiedStatus.expiresAt.toISOString())
+      : null,
     subscriptionSource: unifiedStatus.source,
 
     // Legacy fields for backward compatibility
@@ -101,7 +105,11 @@ export const getMe = async (req: Request, res: Response) => {
     // RevenueCat-specific fields
     revenuecatUserId: u.revenuecatUserId || null,
     revenuecatEntitlements: u.revenuecatEntitlements || [],
-    subscriptionPurchasedAt: u.subscriptionPurchasedAt?.toISOString() || null,
+    subscriptionPurchasedAt: u.subscriptionPurchasedAt
+      ? (typeof u.subscriptionPurchasedAt === 'string'
+          ? u.subscriptionPurchasedAt
+          : u.subscriptionPurchasedAt.toISOString())
+      : null,
 
     // Detailed breakdown by provider (for debugging)
     allSources: subscriptionDetails.allSources,

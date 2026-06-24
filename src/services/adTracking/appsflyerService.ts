@@ -10,6 +10,7 @@
 // Types
 interface AppsFlyerRevenueEvent {
   userId: string;
+  appsflyerId?: string; // AppsFlyer Device ID (mandatory for event attribution)
   eventType: 'af_subscribe' | 'af_renewal' | 'af_purchase' | 'af_trial_started';
   amount: number;
   currency: string;
@@ -46,18 +47,17 @@ export async function sendAppsFlyerRevenue(
     } = payload;
 
     // Validate AppsFlyer API credentials
-    const devKey = process.env.APPSFLYER_DEV_KEY;
+    const apiToken = process.env.APPSFLYER_API_TOKEN;
     const appId = process.env.APPSFLYER_APP_ID;
 
-    if (!devKey || !appId) {
+    if (!apiToken || !appId) {
       console.warn('[AppsFlyer API] Missing credentials - skipping event send');
       return { success: false, error: 'Missing AppsFlyer credentials' };
     }
 
-    // Build AppsFlyer Server-to-Server payload
+    // Build AppsFlyer Server-to-Server v3 payload
     const afPayload = {
       app_id: appId,
-      dev_key: devKey,
       event_name: eventType,
       event_time: Math.floor(Date.now() / 1000),
       event_value: {
@@ -69,6 +69,7 @@ export async function sendAppsFlyerRevenue(
         is_renewal: isRenewal,
       },
       customer_user_id: userId,
+      appsflyer_id: payload.appsflyerId || '', // Mandatory for event attribution
       event_custom_data: {
         email: userEmail || '',
         source: 'revenuecat_webhook',
@@ -78,11 +79,12 @@ export async function sendAppsFlyerRevenue(
 
     console.log('[AppsFlyer API] Sending revenue event:', JSON.stringify(afPayload, null, 2));
 
-    // Send to AppsFlyer Server-to-Server API
-    const response = await fetch('https://api2.appsflyer.com/insecure/event', {
+    // Send to AppsFlyer Server-to-Server API v3
+    const response = await fetch(`https://api3.appsflyer.com/inappevent/${appId}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiToken}`,
       },
       body: JSON.stringify(afPayload),
     });

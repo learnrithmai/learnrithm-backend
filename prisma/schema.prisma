@@ -1665,8 +1665,15 @@ model User {
   quizQuestionsGeneratedCount BigInt?
   /// Could not determine type: the field only had null or empty values in the sample set.
   revenuecatEntitlements      Json?
+  revenuecatUserId            String?            // RevenueCat user ID mapping
   whoAreYou                   String?
   x                           String?
+  // Paywall conversion tracking
+  paywallImpressions          BigInt             @default(0)
+  lastPaywallInteraction      DateTime?          @db.Date
+  paywallConversionStage      String?            // 'awareness', 'interest', 'consideration', 'intent'
+  paywallDismissCount         BigInt             @default(0)
+  lastPaywallClosedAt         DateTime?          @db.Date
 }
 
 model UserActivity {
@@ -1762,6 +1769,19 @@ model WebhookEvent {
   @@index([eventType])
   @@index([processed])
   @@index([createdAt])
+}
+
+model PaywallEvent {
+  id          String              @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String              @db.ObjectId
+  eventType   String              // 'impression', 'closed', 'payment_cancelled', 'exit_offer_shown', 'component_interaction'
+  eventData   Json?
+  timestamp   DateTime            @db.Date
+  createdAt   DateTime            @default(now()) @db.Date
+
+  @@index([userId])
+  @@index([eventType])
+  @@index([timestamp])
 }
 
 model ambassadors {

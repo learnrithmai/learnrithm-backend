@@ -7,7 +7,8 @@ import { nodeProfilingIntegration } from "@sentry/profiling-node";
 const SENTRY_DSN = process.env.SENTRY_DSN;
 const SENTRY_ENVIRONMENT = process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'development';
 const SENTRY_RELEASE = process.env.SENTRY_RELEASE || '1.0.0';
-const SENTRY_DEBUG = process.env.SENTRY_DEBUG === 'true';
+// Disable debug mode to reduce console noise - only enable if explicitly needed
+const SENTRY_DEBUG = process.env.SENTRY_DEBUG === 'true' && process.env.NODE_ENV === 'production';
 
 // Sample rates (100% for pre-launch, adjust for production scale)
 const TRACES_SAMPLE_RATE = parseFloat(process.env.SENTRY_TRACES_SAMPLE_RATE || '1.0');
@@ -23,17 +24,23 @@ export const initializeSentry = (): void => {
     return;
   }
 
+  // Completely disable Sentry in development environment to eliminate debug logs
+  if (SENTRY_ENVIRONMENT === 'development') {
+    console.log('[Sentry] Disabled in development environment');
+    return;
+  }
+
   Sentry.init({
     dsn: SENTRY_DSN,
     environment: SENTRY_ENVIRONMENT,
     release: SENTRY_RELEASE,
     debug: SENTRY_DEBUG,
 
-    // Performance Monitoring
-    tracesSampleRate: TRACES_SAMPLE_RATE,
+    // Performance Monitoring - disabled in development
+    tracesSampleRate: SENTRY_ENVIRONMENT === 'development' ? 0 : TRACES_SAMPLE_RATE,
 
-    // Profiling
-    profilesSampleRate: PROFILES_SAMPLE_RATE,
+    // Profiling - disabled in development
+    profilesSampleRate: SENTRY_ENVIRONMENT === 'development' ? 0 : PROFILES_SAMPLE_RATE,
 
     // Integrations
     integrations: [
@@ -104,11 +111,14 @@ export const initializeSentry = (): void => {
     attachStacktrace: true,
   });
 
-  console.log('[Sentry] Initialized successfully');
-  console.log('[Sentry] Environment:', SENTRY_ENVIRONMENT);
-  console.log('[Sentry] Release:', SENTRY_RELEASE);
-  console.log('[Sentry] Traces Sample Rate:', TRACES_SAMPLE_RATE);
-  console.log('[Sentry] Profiles Sample Rate:', PROFILES_SAMPLE_RATE);
+  // Only log initialization in production
+  if (SENTRY_ENVIRONMENT === 'production') {
+    console.log('[Sentry] Initialized successfully');
+    console.log('[Sentry] Environment:', SENTRY_ENVIRONMENT);
+    console.log('[Sentry] Release:', SENTRY_RELEASE);
+    console.log('[Sentry] Traces Sample Rate:', TRACES_SAMPLE_RATE);
+    console.log('[Sentry] Profiles Sample Rate:', PROFILES_SAMPLE_RATE);
+  }
 };
 
 /**
