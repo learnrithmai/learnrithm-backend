@@ -54,23 +54,54 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
     });
 
     if (user) {
-      // Email exists with different auth method - prompt for account linking
-      log.info('🔗 Email exists with different auth method:', {
+      // Email exists with different auth method - AUTO LINK Google account
+      log.info('🔗 Auto-linking Google account to existing account:', {
         userId: user.id,
         email: user.email,
         currentMethod: user.method,
+        googleId: googleUser.googleId,
       });
 
-      res.status(409).json({
-        error: 'Account with this email already exists',
-        requiresAccountLinking: true,
-        existingEmail: user.email,
-        existingMethod: user.method,
-        googleData: {
+      // Check if Google account is already linked to avoid conflicts
+      if (user.googleId && user.googleId !== googleUser.googleId) {
+        log.warn('⚠️ User already has a different Google account linked:', {
+          existingGoogleId: user.googleId,
+          newGoogleId: googleUser.googleId,
+        });
+        res.status(409).json({
+          error: 'This account is already linked to a different Google account',
+          details: 'Please sign in with the original Google account or contact support',
+        });
+        return;
+      }
+
+      // Auto-link Google account to existing user
+      const updatedUser = await prisma.user.update({
+        where: { id: user.id },
+        data: {
           googleId: googleUser.googleId,
-          name: googleUser.name,
-          picture: googleUser.picture,
+          // Update profile picture if user doesn't have one or Google has a better one
+          image: googleUser.picture || user.image,
+          // Update name if user doesn't have one set
+          name: user.name || googleUser.name,
+          // Update last login
+          lastLogin: new Date().toISOString(),
         },
+      });
+
+      log.info('✅ Google account auto-linked successfully:', {
+        userId: updatedUser.id,
+        email: updatedUser.email,
+        googleId: updatedUser.googleId,
+      });
+
+      // Generate auth tokens for the linked account
+      const tokens = await generateAuthTokens(updatedUser);
+
+      res.status(200).json({
+        success: 'Google account linked successfully',
+        message: `Your Google account has been linked to your existing ${updatedUser.method} account`,
+        userData: { user: updatedUser, tokens },
       });
       return;
     }
@@ -81,10 +112,10 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
     const newUser = await prisma.user.create({
       data: {
         email: googleUser.email,
-        Name: googleUser.name,
+        name: googleUser.name,
         method: 'google',
         googleId: googleUser.googleId,
-        imgThumbnail: googleUser.picture,
+        image: googleUser.picture,
         isVerified: googleUser.emailVerified,
         country: 'Unknown', // Default country
         lastLogin: new Date().toISOString(),
@@ -101,9 +132,14 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
       userData: { user: newUser, tokens },
     });
   } catch (error) {
-    log.error('❌ Google native auth error:', error);
-
+    // Enhanced error logging
     if (error instanceof Error) {
+      log.error('❌ Google native auth error:', {
+        message: error.message,
+        stack: error.stack,
+        name: error.name,
+      });
+
       if (error.message.includes('Invalid Google ID token')) {
         res.status(401).json({ error: 'Invalid Google ID token' });
         return;
@@ -116,9 +152,27 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
         res.status(403).json({ error: 'Token verification failed' });
         return;
       }
-    }
+      if (error.message.includes('Google Client IDs not configured')) {
+        res.status(500).json({ error: 'Google authentication not properly configured' });
+        return;
+      }
+      if (error.message.includes('Failed to verify Google token') || error.message.includes('fetch')) {
+        log.error('Network/SSL error calling Google API:', error.message);
+        res.status(503).json({
+          error: 'Unable to connect to Google services',
+          details: 'Network/SSL configuration issue',
+        });
+        return;
+      }
 
-    res.status(500).json({ error: 'Google Sign-In failed' });
+      res.status(500).json({
+        error: 'Google Sign-In failed',
+        details: error.message,
+      });
+    } else {
+      log.error('❌ Unknown Google native auth error:', error);
+      res.status(500).json({ error: 'Google Sign-In failed' });
+    }
   }
 }
 
@@ -181,16 +235,37 @@ export async function linkGoogleAccount(req: Request, res: Response): Promise<vo
       user: updatedUser,
     });
   } catch (error) {
-    log.error('❌ Link Google account error:', error);
-
     if (error instanceof Error) {
+      log.error('❌ Link Google account error:', {
+        message: error.message,
+        stack: error.stack,
+      });
+
       if (error.message.includes('Invalid Google ID token')) {
         res.status(401).json({ error: 'Invalid Google ID token' });
         return;
       }
-    }
+      if (error.message.includes('Google Client IDs not configured')) {
+        res.status(500).json({ error: 'Google authentication not properly configured' });
+        return;
+      }
+      if (error.message.includes('Failed to verify Google token') || error.message.includes('fetch')) {
+        log.error('Network/SSL error calling Google API:', error.message);
+        res.status(503).json({
+          error: 'Unable to connect to Google services',
+          details: 'Network/SSL configuration issue',
+        });
+        return;
+      }
 
-    res.status(500).json({ error: 'Failed to link Google account' });
+      res.status(500).json({
+        error: 'Failed to link Google account',
+        details: error.message,
+      });
+    } else {
+      log.error('❌ Unknown link Google account error:', error);
+      res.status(500).json({ error: 'Failed to link Google account' });
+    }
   }
 }
 

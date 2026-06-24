@@ -1292,6 +1292,7 @@ model Conversation {
   title                 String
   updatedAt             DateTime  @db.Date
   userId                String
+  messages              Message[]
 }
 
 model Course {
@@ -1353,7 +1354,15 @@ model LocalProduct {
 }
 
 model Message {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
+  conversationId String       @db.ObjectId
+  role           String       // "user", "assistant", "system"
+  content        String       // Message text content
+  timestamp      DateTime     @db.Date
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([timestamp])
 }
 
 model Notification {
