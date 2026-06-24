@@ -207,9 +207,16 @@ async function executeWithRetry<T>(fn: () => Promise<T>, maxRetries = 3, delay =
 /** GET /courses — list all courses for the authenticated user */
 export const listCourses = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
+  const sortBy = (req.query.sortBy as string) || "createdAt"; // Allow customization, default to createdAt
+  const sortOrder = (req.query.sortOrder as string) || "desc";
+
+  // Validate sortBy to prevent injection
+  const validSortFields = ["createdAt", "updatedAt", "title", "progress"];
+  const sortField = validSortFields.includes(sortBy) ? sortBy : "createdAt";
+
   const courses = await prisma.course.findMany({
     where: { userEmail: user.email },
-    orderBy: { updatedAt: "desc" },
+    orderBy: { [sortField]: sortOrder },
   });
   res.json({ success: true, courses });
 };
@@ -234,7 +241,7 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
       difficulty: true,
       // Exclude heavy content and metadata fields
     },
-    orderBy: { updatedAt: "desc" },
+    orderBy: { createdAt: "desc" }, // Fixed: Show newest created courses first
     take: limit,
   });
 
@@ -263,6 +270,9 @@ export const createCourse = async (req: Request, res: Response) => {
         selectedSubtopics: data.selectedSubtopics,
         courseIdentifier: data.courseIdentifier,
         videoId: data.videoId ?? existing.videoId ?? null,
+        completed: existing.completed, // Preserve existing completion status
+        progress: existing.progress, // Preserve existing progress
+        // updatedAt will be automatically updated by Prisma
       },
     });
     return res.json({ success: true, course: updatedCourse, message: "Course updated successfully" });
@@ -284,6 +294,10 @@ export const createCourse = async (req: Request, res: Response) => {
       videoId: data.videoId ?? null,
       description: data.description,
       metadata: data.metadata,
+      completed: false, // Required field - new courses start as incomplete
+      progress: 0, // Required field - new courses start at 0% progress
+      createdAt: new Date(), // Required field - set creation timestamp
+      updatedAt: new Date(), // Required field - set update timestamp
     },
   });
 

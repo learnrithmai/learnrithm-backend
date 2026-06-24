@@ -10,8 +10,16 @@ import { Request, Response, NextFunction } from 'express';
 import { Router } from 'express';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
+import { isValidObjectId } from '@/utils/userUtils';
 import { dispatchPurchaseEvent } from '@/services/adTracking';
 import { sendAppsFlyerSubscription } from '@/services/adTracking/appsflyerService';
+import { notifyWelcomePro } from '@/services/oneSignalService';
+import {
+  sendExpoProUpgradeNotification,
+  sendExpoSubscriptionCancellationNotification,
+  sendExpoSubscriptionExpirationNotification,
+  sendExpoBillingIssueNotification
+} from '@/services/expoNotificationService';
 
 const router = Router();
 
@@ -43,6 +51,141 @@ interface RevenueCatEvent {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * Track paywall events for conversion analytics
+ * Helps optimize paywall design, messaging, and conversion funnel
+ */
+async function trackPaywallEvent(
+  userId: string,
+  eventType: 'impression' | 'closed' | 'payment_cancelled' | 'exit_offer_shown' | 'component_interaction',
+  eventData: any = {}
+): Promise<void> {
+  try {
+    // Store paywall event in database for analytics
+    await prisma.paywallEvent.create({
+      data: {
+        userId: userId,
+        eventType: eventType,
+        eventData: eventData as any,
+        timestamp: new Date(),
+      }
+    });
+
+    // Update user's paywall interaction stats based on event type
+    if (eventType === 'impression') {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          paywallImpressions: {
+            increment: 1,
+          },
+          lastPaywallInteraction: new Date(),
+          paywallConversionStage: 'awareness',
+        },
+      });
+    } else if (eventType === 'closed') {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          paywallDismissCount: {
+            increment: 1,
+          },
+          lastPaywallClosedAt: new Date(),
+          lastPaywallInteraction: new Date(),
+          paywallConversionStage: 'consideration',
+        },
+      });
+    } else {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          lastPaywallInteraction: new Date(),
+          paywallConversionStage: 'interest',
+        },
+      });
+    }
+
+    log.info(`[Paywall Analytics] Tracked ${eventType} for user: ${userId}`);
+  } catch (error) {
+    log.error(`[Paywall Analytics] Failed to track event:`, error);
+  }
+}
+
+/**
+ * Send paywall recovery notifications based on event type
+ * Uses Gen Z messaging and creates urgency for conversions
+ */
+async function sendPaywallRecoveryNotification(
+  userId: string,
+  recoveryType: 'closed' | 'payment_cancelled'
+): Promise<void> {
+  try {
+    const { sendExpoNotificationToUsers } = await import('@/services/expoNotificationService');
+
+    let title = '';
+    let message = '';
+
+    if (recoveryType === 'closed') {
+      // High-urgency win-back messages for closed paywalls
+      const recoveryMessages = [
+        {
+          title: 'Wait! Don\'t miss 50% OFF! 💰',
+          message: 'Come back in the next 10 minutes for HALF PRICE! Limited time offer! 🔥'
+        },
+        {
+          title: '50% OFF expiring! ⏰',
+          message: 'Your exclusive discount is waiting! 50% OFF if you upgrade now! Don\'t miss out! 🎯'
+        },
+        {
+          title: 'We made you an offer! 💫',
+          message: '50% OFF Pro access for the next 10 minutes only! Come claim it! 🚀'
+        }
+      ];
+
+      const randomMessage = recoveryMessages[Math.floor(Math.random() * recoveryMessages.length)];
+      title = randomMessage.title;
+      message = randomMessage.message;
+    } else {
+      // Trust-building messages for payment cancellation
+      const trustMessages = [
+        {
+          title: 'Payment concerns? We got you! 🔒',
+          message: 'Secure payment, cancel anytime. 50% OFF if you try now! Risk-free! 💳'
+        },
+        {
+          title: 'Trust us! 50% OFF inside! 🛡️',
+          message: 'Secure payment + satisfaction guarantee. 50% OFF if you upgrade now! 🔥'
+        },
+        {
+          title: 'No worries! 50% OFF Pro access! 💪',
+          message: 'Secure payment, cancel anytime. Half price if you upgrade now! Trust us! 🎯'
+        }
+      ];
+
+      const randomMessage = trustMessages[Math.floor(Math.random() * trustMessages.length)];
+      title = randomMessage.title;
+      message = randomMessage.message;
+    }
+
+    // Send recovery notification
+    await sendExpoNotificationToUsers(
+      [userId],
+      title,
+      message,
+      {
+        type: 'paywall_recovery',
+        recovery_type: recoveryType,
+        discount_percent: 50,
+        urgency_minutes: 10
+      }
+    );
+
+    log.info(`[Paywall Recovery] Sent ${recoveryType} recovery notification to user: ${userId}`);
+  } catch (error) {
+    log.error(`[Paywall Recovery] Failed to send notification:`, error);
+  }
+}
 
 /**
  * Extract price from product ID
@@ -118,6 +261,9 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
     return;
   }
 
+  // ADDITIONAL LOGGING: Always log environment for debugging
+  log.info(`[RevenueCat Webhook] Processing ${environment} event: ${type}`);
+
   // Build list of all user IDs to search — RevenueCat may use aliases
   const candidateUserIds = [app_user_id, original_app_user_id, ...aliases].filter(Boolean);
 
@@ -126,12 +272,21 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
   // Adjust the where clause to match how you store this.
   let user = null;
   for (const candidateId of candidateUserIds) {
+    // Build query conditions dynamically
+    // Only query the 'id' field (ObjectId) if candidateId is a valid ObjectId format
+    // Always query 'revenuecatUserId' (string field) since it accepts any format including RevenueCat anonymous IDs
+    const orConditions: any[] = [
+      { revenuecatUserId: candidateId as string },
+    ];
+
+    // Only add ObjectId condition if the candidateId matches MongoDB ObjectId format (24 hex chars)
+    if (isValidObjectId(candidateId)) {
+      orConditions.push({ id: candidateId as string });
+    }
+
     user = await prisma.user.findFirst({
       where: {
-        OR: [
-          { id: candidateId as string },
-          { revenuecatUserId: candidateId as string },
-        ],
+        OR: orConditions,
       },
     });
     if (user) break;
@@ -139,6 +294,8 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
 
   if (!user) {
     log.warn(`[RevenueCat Webhook] No user found for app_user_id: ${app_user_id}, aliases: ${aliases.join(', ')}`);
+    log.warn(`[RevenueCat Webhook] Candidate IDs searched: ${JSON.stringify(candidateUserIds)}`);
+    log.warn(`[RevenueCat Webhook] Event details: type=${type}, entitlement_ids=${JSON.stringify(entitlement_ids)}`);
     // Still return success so RevenueCat doesn't keep retrying for unknown users
     return;
   }
@@ -151,7 +308,8 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
     case 'INITIAL_PURCHASE':
     case 'RENEWAL':
     case 'UNCANCELLATION':
-    case 'SUBSCRIPTION_EXTENDED': {
+    case 'SUBSCRIPTION_EXTENDED':
+    case 'NON_RENEWING_PURCHASE': {
       // Determine plan type from product_id
       // This helps unify RevenueCat with Polar/Paystack subscription handling
       let planType: string = 'charged_monthly'; // Default
@@ -181,7 +339,20 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
           plan: planType as any,
         },
       });
-      log.info(`[RevenueCat Webhook] ✅ Granted pro access to user: ${user.id} (Plan: ${planType})`);
+      log.info(`[RevenueCat Webhook] ✅ Granted pro access to user: ${user.id} (Plan: ${planType}, Event: ${type})`);
+
+      // 🎉 Send Pro upgrade celebration notifications (non-blocking)
+      // Send both OneSignal and Expo notifications for maximum reach
+      Promise.all([
+        notifyWelcomePro(user.id).catch(err => {
+          log.error(`[RevenueCat Webhook] OneSignal notification failed:`, err);
+        }),
+        sendExpoProUpgradeNotification(user.id).catch(err => {
+          log.error(`[RevenueCat Webhook] Expo notification failed:`, err);
+        })
+      ]).catch(err => {
+        log.error(`[RevenueCat Webhook] Pro upgrade notifications failed:`, err);
+      });
 
       // Fire ad conversion tracking events (non-blocking)
       // Extract purchase amount from product_id or use default
@@ -233,6 +404,13 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       // We mark them as cancelled but keep isPro = true until EXPIRATION fires.
       // cancel_reason: UNSUBSCRIBE | BILLING_ERROR | DEVELOPER_INITIATED | PRICE_INCREASE | CUSTOMER_SUPPORT | UNKNOWN
       const isRefund = cancel_reason === 'CUSTOMER_SUPPORT';
+
+      // Get current expiration date before updating
+      const currentUser = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { subscriptionExpiresAt: true }
+      });
+
       await prisma.user.update({
         where: { id: user.id },
         data: {
@@ -246,6 +424,13 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         },
       });
       log.info(`[RevenueCat Webhook] ⚠️ Subscription cancelled (reason: ${cancel_reason}) for user: ${user.id}`);
+
+      // Send cancellation notification (non-blocking)
+      if (!isRefund) {
+        sendExpoSubscriptionCancellationNotification(user.id, currentUser?.subscriptionExpiresAt || undefined).catch(err => {
+          log.error(`[RevenueCat Webhook] Cancellation notification failed:`, err);
+        });
+      }
       break;
     }
 
@@ -262,6 +447,12 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         },
       });
       log.info(`[RevenueCat Webhook] ❌ Subscription expired for user: ${user.id}`);
+
+      // Send expiration notification to encourage renewal (non-blocking)
+      sendExpoSubscriptionExpirationNotification(user.id).catch(err => {
+        log.error(`[RevenueCat Webhook] Expiration notification failed:`, err);
+      });
+
       break;
     }
 
@@ -275,6 +466,12 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         },
       });
       log.info(`[RevenueCat Webhook] 💳 Billing issue for user: ${user.id}`);
+
+      // Send billing issue notification to prompt payment update (non-blocking)
+      sendExpoBillingIssueNotification(user.id).catch(err => {
+        log.error(`[RevenueCat Webhook] Billing issue notification failed:`, err);
+      });
+
       break;
     }
 
@@ -289,8 +486,74 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       break;
     }
 
+    // Paywall conversion events
+    case 'PAYWALL_IMPRESSION': {
+      log.info(`[RevenueCat Webhook] 🎪 Paywall shown to user: ${user.id}`);
+      // Track paywall impression for analytics
+      await trackPaywallEvent(user.id, 'impression', {
+        product_id: product_id,
+        entitlement_ids: entitlement_ids
+      });
+      break;
+    }
+
+    case 'PAYWALL_CLOSE': {
+      log.warn(`[RevenueCat Webhook] 🚨 Paywall closed by user: ${user.id} - LOST CONVERSION OPPORTUNITY`);
+      // Trigger immediate win-back campaign
+      await trackPaywallEvent(user.id, 'closed', {
+        product_id: product_id,
+        entitlement_ids: entitlement_ids
+      });
+      // Send conversion recovery notification (50% discount)
+      await sendPaywallRecoveryNotification(user.id, 'closed').catch(err => {
+        log.error('[RevenueCat Webhook] Paywall recovery notification failed:', err);
+      });
+      break;
+    }
+
+    case 'PAYWALL_CANCEL': {
+      log.warn(`[RevenueCat Webhook] 💳 Payment confirmation dismissed by user: ${user.id} - PAYMENT HESITATION`);
+      // Trigger trust-building campaign
+      await trackPaywallEvent(user.id, 'payment_cancelled', {
+        product_id: product_id,
+        entitlement_ids: entitlement_ids
+      });
+      // Send trust signals and social proof
+      await sendPaywallRecoveryNotification(user.id, 'payment_cancelled').catch(err => {
+        log.error('[RevenueCat Webhook] Payment cancel recovery notification failed:', err);
+      });
+      break;
+    }
+
+    case 'PAYWALL_EXIT_OFFER': {
+      log.info(`[RevenueCat Webhook] 🎯 Exit offer shown to user: ${user.id} - LAST CHANCE MOMENT`);
+      // Track exit offer effectiveness
+      await trackPaywallEvent(user.id, 'exit_offer_shown', {
+        product_id: product_id,
+        entitlement_ids: entitlement_ids
+      });
+      break;
+    }
+
+    case 'PAYWALL_COMPONENT_INTERACTED': {
+      log.info(`[RevenueCat Webhook] 🔥 Paywall component interaction by user: ${user.id}`);
+      // Track specific component interactions for optimization
+      await trackPaywallEvent(user.id, 'component_interaction', {
+        product_id: product_id,
+        entitlement_ids: entitlement_ids,
+        interaction_type: event.interaction_type as string || 'unknown',
+        component_id: event.component_id as string || 'unknown'
+      });
+      break;
+    }
+
     default: {
-      log.info(`[RevenueCat Webhook] Unhandled event type: ${type}`);
+      log.warn(`[RevenueCat Webhook] Unhandled event type: ${type} for user: ${user.id}`);
+      log.warn(`[RevenueCat Webhook] Event details - entitlement_ids: ${JSON.stringify(entitlement_ids)}, product_id: ${product_id}`);
+      // Check if this might be a manual entitlement grant
+      if (entitlement_ids.includes('pro')) {
+        log.warn(`[RevenueCat Webhook] User has pro entitlement but event type ${type} is not handled!`);
+      }
     }
   }
 }
@@ -319,6 +582,7 @@ router.post('/', verifyRevenueCatWebhook, async (req: Request, res: Response) =>
     }
 
     log.info(`[RevenueCat Webhook] Received event: ${event.type}, API version: ${api_version}`);
+    log.info(`[RevenueCat Webhook] Event payload - app_user_id: ${event.app_user_id}, entitlement_ids: ${JSON.stringify(event.entitlement_ids)}, product_id: ${event.product_id}`);
 
     await handleRevenueCatEvent(event);
   } catch (error) {
