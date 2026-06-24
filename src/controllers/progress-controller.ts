@@ -36,9 +36,9 @@ export const getUserProgress = asyncWrapper(
         ? Math.round(quizResults.reduce((sum, result) => sum + result.score, 0) / totalQuizzes)
         : 0;
 
-      // Get courses generated
+      // Get courses generated - use userEmail instead of userId (userId is Json? type)
       const coursesGenerated = await prisma.course.count({
-        where: { userId: user.id },
+        where: { userEmail: user.email },
       });
 
       res.status(200).json({

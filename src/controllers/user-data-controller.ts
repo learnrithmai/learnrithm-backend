@@ -75,7 +75,12 @@ export const getMe = async (req: Request, res: Response) => {
     country: dbUser.country,
     method: dbUser.method,
     isVerified: dbUser.isVerified,
-    lastLogin: dbUser.lastLogin?.toISOString() || null,
+    // Handle lastLogin - it might be a string from MongoDB or a Date object
+    lastLogin: dbUser.lastLogin
+      ? (typeof dbUser.lastLogin === 'string'
+          ? new Date(dbUser.lastLogin).toISOString()
+          : dbUser.lastLogin.toISOString())
+      : null,
     image: dbUser.image || null,
 
     // Unified subscription status (checks all providers)

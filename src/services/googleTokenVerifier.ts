@@ -56,6 +56,10 @@ export async function verifyGoogleToken(idToken: string): Promise<GoogleTokenInf
     return tokenInfo;
   } catch (error) {
     if (error instanceof Error) {
+      // Enhance error messages for network/DNS/SSL issues
+      if (error.name === 'TypeError' && error.message.includes('fetch')) {
+        throw new Error('Network connectivity issue - unable to reach Google servers. Check DNS and SSL configuration.');
+      }
       throw error;
     }
     throw new Error('Failed to verify Google token');
@@ -80,7 +84,9 @@ export function validateTokenAudience(tokenInfo: GoogleTokenInfo, validAudiences
  * @throws Error if issuer is invalid
  */
 export function validateTokenIssuer(tokenInfo: GoogleTokenInfo): void {
-  if (tokenInfo.iss !== 'accounts.google.com') {
+  // Google returns either 'accounts.google.com' or 'https://accounts.google.com'
+  const validIssuers = ['accounts.google.com', 'https://accounts.google.com'];
+  if (!validIssuers.includes(tokenInfo.iss)) {
     throw new Error(`Invalid token issuer: ${tokenInfo.iss}`);
   }
 }
@@ -112,19 +118,27 @@ export function extractGoogleUserInfo(tokenInfo: GoogleTokenInfo): GoogleUserInf
   };
 }
 
-// Import environment variables
-import { ENV } from '@/validations/envSchema';
-
 /**
  * Get valid Google Client IDs from environment
  * @returns Array of valid Client IDs
  */
 function getValidClientIds(): string[] {
-  return [
+  const clientIds = [
     ENV.GOOGLE_CLIENT_ID,
     ENV.GOOGLE_IOS_CLIENT_ID,
     ENV.GOOGLE_WEB_CLIENT_ID,
   ].filter((id): id is string => !!id); // Filter out undefined values
+
+  // Debug logging
+  console.log('🔍 Google Client IDs configuration:', {
+    android: ENV.GOOGLE_CLIENT_ID ? '✅ Configured' : '❌ Missing',
+    ios: ENV.GOOGLE_IOS_CLIENT_ID ? '✅ Configured' : '❌ Missing',
+    web: ENV.GOOGLE_WEB_CLIENT_ID ? '✅ Configured' : '❌ Missing',
+    totalFound: clientIds.length,
+    clientIds: clientIds
+  });
+
+  return clientIds;
 }
 
 /**
