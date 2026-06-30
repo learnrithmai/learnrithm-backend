@@ -164,4 +164,7 @@ if (!isProd) {
   global.prisma = prisma;
 }
 
+// Export as both default and named for compatibility
+export { prisma };
+export { PrismaClient } from "@prisma/client";
 export default prisma;
