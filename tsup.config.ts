@@ -11,4 +11,12 @@ export default defineConfig({
   target: 'esnext',
   outDir: 'dist',
   onSuccess: 'echo Build completed successfully!',
+  esbuildOptions: (options) => {
+    // Ignore YAML and YML files that are used by swagger but not imported as modules
+    options.loader = {
+      ...options.loader,
+      '.yaml': 'empty',
+      '.yml': 'empty',
+    };
+  },
 });
