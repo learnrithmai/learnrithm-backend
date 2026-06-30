@@ -44,6 +44,11 @@ interface RevenueCatEvent {
   environment: string;
   cancel_reason?: string;
   expiration_reason?: string;
+  // Real price fields from RevenueCat
+  price_in_purchased_currency?: number;
+  currency?: string;
+  transaction_id?: string;
+  store?: string;
   // Additional fields that may be present
   [key: string]: any;
 }
@@ -355,17 +360,18 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       });
 
       // Fire ad conversion tracking events (non-blocking)
-      // Extract purchase amount from product_id or use default
-      // In production, you should fetch the actual price from RevenueCat or your product catalog
-      const purchaseAmount = extractPriceFromProductId(product_id) || 9.99; // Default fallback
-      const orderId = `${type}_${app_user_id}_${Date.now()}`;
+      // Use real price from RevenueCat webhook if available, otherwise fallback to product ID estimation
+      const purchaseAmount = (event as any).price_in_purchased_currency || extractPriceFromProductId(product_id) || 9.99;
+      const currency = (event as any).currency || 'USD';
+      const transactionId = (event as any).transaction_id;
+      const orderId = transactionId || `${type}_${app_user_id}_${Date.now()}`;
 
       // Dispatch to all ad platforms (Meta, TikTok, X)
       // This runs asynchronously and won't block the webhook response
       dispatchPurchaseEvent({
         userId: user.id,
         amount: purchaseAmount,
-        currency: 'USD',
+        currency: currency,
         orderId,
         productName: product_id || 'Pro Subscription',
         userEmail: user.email,
@@ -385,7 +391,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       sendAppsFlyerSubscription({
         userId: user.id,
         amount: purchaseAmount,
-        currency: 'USD',
+        currency: currency,
         orderId,
         productName: product_id || 'Pro Subscription',
         userEmail: user.email,

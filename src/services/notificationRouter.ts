@@ -1,4 +1,4 @@
-import prisma from '@config/db/prisma';
+import prisma from '@/config/db/prisma';
 import * as expoService from './expoNotificationService';
 import * as oneSignalService from './oneSignalService';
 

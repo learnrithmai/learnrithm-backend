@@ -25,5 +25,6 @@ export const swaggerOptions: Options = {
   apis: [
     "./src/routes/api/v2/*.ts",
     "./src/config/swagger-docs/swaggerComponent.yml",
+    "./src/config/swagger-docs/quiz-flow.yaml",
   ], // Path to the API docs
 };

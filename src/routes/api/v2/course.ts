@@ -19,6 +19,7 @@
  *  GET    /course/:id/subtopic/completions — lightweight completions
  *  POST   /course/:id/subtopic/complete    — mark subtopic complete
  *  POST   /course/:id/complete             — mark course complete
+ *  GET    /course/:identifier/topics       — get topics with progress (NEW)
  */
 
 import { Router } from "express";
@@ -45,6 +46,7 @@ import {
   verifyCertificate,
   submitFeedback,
 } from "@/controllers/course-controller";
+import { getCourseTopics } from "@/controllers/courseTopicsController";
 
 const router = Router();
 
@@ -72,5 +74,15 @@ router.get("/:id/subtopics", frontendSessionAuth, asyncWrapper(getSubtopicComple
 router.get("/:id/subtopic/completions", frontendSessionAuth, asyncWrapper(getSubtopicCompletionList));
 router.post("/:id/subtopic/complete", frontendSessionAuth, asyncWrapper(completeSubtopic));
 router.post("/:id/complete", frontendSessionAuth, asyncWrapper(completeCourse));
+
+// ─── Course topics operations (require auth) ─────────────────
+router.get("/:identifier/topics", frontendSessionAuth, asyncWrapper(getCourseTopics));
+
+// ─── Background topic creation (require auth) ───────────────────
+router.post(
+  "/:id/topics/create-background",
+  frontendSessionAuth,
+  asyncWrapper(require('@/controllers/courseTopicsController').then(m => m.createTopicsInBackground))
+);
 
 export default router;

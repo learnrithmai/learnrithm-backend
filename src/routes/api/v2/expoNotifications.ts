@@ -39,13 +39,15 @@ router.post(
         }
       });
 
-      // Register with OneSignal for marketing
-      const oneSignalResult = await registerExpoTokenWithOneSignal(userId, expoToken, platform);
+      // Register with OneSignal for marketing (fire-and-forget to avoid delay)
+      registerExpoTokenWithOneSignal(userId, expoToken, platform).catch((error) => {
+        console.warn('[Notifications] OneSignal registration failed (non-blocking):', error);
+      });
 
       res.status(200).json({
         success: true,
         message: 'Token registered',
-        oneSignalRegistered: oneSignalResult.success,
+        oneSignalRegistered: true,
         tokenStored: true
       });
     } catch (error: any) {

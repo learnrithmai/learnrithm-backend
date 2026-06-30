@@ -1,0 +1,300 @@
+import { prisma } from '@/config/db/prisma';
+
+export interface CourseContent {
+  sections: CourseSection[];
+}
+
+export interface CourseSection {
+  title: string;
+  subtopics: CourseSubtopic[];
+}
+
+export interface CourseSubtopic {
+  title: string;
+  theory: string;
+  youtube?: string;
+  image?: string;
+  done?: boolean;
+}
+
+export interface TopicData {
+  courseId: string;
+  title: string;
+  moduleIndex: number;
+  lessonIndex: number;
+  theory: string;
+  youtubeVideoId?: string;
+  image?: string;
+  order: number;
+  lessonCompleted: boolean;
+}
+
+/**
+ * Create topic records from course content JSON
+ * This should be called after a course is created
+ */
+export async function createTopicsForCourse(
+  courseId: string,
+  courseContent: string
+): Promise<{ count: number; topics: any[] }> {
+  try {
+    // Parse the course content JSON
+    const content: CourseContent = JSON.parse(courseContent);
+
+    if (!content.sections || !Array.isArray(content.sections)) {
+      console.warn('[TopicCreation] No sections found in course content');
+      return { count: 0, topics: [] };
+    }
+
+    const topicsToCreate: TopicData[] = [];
+    let globalOrder = 0;
+
+    // Iterate through sections (modules) and subtopics (lessons)
+    content.sections.forEach((section, moduleIndex) => {
+      if (!section.subtopics || !Array.isArray(section.subtopics)) {
+        return;
+      }
+
+      section.subtopics.forEach((subtopic, lessonIndex) => {
+        topicsToCreate.push({
+          courseId,
+          title: subtopic.title || `Lesson ${lessonIndex + 1}`,
+          moduleIndex,
+          lessonIndex,
+          theory: subtopic.theory || '',
+          youtubeVideoId: subtopic.youtube || '',
+          image: subtopic.image || '',
+          order: globalOrder++,
+          lessonCompleted: subtopic.done || false,
+        });
+      });
+    });
+
+    if (topicsToCreate.length === 0) {
+      console.warn('[TopicCreation] No topics to create for course:', courseId);
+      return { count: 0, topics: [] };
+    }
+
+    // Batch create all topics
+    const createdTopics = await prisma.topic.createMany({
+      data: topicsToCreate,
+      skipDuplicates: true,
+    });
+
+    console.log(`[TopicCreation] Created ${createdTopics.count} topics for course ${courseId}`);
+
+    // Fetch and return the created topics for verification
+    const topics = await prisma.topic.findMany({
+      where: { courseId },
+      orderBy: { order: 'asc' },
+    });
+
+    return { count: createdTopics.count, topics };
+  } catch (error) {
+    console.error('[TopicCreation] Error creating topics:', error);
+    throw error;
+  }
+}
+
+/**
+ * Safe topic creation that doesn't fail course creation
+ * This function creates topics but continues even if individual topics fail
+ * @param courseId - Course ID
+ * @param courseContent - JSON string of course content
+ * @returns Object with creation statistics
+ */
+export async function safeCreateTopics(
+  courseId: string,
+  courseContent: string
+): Promise<{
+  total: number;
+  created: number;
+  failed: number;
+  success: boolean;
+  errors: string[];
+  topics: any[];
+}> {
+  let topicsCreated = 0;
+  let topicsFailed = 0;
+  const errors: string[] = [];
+  const createdTopics: any[] = [];
+
+  try {
+    // Parse the course content JSON
+    const content: CourseContent = JSON.parse(courseContent);
+
+    if (!content.sections || !Array.isArray(content.sections)) {
+      console.warn('[SafeTopicCreation] No sections found in course content');
+      return { total: 0, created: 0, failed: 0, success: true, errors: [], topics: [] };
+    }
+
+    let totalTopics = 0;
+
+    // Iterate through sections (modules) and subtopics (lessons)
+    for (let moduleIndex = 0; moduleIndex < content.sections.length; moduleIndex++) {
+      const section = content.sections[moduleIndex];
+      if (!section.subtopics || !Array.isArray(section.subtopics)) {
+        continue;
+      }
+
+      for (let lessonIndex = 0; lessonIndex < section.subtopics.length; lessonIndex++) {
+        const subtopic = section.subtopics[lessonIndex];
+        totalTopics++;
+
+        try {
+          // Create topic individually to handle failures gracefully
+          const topic = await prisma.topic.create({
+            data: {
+              courseId,
+              title: subtopic.title || `Lesson ${lessonIndex + 1}`,
+              theory: subtopic.theory || '',
+              youtubeVideoId: subtopic.youtube || null,
+              image: subtopic.image || null,
+              moduleIndex,
+              lessonIndex,
+              order: moduleIndex * 100 + lessonIndex,
+              lessonCompleted: subtopic.done || false,
+            }
+          });
+
+          topicsCreated++;
+          createdTopics.push(topic);
+          console.log(`[SafeTopicCreation] Created topic ${moduleIndex}-${lessonIndex} for course ${courseId}`);
+
+        } catch (error) {
+          topicsFailed++;
+          const errorMsg = `Failed to create topic ${moduleIndex}-${lessonIndex}: ${error instanceof Error ? error.message : 'Unknown error'}`;
+          errors.push(errorMsg);
+          console.warn(`[SafeTopicCreation] ${errorMsg}`);
+          // Continue with next topic instead of failing entire course creation
+        }
+      }
+    }
+
+    const success = topicsFailed === 0;
+    console.log(`[SafeTopicCreation] Completed for course ${courseId}: ${topicsCreated}/${totalTopics} created, ${topicsFailed} failed`);
+
+    return {
+      total: totalTopics,
+      created: topicsCreated,
+      failed: topicsFailed,
+      success,
+      errors,
+      topics: createdTopics
+    };
+
+  } catch (error) {
+    console.error('[SafeTopicCreation] Batch topic creation error:', error);
+    return {
+      total: 0,
+      created: topicsCreated,
+      failed: topicsFailed,
+      success: false,
+      errors: [...errors, `Batch creation failed: ${error instanceof Error ? error.message : 'Unknown error'}`],
+      topics: createdTopics
+    };
+  }
+}
+
+/**
+ * Get all topics for a course with progress tracking
+ */
+export async function getCourseTopics(courseId: string, userId?: string) {
+  const topics = await prisma.topic.findMany({
+    where: { courseId },
+    orderBy: { order: 'asc' },
+  });
+
+  // If userId is provided, fetch user progress for each topic
+  let topicsWithProgress = topics;
+
+  if (userId) {
+    // TODO: Add user progress tracking when we have a user progress system
+    topicsWithProgress = topics;
+  }
+
+  return topicsWithProgress;
+}
+
+/**
+ * Get a single topic by ID
+ */
+export async function getTopic(topicId: string) {
+  return await prisma.topic.findUnique({
+    where: { id: topicId },
+  });
+}
+
+/**
+ * Mark a topic/lesson as completed
+ */
+export async function completeTopic(topicId: string, userId: string) {
+  const topic = await prisma.topic.findUnique({
+    where: { id: topicId },
+  });
+
+  if (!topic) {
+    throw new Error('Topic not found');
+  }
+
+  const updatedTopic = await prisma.topic.update({
+    where: { id: topicId },
+    data: {
+      lessonCompleted: true,
+      completedAt: new Date(),
+    },
+  });
+
+  // TODO: Record user progress separately when we have user progress tracking
+
+  return updatedTopic;
+}
+
+/**
+ * Get the next topic after the current one
+ */
+export async function getNextTopic(currentTopicId: string) {
+  const currentTopic = await prisma.topic.findUnique({
+    where: { id: currentTopicId },
+  });
+
+  if (!currentTopic) {
+    throw new Error('Current topic not found');
+  }
+
+  const nextTopic = await prisma.topic.findFirst({
+    where: {
+      courseId: currentTopic.courseId,
+      order: {
+        gt: currentTopic.order,
+      },
+    },
+    orderBy: {
+      order: 'asc',
+    },
+  });
+
+  return nextTopic;
+}
+
+/**
+ * Get all topics in a course grouped by module
+ */
+export async function getTopicsByModule(courseId: string) {
+  const topics = await prisma.topic.findMany({
+    where: { courseId },
+    orderBy: [{ moduleIndex: 'asc' }, { lessonIndex: 'asc' }],
+  });
+
+  // Group by module
+  const modules: Map<number, any[]> = new Map();
+
+  topics.forEach((topic) => {
+    if (!modules.has(topic.moduleIndex)) {
+      modules.set(topic.moduleIndex, []);
+    }
+    modules.get(topic.moduleIndex)!.push(topic);
+  });
+
+  return Object.fromEntries(modules);
+}

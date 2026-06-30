@@ -24,6 +24,8 @@ import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
 import assignmentRouter from "./assignments";
 import progressRouter from "./progress";
 import onesignalRouter from "./onesignal";
+import quizFlowRouter from "./quizFlow";
+import topicRouter from "./topic";
 
 const router = Router();
 
@@ -54,7 +56,9 @@ router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);
 router.use("/quiz", quizRouter);
+router.use("/quiz-flow", frontendSessionAuth, quizFlowRouter);
 router.use("/course", courseRouter);
+router.use(topicRouter);
 router.use("/assignments", frontendSessionAuth, assignmentRouter);
 router.use("/subscriptions", subscriptionsRouter);
 router.use("/admin/notifications", notificationRouter);

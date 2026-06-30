@@ -18,6 +18,7 @@ async function generateUUID(): Promise<string> {
 import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
 import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
 import logger from "@/utils/chalkLogger";
+import { createTopicsForCourse } from "@/services/course/topicCreationService";
 import { notifyCourseGenerated } from "@/services/oneSignalService";
 
 // ─── Zod Schemas ──────────────────────────────────────────
@@ -300,6 +301,41 @@ export const createCourse = async (req: Request, res: Response) => {
       updatedAt: new Date(), // Required field - set update timestamp
     },
   });
+
+  // Create topic records from course content (synchronous to ensure topics exist before response)
+  if (course?.id && course?.content) {
+    try {
+      const topicResult = await createTopicsForCourse(course.id, course.content);
+      logger.info(`[Course] Successfully created ${topicResult.count} topics for course ${course.id}`);
+
+      // Add metadata to course about topics status
+      if (topicResult.count === 0) {
+        logger.warn(`[Course] No topics were created for course ${course.id} - content may be malformed`);
+      }
+    } catch (error) {
+      logger.error('[Course] Failed to create topics:', error);
+      // Don't fail the course creation, but log the error
+      // The frontend can retry fetching topics separately
+
+      // Mark the course with a flag indicating topics need to be regenerated
+      try {
+        await prisma.course.update({
+          where: { id: course.id },
+          data: {
+            metadata: {
+              ...course.metadata,
+              topicsGenerationFailed: true,
+              topicsGenerationError: error instanceof Error ? error.message : String(error),
+            }
+          }
+        });
+      } catch (metadataError) {
+        logger.error('[Course] Failed to update course metadata for topics error:', metadataError);
+      }
+    }
+  } else {
+    logger.warn(`[Course] Skipping topic creation - course ID or content missing`);
+  }
 
   // Send push notification for course generation (fire and forget)
   if (user?.id && course?.id && course?.title) {
