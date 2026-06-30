@@ -26,3 +26,6 @@ export const CountrySchema = z.enum(
       "The country you enter is not recognized, please enter one of the available countries",
   },
 );
+
+// Quiz validation schemas
+export * from './quizValidation';

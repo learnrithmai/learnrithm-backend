@@ -15,6 +15,7 @@ import {
   updateImage,
   getQuizDashboard,
 } from "@/controllers/user-data-controller";
+import { getQuizResults } from "@/controllers/quizResultsController";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { uploadProfileImage as uploadProfileImageMiddleware } from "@/middleware/multer/multerUploader";
@@ -36,6 +37,7 @@ router.get("/me", frontendSessionAuth, asyncWrapper(getMe));
 router.post("/image", frontendSessionAuth, asyncWrapper(updateImage));
 router.post("/image-upload", frontendSessionAuth, uploadProfileImageMiddleware.single('file'), asyncWrapper(uploadProfileImage));
 router.get("/quiz-data", frontendSessionAuth, asyncWrapper(getQuizDashboard));
+router.get("/course/:courseId/quiz-results", frontendSessionAuth, asyncWrapper(getQuizResults));
 router.get("/usage", frontendSessionAuth, asyncWrapper(async (req: any, res: any) => {
   const user = req.user as { id: string };
 

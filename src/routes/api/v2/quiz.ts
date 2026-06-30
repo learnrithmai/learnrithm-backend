@@ -12,6 +12,9 @@
  *  POST   /quiz/invite-students               — email invitations
  *  POST   /quiz/upload-document               — document text extraction
  *
+ * Quiz generation:
+ *  POST   /quiz/generate                      — generate topic/comprehensive quiz
+ *
  * Quiz results & recommendations:
  *  POST   /quiz/save-result                   — save quiz result (dedup + transaction)
  *  GET    /quiz/results                       — list quiz results
@@ -46,6 +49,7 @@ import {
   getRecommendationByTopic,
 } from "@/controllers/quiz-result-controller";
 import { uploadAndExtract } from "@/controllers/upload-controller";
+import { generateQuiz } from "@/controllers/quizGenerationController";
 
 const router = Router();
 
@@ -85,6 +89,7 @@ router.post(
   asyncWrapper(inviteStudents)
 );
 router.post("/upload-document", frontendSessionAuth, uploadAndExtract);
+router.post("/generate", frontendSessionAuth, asyncWrapper(generateQuiz));
 
 // ─── Quiz Result & Recommendation routes (require auth) ──────
 router.post("/save-result", frontendSessionAuth, asyncWrapper(saveQuizResult));

@@ -55,11 +55,14 @@ export async function sendAppsFlyerRevenue(
       return { success: false, error: 'Missing AppsFlyer credentials' };
     }
 
-    // Build AppsFlyer Server-to-Server v3 payload
+    // Build AppsFlyer Web S2S API v2.0 payload
     const afPayload = {
-      app_id: appId,
       event_name: eventType,
-      event_time: Math.floor(Date.now() / 1000),
+      timestamp: Date.now(),
+      user_id: {
+        customer_user_id: userId,
+        appsflyer_id: payload.appsflyerId || `backend_s2s_${userId}_${Date.now()}`, // Required: at least 1 character
+      },
       event_value: {
         af_revenue: amount,
         af_currency: currency,
@@ -68,8 +71,6 @@ export async function sendAppsFlyerRevenue(
         product_name: productName,
         is_renewal: isRenewal,
       },
-      customer_user_id: userId,
-      appsflyer_id: payload.appsflyerId || '', // Mandatory for event attribution
       event_custom_data: {
         email: userEmail || '',
         source: 'revenuecat_webhook',
@@ -79,8 +80,8 @@ export async function sendAppsFlyerRevenue(
 
     console.log('[AppsFlyer API] Sending revenue event:', JSON.stringify(afPayload, null, 2));
 
-    // Send to AppsFlyer Server-to-Server API v3
-    const response = await fetch(`https://api3.appsflyer.com/inappevent/${appId}`, {
+    // Send to AppsFlyer Web S2S API v2.0
+    const response = await fetch(`https://events.appsflyer.com/v2.0/s2s/inapps/app/web/${appId}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -89,7 +90,16 @@ export async function sendAppsFlyerRevenue(
       body: JSON.stringify(afPayload),
     });
 
-    const result = await response.json();
+    // AppsFlyer returns plain text "Accepted" for 202, JSON for errors
+    let result;
+    const contentType = response.headers.get('content-type');
+
+    if (contentType && contentType.includes('application/json')) {
+      result = await response.json();
+    } else {
+      // Plain text response (e.g., "Accepted")
+      result = { message: await response.text() };
+    }
 
     if (!response.ok) {
       console.error('[AppsFlyer API] Error:', result);

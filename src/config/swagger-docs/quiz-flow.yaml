@@ -1,0 +1,617 @@
+openapi: 3.0.0
+info:
+  title: Quiz Flow API
+  version: 1.0.0
+  description: API endpoints for adaptive learning quiz flow, course topics management, and quiz results
+  contact:
+    name: Learnrithm API Team
+    email: api@learnrithm.com
+
+servers:
+  - url: http://localhost:5000/api/v2
+    description: Development server
+  - url: https://api.learnrithm.com/api/v2
+    description: Production server
+
+tags:
+  - name: Quiz Flow
+    description: Adaptive learning flow endpoints
+  - name: Course Topics
+    description: Course topics and progress management
+  - name: Quiz Results
+    description: Quiz results and analytics
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token from frontend session authentication
+
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          description: User unique identifier
+        email:
+          type: string
+          format: email
+          description: User email address
+        name:
+          type: string
+          description: User display name
+
+    Error:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          description: Error message
+        error:
+          type: string
+          description: Detailed error information
+
+    # Quiz Flow Schemas
+    NextStepResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        step:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [assessment, continue, review, practice, next_topic, level_up]
+              description: Type of recommended next step
+            topic:
+              type: string
+              description: Current topic name
+              nullable: true
+            subtopic:
+              type: string
+              description: Current subtopic name
+              nullable: true
+            message:
+              type: string
+              description: Human-readable recommendation message
+            metadata:
+              type: object
+              description: Additional metadata about the recommendation
+              additionalProperties: true
+          required:
+            - type
+            - message
+
+    CompleteTopicRequest:
+      type: object
+      properties:
+        topic:
+          type: string
+          description: Topic name
+          example: "Mathematics"
+        subtopic:
+          type: string
+          description: Subtopic name
+          example: "Algebra Basics"
+        quizScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Quiz score (percentage)
+          example: 85
+        totalQuestions:
+          type: integer
+          minimum: 1
+          description: Total number of questions in quiz
+          example: 10
+        accuracy:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Quiz accuracy percentage
+          example: 85.5
+        timeSpent:
+          type: integer
+          minimum: 0
+          description: Time spent on quiz in seconds
+          example: 600
+        difficulty:
+          type: string
+          enum: [easy, medium, hard]
+          description: Quiz difficulty level
+          example: "medium"
+      required:
+        - topic
+        - subtopic
+        - quizScore
+        - totalQuestions
+        - accuracy
+
+    CompleteTopicResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        progress:
+          type: object
+          description: Updated user progress object
+          additionalProperties: true
+        xpEarned:
+          type: integer
+          description: Experience points earned
+          example: 75
+        leveledUp:
+          type: boolean
+          description: Whether user leveled up
+          example: false
+        newLevel:
+          type: integer
+          description: New level if leveled up
+          nullable: true
+          example: null
+        nextStep:
+          type: string
+          description: Recommended next step
+          example: "fundamentals"
+
+    # Course Topics Schemas
+    CourseTopic:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Topic unique identifier
+        title:
+          type: string
+          description: Topic title
+          example: "Introduction to Algebra"
+        mainTopic:
+          type: string
+          description: Main topic category
+          example: "Mathematics"
+        subtopic:
+          type: string
+          description: Subtopic name
+          example: "Algebra Basics"
+        topicOrder:
+          type: integer
+          description: Order within the course
+          example: 1
+        progress:
+          type: number
+          description: Topic progress percentage
+          example: 75.5
+        completed:
+          type: boolean
+          description: Whether topic is completed
+          example: false
+        contentType:
+          type: string
+          description: Type of content
+          example: "lesson"
+        difficulty:
+          type: string
+          description: Difficulty level
+          example: "medium"
+        createdAt:
+          type: string
+          format: date-time
+          description: Topic creation timestamp
+        updatedAt:
+          type: string
+          format: date-time
+          description: Topic last update timestamp
+        userProgress:
+          type: object
+          description: User-specific progress data
+          nullable: true
+          properties:
+            completed:
+              type: boolean
+              example: true
+            createdAt:
+              type: string
+              format: date-time
+
+    CourseTopicsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourseTopic'
+
+    # Quiz Generation Schemas
+    GenerateQuizRequest:
+      type: object
+      properties:
+        quizType:
+          type: string
+          enum: [topic, comprehensive]
+          description: Type of quiz to generate
+        topicId:
+          type: string
+          description: Topic ID (required for topic quizzes)
+          example: "cm123456789"
+        topicsCovered:
+          type: array
+          items:
+            type: string
+          description: List of topic IDs (required for comprehensive quizzes)
+          example: ["cm123456789", "cm987654321"]
+      required:
+        - quizType
+
+    QuizQuestion:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Question unique identifier
+        question:
+          type: string
+          description: Question text
+          example: "What is 2 + 2?"
+        options:
+          type: array
+          items:
+            type: string
+          description: Available answer options
+          example: ["3", "4", "5", "6"]
+        correctAnswer:
+          type: string
+          description: Correct answer
+          example: "4"
+        explanation:
+          type: string
+          description: Explanation of the answer
+          nullable: true
+        difficulty:
+          type: string
+          enum: [easy, medium, hard]
+          description: Question difficulty
+          example: "easy"
+
+    GenerateQuizResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            quizId:
+              type: string
+              description: Generated quiz ID
+            quizType:
+              type: string
+              enum: [topic, comprehensive]
+              description: Quiz type
+            topic:
+              type: string
+              description: Quiz topic
+            questions:
+              type: array
+              items:
+                $ref: '#/components/schemas/QuizQuestion'
+            totalQuestions:
+              type: integer
+              description: Total number of questions
+            difficulty:
+              type: string
+              description: Overall quiz difficulty
+            timeLimit:
+              type: integer
+              description: Suggested time limit in minutes
+              nullable: true
+
+    # Quiz Results Schemas
+    QuizResult:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Quiz result ID
+        userId:
+          type: string
+          description: User ID
+        topic:
+          type: string
+          description: Quiz topic
+        quizType:
+          type: string
+          description: Quiz type
+          nullable: true
+        score:
+          type: integer
+          description: Quiz score
+        totalQuestions:
+          type: integer
+          description: Total questions
+        accuracy:
+          type: number
+          description: Accuracy percentage
+        completed:
+          type: boolean
+          description: Completion status
+        createdAt:
+          type: string
+          format: date-time
+          description: Completion timestamp
+
+    QuizResultsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        courseId:
+          type: string
+          description: Course ID
+        courseTitle:
+          type: string
+          description: Course title
+        courseTopic:
+          type: string
+          description: Course main topic
+        results:
+          type: object
+          description: Quiz results grouped by type
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/QuizResult'
+
+paths:
+  /topic/{id}/next-step:
+    get:
+      tags:
+        - Quiz Flow
+      summary: Get recommended next learning step
+      description: |
+        Analyzes user progress and recent quiz performance to determine
+        the optimal next learning step. Returns personalized recommendations
+        based on mastery level and recent performance.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+          description: Topic ID
+          example: "cm123456789"
+      responses:
+        '200':
+          description: Next step recommendation retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NextStepResponse'
+        '401':
+          description: Unauthorized - authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /topic/{id}/complete:
+    post:
+      tags:
+        - Quiz Flow
+      summary: Mark topic as completed
+      description: |
+        Marks a topic/subtopic as completed and updates user progress,
+        XP, and potentially triggers level up. Calculates XP rewards
+        based on accuracy, difficulty, and time spent.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+          description: Topic ID
+          example: "cm123456789"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteTopicRequest'
+      responses:
+        '200':
+          description: Topic marked as completed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompleteTopicResponse'
+        '400':
+          description: Bad request - invalid input data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /quiz/generate:
+    post:
+      tags:
+        - Quiz Flow
+      summary: Generate quiz questions
+      description: |
+        Generates quiz questions for a single topic or comprehensive quiz
+        covering multiple topics using AI-powered question generation.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateQuizRequest'
+      responses:
+        '200':
+          description: Quiz generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerateQuizResponse'
+        '400':
+          description: Bad request - invalid input or missing required fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Topic(s) not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error - quiz generation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /course/{identifier}/topics:
+    get:
+      tags:
+        - Course Topics
+      summary: Get course topics with user progress
+      description: |
+        Retrieves all topics for a course in order with user progress information.
+        The identifier can be either a course ID or courseIdentifier.
+        Returns topics ordered by topicOrder and createdAt.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+          description: Course ID or courseIdentifier
+          example: "cm123456789"
+      responses:
+        '200':
+          description: Course topics retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseTopicsResponse'
+        '400':
+          description: Bad request - missing identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Course not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /user/course/{courseId}/quiz-results:
+    get:
+      tags:
+        - Quiz Results
+      summary: Get quiz results for a course
+      description: |
+        Retrieves quiz results for a specific course, differentiated by quizType.
+        Results are grouped by type (pre-assessment, post-assessment, practice, etc.).
+        Associates quizzes with courses through the mainTopic field.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: courseId
+          required: true
+          schema:
+            type: string
+          description: Course ID
+          example: "cm123456789"
+      responses:
+        '200':
+          description: Quiz results retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuizResultsResponse'
+        '400':
+          description: Bad request - missing course ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized - authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Course not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'

@@ -3,9 +3,14 @@
  *
  * Centralized service for sending push notifications via OneSignal REST API.
  * Handles user targeting, device management, and notification routing.
+ *
+ * NOTE: For new code, prefer using notificationRouter.sendNotification() which
+ * routes to Expo first with OneSignal fallback. The functions below are maintained
+ * for backward compatibility.
  */
 
 import axios from 'axios';
+import { sendNotification as routerSendNotification, NotificationType } from './notificationRouter';
 
 /**
  * OneSignal REST API Configuration
@@ -227,13 +232,15 @@ export async function sendNotificationToAll(
 
 /**
  * Course generation complete notification
+ * Uses notificationRouter for Expo-first delivery with OneSignal fallback
  */
 export async function notifyCourseGenerated(
   userId: string,
   courseId: string,
   courseTitle: string
 ): Promise<void> {
-  await sendNotificationToUser(
+  const result = await routerSendNotification(
+    NotificationType.COURSE_READY,
     userId,
     'Your course is ready!',
     `${courseTitle} - Tap to start learning`,
@@ -242,17 +249,23 @@ export async function notifyCourseGenerated(
       courseId,
     }
   );
+
+  if (!result.success) {
+    console.error('[OneSignal] Course notification failed:', result.error);
+  }
 }
 
 /**
  * Quiz generation complete notification
+ * Uses notificationRouter for Expo-first delivery with OneSignal fallback
  */
 export async function notifyQuizGenerated(
   userId: string,
   quizId: string,
   quizTopic: string
 ): Promise<void> {
-  await sendNotificationToUser(
+  const result = await routerSendNotification(
+    NotificationType.QUIZ_READY,
     userId,
     'Your quiz is ready!',
     `${quizTopic} - Test yourself now`,
@@ -261,6 +274,10 @@ export async function notifyQuizGenerated(
       quizId,
     }
   );
+
+  if (!result.success) {
+    console.error('[OneSignal] Quiz notification failed:', result.error);
+  }
 }
 
 /**

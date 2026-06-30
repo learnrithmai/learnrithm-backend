@@ -1321,10 +1321,46 @@ model Course {
   userId             Json?
   videoId            String?
   viewCount          BigInt?
+  isFinalTopic       Boolean         @default(false)
+  topicOrder         Int?
+  previousTopicId    String?
+  nextTopicId        String?
+  parentCourseId     String?
+  topics            Topic[]
 
   @@index([userEmail])
   @@index([updatedAt])
   @@index([userEmail, updatedAt])
+}
+
+// Topic model representing individual lessons within a course
+model Topic {
+  id               String         @id @default(auto()) @map("_id") @db.ObjectId
+  courseId         String         @db.ObjectId
+  title            String
+  moduleIndex      Int
+  lessonIndex      Int
+  theory           String
+  youtubeVideoId   String?
+  image            String?
+  order            Int
+  quizGenerated    Boolean        @default(false)
+  quizRequired     Boolean        @default(true)
+  quizScore        Int?
+  quizStatus       QuizStatus     @default(NOT_STARTED)
+  lessonCompleted  Boolean        @default(false)
+  completedAt      DateTime?      @db.Date
+  createdAt        DateTime       @default(now()) @db.Date
+  updatedAt        DateTime       @updatedAt @db.Date
+  course           Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  @@index([courseId])
+  @@index([courseId, order])
+}
+
+enum QuizStatus {
+  NOT_STARTED
+  PASSED
+  FAILED
 }
 
 model Feedback {
@@ -1356,8 +1392,8 @@ model LocalProduct {
 model Message {
   id             String       @id @default(auto()) @map("_id") @db.ObjectId
   conversationId String       @db.ObjectId
-  role           String       // "user", "assistant", "system"
-  content        String       // Message text content
+  role           String // "user", "assistant", "system"
+  content        String // Message text content
   timestamp      DateTime     @db.Date
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
@@ -1410,16 +1446,16 @@ model Question {
 }
 
 model QuizAnalysis {
-  id                   String                             @id @default(auto()) @map("_id") @db.ObjectId
-  aiSuggestions        String[]
-  bestTopics           String[]
-  detailedAnalysis     String
-  generatedAt          DateTime                           @db.Date
-  modelUsed            String?
-  needsImprovement     String[]
-  quizResultId         String                             @unique @db.ObjectId
-  quizResult           QuizResult?                        @relation("QuizAnalysis", fields: [quizResultId], references: [id])
-  strengthsAnalysis    String
+  id                String      @id @default(auto()) @map("_id") @db.ObjectId
+  aiSuggestions     String[]
+  bestTopics        String[]
+  detailedAnalysis  String
+  generatedAt       DateTime    @db.Date
+  modelUsed         String?
+  needsImprovement  String[]
+  quizResultId      String      @unique @db.ObjectId
+  quizResult        QuizResult? @relation("QuizAnalysis", fields: [quizResultId], references: [id])
+  strengthsAnalysis String
 }
 
 model QuizCourseRecommendation {
@@ -1478,7 +1514,10 @@ model QuizResult {
   userCountry       String?
   userEmail         String
   userId            String                     @db.ObjectId
-  analysis          QuizAnalysis?                        @relation("QuizAnalysis")
+  analysis          QuizAnalysis?              @relation("QuizAnalysis")
+  quizType          String?
+  topicsCovered     String?
+  topicOrder        Int?
 
   @@index([userEmail])
   @@index([userId])
@@ -1621,7 +1660,7 @@ model User {
   id                          String            @id @default(auto()) @map("_id") @db.ObjectId
   age                         BigInt?
   appleId                     String?
-  googleId                    String?            // Added for native Google Sign-In
+  googleId                    String? // Added for native Google Sign-In
   archived                    Boolean?
   archivedAt                  DateTime?         @db.Date
   archivedReason              String?
@@ -1651,29 +1690,29 @@ model User {
   expoPushToken               String?
   expoPlatform                String?
   expoTokenUpdatedAt          DateTime?
-  notificationsEnabled        Boolean? @default(false)
+  notificationsEnabled        Boolean?          @default(false)
   parentsEmail                String?
   password                    String?
   phoneNumber                 String?
   plan                        String
   subscriptionStatus          String?
   subscriptionPlan            String?
-  subscriptionExpiresAt       DateTime? @db.Date
-  subscriptionPurchasedAt     DateTime? @db.Date
+  subscriptionExpiresAt       DateTime?         @db.Date
+  subscriptionPurchasedAt     DateTime?         @db.Date
   previousData                UserPreviousData?
   privacyPolicy               Boolean?
   quizQuestionsGeneratedCount BigInt?
   /// Could not determine type: the field only had null or empty values in the sample set.
   revenuecatEntitlements      Json?
-  revenuecatUserId            String?            // RevenueCat user ID mapping
+  revenuecatUserId            String? // RevenueCat user ID mapping
   whoAreYou                   String?
   x                           String?
   // Paywall conversion tracking
-  paywallImpressions          BigInt             @default(0)
-  lastPaywallInteraction      DateTime?          @db.Date
-  paywallConversionStage      String?            // 'awareness', 'interest', 'consideration', 'intent'
-  paywallDismissCount         BigInt             @default(0)
-  lastPaywallClosedAt         DateTime?          @db.Date
+  paywallImpressions          BigInt            @default(0)
+  lastPaywallInteraction      DateTime?         @db.Date
+  paywallConversionStage      String? // 'awareness', 'interest', 'consideration', 'intent'
+  paywallDismissCount         BigInt            @default(0)
+  lastPaywallClosedAt         DateTime?         @db.Date
 }
 
 model UserActivity {
@@ -1772,12 +1811,12 @@ model WebhookEvent {
 }
 
 model PaywallEvent {
-  id          String              @id @default(auto()) @map("_id") @db.ObjectId
-  userId      String              @db.ObjectId
-  eventType   String              // 'impression', 'closed', 'payment_cancelled', 'exit_offer_shown', 'component_interaction'
-  eventData   Json?
-  timestamp   DateTime            @db.Date
-  createdAt   DateTime            @default(now()) @db.Date
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  eventType String // 'impression', 'closed', 'payment_cancelled', 'exit_offer_shown', 'component_interaction'
+  eventData Json?
+  timestamp DateTime @db.Date
+  createdAt DateTime @default(now()) @db.Date
 
   @@index([userId])
   @@index([eventType])
@@ -2015,4 +2054,28 @@ model user_level_progress {
   @@unique([userId, courseGroupId])
   @@index([userId])
   @@index([courseGroupId])
+}
+
+model TopicProgress {
+  id                 String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId             String   @db.ObjectId
+  userEmail          String
+  courseIdentifier   String
+
+  // New fields for course-centric navigation (backward compatible)
+  currentTopicIndices   String?  // Format: "moduleIndex-lessonIndex" (e.g., "0-1")
+  lastCompletedIndices  String?  // Same format
+
+  // Keep existing fields for backward compatibility during transition
+  currentTopic         String?   // Old topicId format (deprecated but still used)
+  lastCompletedTopic    String?   // Old topicId format (deprecated but still used)
+
+  quizPending        Boolean  @default(false)
+  quizRequired       Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([userId, courseIdentifier])
+  @@index([userId])
+  @@index([courseIdentifier])
 }
