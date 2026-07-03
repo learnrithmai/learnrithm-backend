@@ -46,7 +46,8 @@ import {
   verifyCertificate,
   submitFeedback,
 } from "@/controllers/course-controller";
-import { getCourseTopics } from "@/controllers/courseTopicsController";
+import { createTopicsInBackground } from "@/controllers/courseTopicsController";
+import { getCourseTopicsHandler as getCourseTopics } from "@/controllers/topicControllerSimple";
 
 const router = Router();
 
@@ -82,7 +83,7 @@ router.get("/:identifier/topics", frontendSessionAuth, asyncWrapper(getCourseTop
 router.post(
   "/:id/topics/create-background",
   frontendSessionAuth,
-  asyncWrapper(require('@/controllers/courseTopicsController').then(m => m.createTopicsInBackground))
+  asyncWrapper(createTopicsInBackground)
 );
 
 export default router;

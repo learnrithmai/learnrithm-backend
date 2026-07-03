@@ -180,6 +180,8 @@ export async function runCourseGeneration(
           youtube: "",
           image: "",
           done: false,
+          quizRequired: true,
+          quizGenerated: false,
         })),
         order: index + 1,
       }));
@@ -544,57 +546,57 @@ function generateFallbackTopics(
     {
       title: "Introduction",
       subtopics: [
-        { title: "Overview", theory: "", youtube: "", image: "", done: false },
-        { title: "Key Concepts", theory: "", youtube: "", image: "", done: false },
+        { title: "Overview", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Key Concepts", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
     {
       title: "Fundamentals",
       subtopics: [
-        { title: "Core Principles", theory: "", youtube: "", image: "", done: false },
-        { title: "Basic Techniques", theory: "", youtube: "", image: "", done: false },
+        { title: "Core Principles", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Basic Techniques", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
     {
       title: "Intermediate Topics",
       subtopics: [
-        { title: "Advanced Concepts", theory: "", youtube: "", image: "", done: false },
-        { title: "Practical Applications", theory: "", youtube: "", image: "", done: false },
+        { title: "Advanced Concepts", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Practical Applications", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
     {
       title: "Advanced Topics",
       subtopics: [
-        { title: "Complex Problems", theory: "", youtube: "", image: "", done: false },
-        { title: "Real-world Scenarios", theory: "", youtube: "", image: "", done: false },
+        { title: "Complex Problems", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Real-world Scenarios", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
     {
       title: "Practice & Assessment",
       subtopics: [
-        { title: "Exercises", theory: "", youtube: "", image: "", done: false },
-        { title: "Review", theory: "", youtube: "", image: "", done: false },
+        { title: "Exercises", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Review", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
     {
       title: "Projects & Applications",
       subtopics: [
-        { title: "Hands-on Project", theory: "", youtube: "", image: "", done: false },
-        { title: "Case Studies", theory: "", youtube: "", image: "", done: false },
+        { title: "Hands-on Project", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Case Studies", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
     {
       title: "Advanced Techniques",
       subtopics: [
-        { title: "Expert Methods", theory: "", youtube: "", image: "", done: false },
-        { title: "Optimization", theory: "", youtube: "", image: "", done: false },
+        { title: "Expert Methods", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Optimization", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
     {
       title: "Special Topics",
       subtopics: [
-        { title: "Specialized Areas", theory: "", youtube: "", image: "", done: false },
-        { title: "Current Trends", theory: "", youtube: "", image: "", done: false },
+        { title: "Specialized Areas", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
+        { title: "Current Trends", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false },
       ],
     },
   ];
@@ -622,7 +624,7 @@ ${context}
 
 Each topic must have:
 - title (string)
-- subtopics (array of 2-4 items, each with: title, theory:"", youtube:"", image:"", done:false)
+- subtopics (array of 2-4 items, each with: title, theory:"", youtube:"", image:"", done:false, quizRequired:true, quizGenerated:false)
 - order (starting at ${startOrder})
 - learning_objectives (array of 2-3 strings)
 
@@ -633,7 +635,7 @@ Response format:
   "topics": [
     {
       "title": "Topic Title",
-      "subtopics": [{ "title": "...", "theory": "", "youtube": "", "image": "", "done": false }],
+      "subtopics": [{ "title": "...", "theory": "", "youtube": "", "image": "", "done": false, "quizRequired": true, "quizGenerated": false }],
       "order": ${startOrder},
       "learning_objectives": ["..."]
     }
@@ -679,7 +681,7 @@ function parseTopicsFromResponse(
               done: false,
             }),
           )
-        : [{ title: "Introduction", theory: "", youtube: "", image: "", done: false }];
+        : [{ title: "Introduction", theory: "", youtube: "", image: "", done: false, quizRequired: true, quizGenerated: false }];
 
       topics.push({
         title: topic.title,

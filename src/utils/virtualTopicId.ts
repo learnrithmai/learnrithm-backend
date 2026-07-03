@@ -19,13 +19,30 @@
  * @param moduleIndex - Zero-based module index
  * @param lessonIndex - Zero-based lesson index within module
  * @returns Virtual topic ID string
+ * @throws Error if inputs are invalid
  */
 export function generateVirtualTopicId(
   courseId: string,
   moduleIndex: number,
   lessonIndex: number
 ): string {
-  return `${courseId}-${moduleIndex}-${lessonIndex}`;
+  // Input validation
+  if (!courseId || typeof courseId !== 'string' || courseId.trim() === '') {
+    throw new Error('Course ID must be a non-empty string');
+  }
+
+  if (typeof moduleIndex !== 'number' || moduleIndex < 0) {
+    throw new Error('Module index must be a non-negative number');
+  }
+
+  if (typeof lessonIndex !== 'number' || lessonIndex < 0) {
+    throw new Error('Lesson index must be a non-negative number');
+  }
+
+  // Sanitize course ID (remove potentially problematic characters)
+  const sanitizedCourseId = courseId.trim();
+
+  return `${sanitizedCourseId}-${moduleIndex}-${lessonIndex}`;
 }
 
 /**
@@ -38,7 +55,13 @@ export function parseVirtualTopicId(virtualTopicId: string): {
   moduleIndex: number;
   lessonIndex: number;
 } | null {
+  // Input validation
+  if (!virtualTopicId || typeof virtualTopicId !== 'string' || virtualTopicId.trim() === '') {
+    return null;
+  }
+
   // Match pattern: courseId-moduleIndex-lessonIndex
+  // The greedy (.+) ensures we capture course IDs with hyphens correctly
   const match = virtualTopicId.match(/^(.+)-(\d+)-(\d+)$/);
 
   if (!match) {
@@ -47,10 +70,23 @@ export function parseVirtualTopicId(virtualTopicId: string): {
 
   const [, courseId, moduleIndexStr, lessonIndexStr] = match;
 
+  const moduleIndex = parseInt(moduleIndexStr, 10);
+  const lessonIndex = parseInt(lessonIndexStr, 10);
+
+  // Additional validation: indices must be non-negative
+  if (moduleIndex < 0 || lessonIndex < 0) {
+    return null;
+  }
+
+  // Additional validation: course ID must not be empty
+  if (!courseId || courseId.trim() === '') {
+    return null;
+  }
+
   return {
     courseId,
-    moduleIndex: parseInt(moduleIndexStr, 10),
-    lessonIndex: parseInt(lessonIndexStr, 10)
+    moduleIndex,
+    lessonIndex
   };
 }
 
