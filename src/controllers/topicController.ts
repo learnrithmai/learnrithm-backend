@@ -11,10 +11,10 @@ import {
 import logger from '@/utils/chalkLogger';
 
 /**
- * Compute topics from Course.content JSON
- * This function parses Course.content and generates topic objects with progress tracking
+ * Compute topics from Course.content JSON (SIMPLIFIED)
+ * This function parses Course.content and generates simple topic objects
  * @param courseId - Course ID
- * @param userId - Optional user ID for progress tracking
+ * @param userId - Optional user ID (not used in simplified version)
  * @returns Array of computed topic objects
  */
 const getComputedCourseTopics = async (courseId: string, userId?: string) => {
@@ -40,66 +40,27 @@ const getComputedCourseTopics = async (courseId: string, userId?: string) => {
     throw new Error('Course content is malformed. Please contact support.');
   }
 
-  if (!courseContent?.topics || courseContent.topics.length === 0) {
+  if (!courseContent?.topics || !Array.isArray(courseContent.topics)) {
     throw new Error('No topics found in course content');
   }
 
-  // Compute topics with progress tracking
+  // Simple topic computation
   const computedTopics = [];
-  const progressMap = new Map<string, any>();
 
-  // Fetch progress once for all topics if userId provided
-  if (userId) {
-    try {
-      const progress = await prisma.topicProgress.findUnique({
-        where: {
-          userId_courseIdentifier: {
-            userId,
-            courseIdentifier: courseId
-          }
-        }
-      });
-
-      if (progress?.currentTopicIndices) {
-        const [currentModule, currentLesson] = progress.currentTopicIndices.split('-').map(Number);
-        progressMap.set('current', { moduleIndex: currentModule, lessonIndex: currentLesson });
-      }
-
-      if (progress?.lastCompletedIndices) {
-        const [completedModule, completedLesson] = progress.lastCompletedIndices.split('-').map(Number);
-        progressMap.set('lastCompleted', { moduleIndex: completedModule, lessonIndex: completedLesson });
-      }
-    } catch (progressError) {
-      logger.warn('[ComputedTopics] Progress tracking error:', progressError);
-      // Continue without progress data
-    }
-  }
-
-  // Generate virtual topic IDs from course content
   for (let moduleIndex = 0; moduleIndex < courseContent.topics.length; moduleIndex++) {
     const module = courseContent.topics[moduleIndex];
-    if (!module.subtopics) continue;
+
+    if (!module.subtopics || !Array.isArray(module.subtopics)) {
+      continue;
+    }
 
     for (let lessonIndex = 0; lessonIndex < module.subtopics.length; lessonIndex++) {
       const lesson = module.subtopics[lessonIndex];
 
-      // Generate stable virtual topic ID
+      // Simple virtual topic ID
       const virtualTopicId = `${courseId}-${moduleIndex}-${lessonIndex}`;
 
-      // Determine lesson completion status
-      let lessonCompleted = false;
-      let quizStatus = 'NOT_STARTED';
-      let quizScore = null;
-
-      const currentProgress = progressMap.get('current');
-      const lastCompleted = progressMap.get('lastCompleted');
-
-      // Check if lesson is completed
-      if (lastCompleted) {
-        lessonCompleted = lastCompleted.moduleIndex > moduleIndex ||
-                         (lastCompleted.moduleIndex === moduleIndex && lastCompleted.lessonIndex >= lessonIndex);
-      }
-
+      // Simple topic object
       computedTopics.push({
         id: virtualTopicId,
         courseId,
@@ -110,15 +71,14 @@ const getComputedCourseTopics = async (courseId: string, userId?: string) => {
         moduleIndex,
         lessonIndex,
         order: moduleIndex * 100 + lessonIndex,
-        lessonCompleted,
-        quizStatus,
-        quizScore,
-        quizGenerated: lesson.quizGenerated || false,
-        quizRequired: lesson.quizRequired !== false,
-        done: lesson.done || false,
-        isComputed: true // Flag for debugging
+        lessonCompleted: lesson.done || false,
+        isComputed: true
       });
     }
+  }
+
+  if (computedTopics.length === 0) {
+    throw new Error('Failed to compute any topics from course content');
   }
 
   return computedTopics;
@@ -130,10 +90,10 @@ const getComputedCourseTopics = async (courseId: string, userId?: string) => {
  * Enhanced: Uses computed topics from Course.content with fallback to database topics
  */
 export const getCourseTopicsHandler = asyncWrapper(async (req: Request, res: Response) => {
-  const { courseId } = req.params;
+  const { identifier } = req.params;
   const user = req.user as { id: string; email: string };
 
-  if (!courseId) {
+  if (!identifier) {
     return res.status(400).json({ success: false, message: 'courseId is required' });
   }
 
@@ -143,26 +103,26 @@ export const getCourseTopicsHandler = asyncWrapper(async (req: Request, res: Res
 
     // Try computed topics first
     try {
-      topics = await getComputedCourseTopics(courseId, user?.id);
+      topics = await getComputedCourseTopics(identifier, user?.id);
       source = 'computed';
-      logger.info(`[Topics] Successfully loaded ${topics.length} computed topics for course ${courseId}`);
+      logger.info(`[Topics] Successfully loaded ${topics.length} computed topics for course ${identifier}`);
     } catch (computedError) {
       logger.warn(`[Topics] Computed topics failed, falling back to database:`, computedError);
 
       // Fallback to database topics
       try {
-        topics = await getCourseTopics(courseId, user?.id);
+        topics = await getCourseTopics(identifier, user?.id);
         source = 'database';
-        logger.info(`[Topics] Successfully loaded ${topics.length} database topics for course ${courseId}`);
+        logger.info(`[Topics] Successfully loaded ${topics.length} database topics for course ${identifier}`);
       } catch (dbError) {
-        logger.error(`[Topics] Both computed and database topics failed for course ${courseId}:`, dbError);
+        logger.error(`[Topics] Both computed and database topics failed for course ${identifier}:`, dbError);
 
         // Return a more helpful error message
         return res.status(404).json({
           success: false,
           message: 'No topics found for this course. The course content may still be generating.',
           retryable: true,
-          courseId: courseId
+          courseId: identifier
         });
       }
     }

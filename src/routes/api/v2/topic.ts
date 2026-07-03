@@ -16,9 +16,9 @@ import {
   getCourseTopicsHandler,
   getTopicHandler,
   completeTopicHandler,
-  getNextStepHandler,
-  getTopicsByModuleHandler,
-} from '@/controllers/topicController';
+  getNextTopicHandler,
+  getModulesHandler,
+} from '@/controllers/topicControllerSimple';
 
 const router = Router();
 
@@ -37,7 +37,7 @@ router.get('/course/:courseId/topics', frontendSessionAuth, asyncWrapper(getCour
  * GET /api/v2/course/:courseId/topics/by-module
  * Get topics grouped by module
  */
-router.get('/course/:courseId/topics/by-module', frontendSessionAuth, asyncWrapper(getTopicsByModuleHandler));
+router.get('/course/:courseId/topics/by-module', frontendSessionAuth, asyncWrapper(getModulesHandler));
 
 /**
  * GET /api/v2/topic/:topicId
@@ -53,8 +53,8 @@ router.post('/topic/:topicId/complete', frontendSessionAuth, asyncWrapper(comple
 
 /**
  * GET /api/v2/topic/:topicId/next-step
- * Get the next topic or quiz after completing current topic
+ * Get the next topic after completing current topic
  */
-router.get('/topic/:topicId/next-step', frontendSessionAuth, asyncWrapper(getNextStepHandler));
+router.get('/topic/:topicId/next-step', frontendSessionAuth, asyncWrapper(getNextTopicHandler));
 
 export default router;

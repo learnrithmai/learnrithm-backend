@@ -78,7 +78,6 @@ export async function createTopicsForCourse(
     // Batch create all topics
     const createdTopics = await prisma.topic.createMany({
       data: topicsToCreate,
-      skipDuplicates: true,
     });
 
     console.log(`[TopicCreation] Created ${createdTopics.count} topics for course ${courseId}`);
@@ -120,8 +119,36 @@ export async function safeCreateTopics(
   const createdTopics: any[] = [];
 
   try {
+    // Input validation
+    if (!courseId || typeof courseId !== 'string' || courseId.trim() === '') {
+      throw new Error('Invalid course ID');
+    }
+
+    if (!courseContent || typeof courseContent !== 'string' || courseContent.trim() === '') {
+      return {
+        total: 0,
+        created: 0,
+        failed: 0,
+        success: false,
+        errors: ['Invalid course content'],
+        topics: []
+      };
+    }
+
     // Parse the course content JSON
-    const content: CourseContent = JSON.parse(courseContent);
+    let content: CourseContent;
+    try {
+      content = JSON.parse(courseContent);
+    } catch (parseError) {
+      return {
+        total: 0,
+        created: 0,
+        failed: 0,
+        success: false,
+        errors: [`Failed to parse course content: ${parseError instanceof Error ? parseError.message : 'Invalid JSON'}`],
+        topics: []
+      };
+    }
 
     if (!content.sections || !Array.isArray(content.sections)) {
       console.warn('[SafeTopicCreation] No sections found in course content');
@@ -133,12 +160,29 @@ export async function safeCreateTopics(
     // Iterate through sections (modules) and subtopics (lessons)
     for (let moduleIndex = 0; moduleIndex < content.sections.length; moduleIndex++) {
       const section = content.sections[moduleIndex];
+
+      // Validate section structure
+      if (!section || typeof section !== 'object') {
+        console.warn(`[SafeTopicCreation] Skipping invalid section at index ${moduleIndex}`);
+        continue;
+      }
+
       if (!section.subtopics || !Array.isArray(section.subtopics)) {
+        console.warn(`[SafeTopicCreation] Section ${moduleIndex} has no subtopics array`);
         continue;
       }
 
       for (let lessonIndex = 0; lessonIndex < section.subtopics.length; lessonIndex++) {
         const subtopic = section.subtopics[lessonIndex];
+
+        // Validate subtopic structure
+        if (!subtopic || typeof subtopic !== 'object') {
+          console.warn(`[SafeTopicCreation] Skipping invalid subtopic at ${moduleIndex}-${lessonIndex}`);
+          topicsFailed++;
+          errors.push(`Invalid subtopic structure at ${moduleIndex}-${lessonIndex}`);
+          continue;
+        }
+
         totalTopics++;
 
         try {
