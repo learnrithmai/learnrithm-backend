@@ -37,24 +37,45 @@ router.get("/debug/submissions", async (req, res) => {
   }
 
   try {
+    // Get submissions and their grades
     const submissions = await prisma.assignmentSubmission.findMany({
       where: { userId: user.id },
-      include: {
-        grade: true
-      } as any,
       orderBy: { submittedAt: 'desc' as any }
     } as any);
 
+    // Get grades for submissions
+    const submissionIds = submissions.map(s => s.id);
+    const grades = submissionIds.length > 0
+      ? await prisma.assignmentGrade.findMany({
+          where: { submissionId: { in: submissionIds } },
+        } as any)
+      : [];
+
+    // Map grades to submissions
+    const submissionsWithGrades = submissions.map(submission => ({
+      ...submission,
+      grade: grades.find(g => g.submissionId === submission.id) || null
+    }));
+
+    // Get assignments
     const assignments = await prisma.assignment.findMany({
       where: { userId: user.id },
-      include: {
-        submission: {
-          include: { grade: true }
-        } as any,
-        grade: true
-      } as any,
       orderBy: { dueDate: 'desc' as any }
     } as any);
+
+    // Map submissions to assignments
+    const assignmentsWithRelations = assignments.map(assignment => {
+      const submission = submissionsWithGrades.find(s => s.assignmentId === assignment.id);
+      return {
+        id: assignment.id,
+        title: assignment.title,
+        status: assignment.status,
+        hasSubmission: !!submission,
+        submissionId: submission?.id,
+        submissionStatus: submission?.status,
+        gradeScore: submission?.grade?.score
+      };
+    });
 
     res.json({
       success: true,
@@ -62,16 +83,8 @@ router.get("/debug/submissions", async (req, res) => {
         userEmail: user.email,
         totalAssignments: assignments.length,
         totalSubmissions: submissions.length,
-        assignments: assignments.map(a => ({
-          id: a.id,
-          title: a.title,
-          status: a.status,
-          hasSubmission: !!a.submission,
-          submissionId: a.submission?.id,
-          submissionStatus: a.submission?.status,
-          gradeScore: a.submission?.grade?.score
-        })),
-        submissions: submissions.map(s => ({
+        assignments: assignmentsWithRelations,
+        submissions: submissionsWithGrades.map(s => ({
           id: s.id,
           assignmentId: s.assignmentId,
           status: s.status,

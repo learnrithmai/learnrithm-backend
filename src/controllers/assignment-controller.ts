@@ -42,19 +42,51 @@ const GetAssignmentSchema = z.object({
 export const listAssignments = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string; name?: string };
 
-  const assignments = await prisma.assignment.findMany({
-    where: { userId: user.id },
-    orderBy: { dueDate: 'desc' },
-    include: {
-      submission: {
-        include: {
-          grade: true
-        }
-      } as any
-    } as any
-  });
+  try {
+    const assignments = await prisma.assignment.findMany({
+      where: { userId: user.id },
+      orderBy: { dueDate: 'desc' },
+    });
 
-  res.json({ success: true, assignments });
+    // Manually fetch submissions and grades since schema lacks relationships
+    const assignmentIds = assignments.map(a => a.id);
+    const submissions = assignmentIds.length > 0
+      ? await prisma.assignmentSubmission.findMany({
+          where: { assignmentId: { in: assignmentIds } },
+        } as any)
+      : [];
+
+    const gradeIds = submissions.map(s => s.id).filter(Boolean);
+    const grades = gradeIds.length > 0
+      ? await prisma.assignmentGrade.findMany({
+          where: { submissionId: { in: gradeIds } },
+        } as any)
+      : [];
+
+    // Map submissions and grades to assignments
+    const assignmentsWithRelations = assignments.map(assignment => {
+      const submission = submissions.find(s => s.assignmentId === assignment.id);
+      const grade = submission ? grades.find(g => g.submissionId === submission.id) : null;
+
+      return {
+        ...assignment,
+        submission: submission ? {
+          ...submission,
+          grade
+        } : null,
+        grade
+      };
+    });
+
+    res.json({ success: true, assignments: assignmentsWithRelations });
+  } catch (error) {
+    console.error('Error in listAssignments:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load assignments',
+      error: error instanceof Error ? error.message : String(error)
+    });
+  }
 };
 
 /**
@@ -64,28 +96,51 @@ export const getAssignment = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
   const { id } = req.params;
 
-  const assignment = await prisma.assignment.findUnique({
-    where: { id },
-    include: {
-      submission: {
-        include: {
-          grade: true
-        }
-      } as any
-    } as any
-  });
+  try {
+    const assignment = await prisma.assignment.findUnique({
+      where: { id },
+    });
 
-  if (!assignment) {
-    res.status(404).json({ success: false, message: "Assignment not found" });
-    return;
+    if (!assignment) {
+      res.status(404).json({ success: false, message: "Assignment not found" });
+      return;
+    }
+
+    if (assignment.userId !== user.id) {
+      res.status(403).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    // Manually fetch submission and grade
+    const submission = await prisma.assignmentSubmission.findUnique({
+      where: { assignmentId: id }
+    } as any);
+
+    let grade = null;
+    if (submission) {
+      grade = await prisma.assignmentGrade.findUnique({
+        where: { submissionId: submission.id }
+      } as any);
+    }
+
+    const assignmentWithRelations = {
+      ...assignment,
+      submission: submission ? {
+        ...submission,
+        grade
+      } : null,
+      grade
+    };
+
+    res.json({ success: true, assignment: assignmentWithRelations });
+  } catch (error) {
+    console.error('Error in getAssignment:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load assignment',
+      error: error instanceof Error ? error.message : String(error)
+    });
   }
-
-  if (assignment.userId !== user.id) {
-    res.status(403).json({ success: false, message: "Unauthorized" });
-    return;
-  }
-
-  res.json({ success: true, assignment });
 };
 
 /**
@@ -218,38 +273,64 @@ export const getAssignmentResults = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
   const { id } = req.params;
 
-  const assignment = await prisma.assignment.findUnique({
-    where: { id },
-    include: {
+  try {
+    const assignment = await prisma.assignment.findUnique({
+      where: { id },
+    });
+
+    if (!assignment) {
+      res.status(404).json({ success: false, message: "Assignment not found" });
+      return;
+    }
+
+    if (assignment.userId !== user.id) {
+      res.status(403).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    // Manually fetch submission and grade
+    const submission = await prisma.assignmentSubmission.findUnique({
+      where: { assignmentId: id }
+    } as any);
+
+    if (!submission) {
+      res.status(400).json({ success: false, message: "Assignment not submitted yet" });
+      return;
+    }
+
+    const grade = await prisma.assignmentGrade.findUnique({
+      where: { submissionId: submission.id }
+    } as any);
+
+    if (!grade) {
+      res.status(400).json({ success: false, message: "Assignment not graded yet" });
+      return;
+    }
+
+    const assignmentWithRelations = {
+      ...assignment,
       submission: {
-        include: {
-          grade: true
-        }
-      } as any
-    } as any
-  });
+        ...submission,
+        grade
+      },
+      grade
+    };
 
-  if (!assignment) {
-    res.status(404).json({ success: false, message: "Assignment not found" });
-    return;
+    res.json({
+      success: true,
+      assignment: assignmentWithRelations,
+      submission: {
+        ...submission,
+        grade
+      },
+      grade
+    });
+  } catch (error) {
+    console.error('Error in getAssignmentResults:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load assignment results',
+      error: error instanceof Error ? error.message : String(error)
+    });
   }
-
-  if (assignment.userId !== user.id) {
-    res.status(403).json({ success: false, message: "Unauthorized" });
-    return;
-  }
-
-  const assignmentWithSubmission = assignment as any;
-
-  if (!assignmentWithSubmission.submission || !assignmentWithSubmission.submission.grade) {
-    res.status(400).json({ success: false, message: "Assignment not graded yet" });
-    return;
-  }
-
-  res.json({
-    success: true,
-    assignment: assignmentWithSubmission,
-    submission: assignmentWithSubmission.submission,
-    grade: assignmentWithSubmission.submission.grade
-  });
 };
