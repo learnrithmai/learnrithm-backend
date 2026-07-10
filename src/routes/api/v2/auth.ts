@@ -17,7 +17,7 @@ import {
   validateReferralPost,
   checkAuthMethod,
 } from "@/controllers/auth-support-controller";
-import { googleNativeAuth, linkGoogleAccount, unlinkGoogleAccount } from "@controllers/googleAuthController";
+import { googleNativeAuth, linkGoogleAccount, unlinkGoogleAccount, googleServerAuthCodeAuth } from "@controllers/googleAuthController";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import {
   registerUserSchema,
@@ -26,6 +26,7 @@ import {
   resetPasswordSchema,
   verifyEmailSchema,
   googleNativeAuthSchema,
+  googleServerAuthCodeSchema,
   linkGoogleAccountSchema,
   unlinkGoogleAccountSchema,
 } from "@/validations/authSchema";
@@ -112,6 +113,34 @@ router.post("/check-auth-method", asyncWrapper(checkAuthMethod));
  *         description: Account linking required
  */
 router.post("/google-native", validate(googleNativeAuthSchema), asyncWrapper(googleNativeAuth));
+
+/**
+ * @swagger
+ * /auth/google-server-code:
+ *   post:
+ *     summary: Sign in with Google using server authorization code
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - code
+ *             properties:
+ *               code:
+ *                 type: string
+ *                 description: Server authorization code from Google Sign-In SDK
+ *     responses:
+ *       200:
+ *         description: User signed in successfully
+ *       401:
+ *         description: Invalid authorization code
+ *       409:
+ *         description: Account linking required
+ */
+router.post("/google-server-code", validate(googleServerAuthCodeSchema), asyncWrapper(googleServerAuthCodeAuth));
 
 /**
  * @swagger

@@ -136,10 +136,6 @@ export const handleGoogleCallback = asyncWrapper(
       const decodedToken = parseJWT(id_token);
       const { given_name, family_name, picture } = decodedToken;
 
-      // Detect country from IP
-      const detectedCountry = await getUserCountryFromRequest(req);
-      log.info(`[Google OAuth] Country detection result: ${detectedCountry || 'Not detected'}`);
-
       const newUser = await prisma.user.create({
         data: {
           name: given_name && family_name ? `${given_name} ${family_name}` : googleUser.name,
@@ -149,9 +145,25 @@ export const handleGoogleCallback = asyncWrapper(
           method: 'google',
           isVerified: true,
           privacyPolicy: true,
-          ...(detectedCountry && { country: detectedCountry }),
+          createdAt: new Date(),
+          plan: 'free',
+          country: 'Unknown', // Will be updated in background
         },
       });
+
+      // Non-blocking country detection - update user country in background
+      getUserCountryFromRequest(req)
+        .then(detectedCountry => {
+          if (detectedCountry) {
+            log.info(`[Google OAuth] Background country detection: ${detectedCountry}`);
+            // Update user country in background if detected
+            prisma.user.update({
+              where: { id: newUser.id },
+              data: { country: detectedCountry }
+            }).catch(err => log.warn('Failed to update user country:', err.message));
+          }
+        })
+        .catch(err => log.warn('Country detection failed:', err.message));
 
       // Send welcome email
       await createOrUpdateContact({
@@ -754,8 +766,10 @@ export const handleAppleCallback = asyncWrapper(
           method: 'apple',
           isVerified: true, // Apple emails are verified
           privacyPolicy: true,
+          createdAt: new Date(),
           lastLogin: new Date(),
-          // Skip country for now - will be updated in background
+          plan: 'free',
+          country: 'Unknown', // Will be updated in background
         },
       });
 

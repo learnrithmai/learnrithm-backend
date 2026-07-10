@@ -4,6 +4,10 @@ import log from '@/utils/chalkLogger';
 import { verifyAndExtractGoogleToken, GoogleUserInfo } from '@/services/googleTokenVerifier';
 import prisma from '@/config/db/prisma';
 import { generateAuthTokens } from '@/utils/tokenUtils';
+import { exchangeGoogleCodeForTokens, getGoogleUserInfo } from '@/services/googleAuthService';
+import { getUserCountryFromRequest } from '@/utils/locationUtils';
+import { createOrUpdateContact } from '@/services/brevoService';
+import { convertKitService } from '@/services/convertkit.service';
 
 /**
  * Native Google Sign-In authentication
@@ -109,6 +113,20 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
     // Create new user with Google account
     log.info('🆕 Creating new user with Google account');
 
+    // Non-blocking country detection - create user immediately, update country in background
+    getUserCountryFromRequest(req)
+      .then(detectedCountry => {
+        if (detectedCountry) {
+          log.info(`[Google native auth] Background country detection: ${detectedCountry}`);
+          // Update user country in background if detected
+          prisma.user.update({
+            where: { id: newUser.id },
+            data: { country: detectedCountry }
+          }).catch(err => log.warn('Failed to update user country:', err.message));
+        }
+      })
+      .catch(err => log.warn('Country detection failed:', err.message));
+
     const newUser = await prisma.user.create({
       data: {
         email: googleUser.email,
@@ -116,13 +134,33 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
         method: 'google',
         googleId: googleUser.googleId,
         image: googleUser.picture,
-        isVerified: googleUser.emailVerified,
-        country: 'Unknown', // Default country
+        isVerified: true,
+        country: 'Unknown', // Will be updated in background
         lastLogin: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        plan: 'free',
       },
     });
 
     log.info('✅ New user created:', { userId: newUser.id, email: newUser.email });
+
+    // Non-blocking email services - sync contact to Brevo and ConvertKit in background
+    setImmediate(async () => {
+      try {
+        log.info('📧 [Background] Syncing Google user to email providers...');
+        await createOrUpdateContact({
+          email: newUser.email,
+          name: newUser.name,
+          country: newUser.country || undefined,
+          signupMethod: 'google',
+        });
+
+        await convertKitService.addSubscriberToNewsletter(newUser.email, newUser.name);
+        log.info('✅ [Background] Google user synced to email providers');
+      } catch (emailError: any) {
+        log.warn('⚠️ [Background] Email provider sync failed (continuing anyway):', emailError.message);
+      }
+    });
 
     // Generate auth tokens
     const tokens = await generateAuthTokens(newUser);
@@ -329,5 +367,196 @@ export async function unlinkGoogleAccount(req: Request, res: Response): Promise<
   } catch (error) {
     log.error('❌ Unlink Google account error:', error);
     res.status(500).json({ error: 'Failed to unlink Google account' });
+  }
+}
+
+/**
+ * Handle Google Sign-In with server authorization code (mobile apps)
+ * This method exchanges the server auth code for tokens and authenticates the user
+ */
+export async function googleServerAuthCodeAuth(req: Request, res: Response): Promise<void> {
+  try {
+    const { code } = req.body;
+
+    if (!code) {
+      res.status(400).json({ error: 'Google server authorization code is required' });
+      return;
+    }
+
+    log.info('🔵 Google server auth code received, exchanging for tokens...');
+
+    // Exchange the authorization code for access token
+    const tokenResponse = await exchangeGoogleCodeForTokens(code);
+    const accessToken = tokenResponse.access_token;
+
+    if (!accessToken) {
+      log.error('❌ Failed to get access token from authorization code');
+      res.status(401).json({ error: 'Failed to exchange authorization code for access token' });
+      return;
+    }
+
+    // Get user info from Google using the access token
+    const googleUser = await getGoogleUserInfo(accessToken);
+    const googleEmail = googleUser.email?.toLowerCase();
+    const googleName = googleUser.name;
+    const googlePicture = googleUser.picture;
+    const googleVerified = googleUser.verified_email;
+
+    if (!googleEmail || !googleVerified) {
+      log.error('❌ Google email not verified or missing');
+      res.status(400).json({ error: 'Email not verified or missing' });
+      return;
+    }
+
+    log.info('🔵 Google user verified via server auth code:', { email: googleEmail });
+
+    // Check if user exists by email
+    let user = await prisma.user.findUnique({
+      where: { email: googleEmail },
+    });
+
+    if (user) {
+      // Existing user found
+      log.info('✅ Existing user found:', { userId: user.id, email: user.email, method: user.method });
+
+      // Check if user account is disabled/archived
+      if (user.archived) {
+        log.warn('⚠️ Google server auth: Account disabled for', googleEmail);
+        res.status(403).json({
+          error: 'Account disabled. Please contact support@learnrithm.com',
+          requiresAccountLinking: false,
+          existingEmail: 'support@learnrithm.com'
+        });
+        return;
+      }
+
+      if (user.method === 'google') {
+        // Existing Google user - sign them in and update lastLogin
+        log.info('✅ Signing in existing Google user');
+        user = await prisma.user.update({
+          where: { email: googleEmail },
+          data: {
+            lastLogin: new Date().toISOString(),
+            image: googlePicture || user.image,
+          }
+        });
+      } else if (user.method === 'normal') {
+        // User signed up with email/password - they need to link Google account
+        log.info('🔗 Email user needs to link Google account');
+        res.status(409).json({
+          error: 'Account with this email already exists. Please link your Google account in settings.',
+          requiresAccountLinking: true,
+          existingEmail: googleEmail
+        });
+        return;
+      } else {
+        // User used another OAuth provider (Apple, etc.) - auto-link Google account
+        log.info('🔗 Auto-linking Google account to existing', user.method, 'user');
+        user = await prisma.user.update({
+          where: { email: googleEmail },
+          data: {
+            method: 'google',
+            image: googlePicture || user.image,
+            lastLogin: new Date().toISOString(),
+          }
+        });
+        log.info('✅ Google account auto-linked successfully to existing', user.method, 'user');
+      }
+    } else {
+      // Create new user with Google
+      log.info('🆕 Creating new user with Google (server auth code)');
+
+      // Non-blocking country detection - create user immediately, update country in background
+      getUserCountryFromRequest(req)
+        .then(detectedCountry => {
+          if (detectedCountry) {
+            log.info(`[Google server auth code] Background country detection: ${detectedCountry}`);
+            // Update user country in background if detected
+            prisma.user.update({
+              where: { id: newUser.id },
+              data: { country: detectedCountry }
+            }).catch(err => log.warn('Failed to update user country:', err.message));
+          }
+        })
+        .catch(err => log.warn('Country detection failed:', err.message));
+
+      const newUser = await prisma.user.create({
+        data: {
+          email: googleEmail,
+          name: googleName,
+          image: googlePicture,
+          method: 'google',
+          isVerified: true,
+          privacyPolicy: false,
+          password: null,
+          plan: 'free',
+          lastLogin: new Date().toISOString(),
+          country: 'Unknown', // Will be updated in background
+          createdAt: new Date().toISOString(),
+        },
+      });
+
+      user = newUser;
+      log.info('✅ New user created:', { userId: user.id, email: user.email });
+
+      // Non-blocking email services - sync contact to Brevo and ConvertKit in background
+      setImmediate(async () => {
+        try {
+          log.info('📧 [Background] Syncing Google user to email providers...');
+          await createOrUpdateContact({
+            email: user.email,
+            name: user.name,
+            country: user.country || undefined,
+            signupMethod: 'google',
+          });
+
+          await convertKitService.addSubscriberToNewsletter(user.email, user.name);
+          log.info('✅ [Background] Google user synced to email providers');
+        } catch (emailError: any) {
+          log.warn('⚠️ [Background] Email provider sync failed (continuing anyway):', emailError.message);
+        }
+      });
+    }
+
+    // Generate auth tokens
+    const tokens = await generateAuthTokens(user);
+
+    res.status(200).json({
+      success: 'Google Sign-In successful',
+      userData: { user, tokens },
+    });
+
+    log.info('✅ Google server auth code authentication successful for', googleEmail);
+
+  } catch (error) {
+    // Enhanced error logging
+    if (error instanceof Error) {
+      log.error('❌ Google server auth code error:', {
+        message: error.message,
+        stack: error.stack,
+        name: error.name,
+      });
+
+      if (error.message.includes('Failed to exchange Google code')) {
+        res.status(401).json({ error: 'Failed to exchange authorization code. Please try again.' });
+        return;
+      }
+      if (error.message.includes('Failed to get Google user info')) {
+        res.status(401).json({ error: 'Failed to get user information from Google. Please try again.' });
+        return;
+      }
+      if (error.message.includes('Google OAuth credentials not configured')) {
+        res.status(500).json({ error: 'Google authentication not properly configured' });
+        return;
+      }
+
+      res.status(500).json({
+        error: 'Google Sign-In failed',
+        details: error.message,
+      });
+    } else {
+      log.error('❌ Unknown Google server auth code error:', error);
+      res.status(500).json({ error: 'Google Sign-In failed' });
+    }
   }
 }

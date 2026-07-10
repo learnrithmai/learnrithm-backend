@@ -601,15 +601,15 @@ type UserPreviousData {
 }
 
 type UserPreviousDataCompleteUserData {
-  birthDate       String
-  country         String
-  createdAt       String
+  birthDate       String?
+  country         String?
+  createdAt       String?
   email           String
   /// Could not determine type: the field only had null or empty values in the sample set.
   facebook        Json?
   /// Could not determine type: the field only had null or empty values in the sample set.
   howDidYouFindUs Json?
-  image           String
+  image           String?
   /// Could not determine type: the field only had null or empty values in the sample set.
   instagram       Json?
   isVerified      Boolean
