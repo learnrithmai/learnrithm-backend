@@ -105,61 +105,64 @@ export const registerUser = asyncWrapper(
         hashedPassword = await bcrypt.hash(password, 10);
       }
 
-      const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const result = await prisma.$transaction(
+        async (tx: Prisma.TransactionClient) => {
 
-        const userData = {
-          email: normalizedEmail,
-          image,
-          method: method as AuthType,
-          password: method === "normal" ? hashedPassword : null,
-          name,
-          country: country,
-          lastLogin: new Date(),
-          plan: "free" as const,
-          language: "english",
-          // Schema validation will already handle null/empty values with default
-          howDidYouFindUs: howDidYouFindUs || "Not specified",
-          whoAreYou: whoAreYou,
-          age: age,
-          birthDate: birthday ? new Date(birthday) : new Date(),
-          parentsEmail: parentsEmail,
-        };
+          const userData = {
+            email: normalizedEmail,
+            image,
+            method: method as AuthType,
+            password: method === "normal" ? hashedPassword : null,
+            name,
+            country: country,
+            lastLogin: new Date(),
+            createdAt: new Date(),
+            isVerified: false, // New users need email verification
+            plan: "free" as const,
+            language: "english",
+            // Schema validation will already handle null/empty values with default
+            howDidYouFindUs: howDidYouFindUs || "Not specified",
+            whoAreYou: whoAreYou,
+            age: age,
+            birthDate: birthday ? new Date(birthday) : new Date(),
+            parentsEmail: parentsEmail,
+          };
 
-        const createdUser = await tx.user.create({
-          data: userData,
-        });
-
-        // Handle referral code
-        if (referralCode) {
-          const referrer = await tx.referralCode.findUnique({
-            where: { code: referralCode },
+          const createdUser = await tx.user.create({
+            data: userData,
           });
 
-          if (referrer) {
-            await tx.userReferred.create({
-              data: {
-                userId: createdUser.id,
-                email: normalizedEmail,
-                partnerId: referrer.partnerId,
-                partnerEmail: referrer.partnerEmail,
-                refCodeUsed: referralCode,
-                referringType: "sign",
-                referringSource,
-                date: new Date(),
-              },
+          // Handle referral code
+          if (referralCode) {
+            const referrer = await tx.referralCode.findUnique({
+              where: { code: referralCode },
             });
+
+            if (referrer) {
+              await tx.userReferred.create({
+                data: {
+                  userId: createdUser.id,
+                  email: normalizedEmail,
+                  partnerId: referrer.partnerId,
+                  partnerEmail: referrer.partnerEmail,
+                  refCodeUsed: referralCode,
+                  referringType: "sign",
+                  referringSource,
+                  date: new Date(),
+                },
+              });
+            }
           }
+
+          // Skip the lastLogin update in transaction - it's not critical and can be done async
+          const tokens = await generateAuthTokens(toUserInterface(createdUser));
+          return { createdUser, tokens };
+        },
+        {
+          maxWait: 10000, // Increase timeout to 10 seconds
+          timeout: 15000, // Increase transaction timeout to 15 seconds
         }
-
-        // Update the lastLogin timestamp
-        await tx.user.update({
-          where: { id: createdUser.id },
-          data: { lastLogin: new Date() }
-        });
-
-        const tokens = await generateAuthTokens(toUserInterface(createdUser));
-        return { createdUser, tokens };
-      });
+      );
 
       const { createdUser, tokens } = result;
 
@@ -181,6 +184,18 @@ export const registerUser = asyncWrapper(
       res.status(201).json({
         success: `User ${createdUser.email} created and logged in successfully!`,
         userData: clientUser,
+      });
+
+      // AFTER the transaction completes, update lastLogin timestamp asynchronously
+      setImmediate(async () => {
+        try {
+          await prisma.user.update({
+            where: { id: createdUser.id },
+            data: { lastLogin: new Date() }
+          });
+        } catch (updateError) {
+          console.warn('Failed to update lastLogin timestamp:', updateError);
+        }
       });
 
       // AFTER the transaction completes, handle the email sending asynchronously

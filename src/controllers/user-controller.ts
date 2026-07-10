@@ -427,17 +427,17 @@ export const DeleteUserInfo = asyncWrapper(
               name: user.name,
               method: user.method,
               isVerified: user.isVerified,
-              createdAt: user.createdAt,
-              country: user.country,
-              phoneNumber: user.phoneNumber,
-              birthDate: user.birthDate,
-              image: user.image,
-              linkedin: user.linkedin,
-              instagram: user.instagram,
-              facebook: user.facebook,
-              x: user.x,
-              howDidYouFindUs: user.howDidYouFindUs,
-              whoAreYou: user.whoAreYou,
+              createdAt: user.createdAt ?? undefined,
+              country: user.country ?? undefined,
+              phoneNumber: user.phoneNumber ?? undefined,
+              birthDate: user.birthDate ?? undefined,
+              image: user.image ?? undefined,
+              linkedin: user.linkedin ?? undefined,
+              instagram: user.instagram ?? undefined,
+              facebook: user.facebook ?? undefined,
+              x: user.x ?? undefined,
+              howDidYouFindUs: user.howDidYouFindUs ?? undefined,
+              whoAreYou: user.whoAreYou ?? undefined,
             },
           };
 
@@ -451,6 +451,7 @@ export const DeleteUserInfo = asyncWrapper(
               previousData: deletionRecord,
               password: null,
               isVerified: false,
+              birthDate: user.birthDate ?? null, // Preserve existing birthDate or set to null
               // Keep the same email - authorization check will prevent login
             }
           });

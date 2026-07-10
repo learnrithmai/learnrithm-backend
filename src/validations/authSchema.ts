@@ -169,6 +169,14 @@ export const googleNativeAuthSchema = {
 
 export type GoogleNativeAuthBody = z.infer<typeof googleNativeAuthSchema.body>;
 
+export const googleServerAuthCodeSchema = {
+  body: z.object({
+    code: z.string().min(1, { message: "Google server auth code is required" }),
+  }),
+};
+
+export type GoogleServerAuthCodeBody = z.infer<typeof googleServerAuthCodeSchema.body>;
+
 export const linkGoogleAccountSchema = {
   body: z.object({
     idToken: z.string().min(1, { message: "Google ID token is required" }),
