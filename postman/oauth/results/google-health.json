@@ -1,0 +1,1 @@
+{"status":"missing_configuration","configuration":{"clientId":{"present":true,"value":"29047965..."},"redirectUri":{"present":true,"value":"https://app.learnrithm.com/api/auth/google/callback","isValid":true}},"environmentVariables":{"GOOGLE_CLIENT_ID":false,"GOOGLE_CLIENT_SECRET":false,"GOOGLE_REDIRECT_URI":false},"timestamp":"2026-06-02T23:42:20.965Z"}
