@@ -23,8 +23,10 @@
  *  POST   /quiz/generate-progressive-course   — fire-and-forget progressive course
  *  GET    /quiz/recommendation/:quizResultId  — get recommendation by quiz result
  *  GET    /quiz/recommendation/by-topic/:topic — get recommendation by topic
+ *
+ * Onboarding (Phase 1, RC-1):
+ *  GET    /quiz/onboarding-sample             — PUBLIC curated sample question
  */
-
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
@@ -50,8 +52,19 @@ import {
 } from "@/controllers/quiz-result-controller";
 import { uploadAndExtract } from "@/controllers/upload-controller";
 import { generateQuiz } from "@/controllers/quizGenerationController";
+import { getOnboardingSample } from "@/controllers/onboardingSampleController";
+import { onboardingSampleRateLimiter } from "@/middleware/rateLimiter/onboardingRateLimiter";
 
 const router = Router();
+
+// ─── Public onboarding route (NO auth) ────────────────────────
+// Serves one curated, non-secret sample question for pre-signup onboarding.
+// Light IP-based rate limit only (audit B-8 — anonymous abuse surface).
+router.get(
+  "/onboarding-sample",
+  onboardingSampleRateLimiter,
+  asyncWrapper(getOnboardingSample),
+);
 
 // ─── Protected routes (require auth) ───────────────────────────
 router.get("/sessions", frontendSessionAuth, asyncWrapper(listSessions));
