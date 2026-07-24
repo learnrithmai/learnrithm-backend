@@ -2,6 +2,7 @@
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { notifyWelcomePro } from '@/services/oneSignalService';
+import { applyUserEntitlement } from '../utils/paymentUtils';
 
 interface PolarWebhookEvent {
     type: string;
@@ -114,9 +115,13 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
     // Update user plan based on recurring interval
     const recurringInterval = data.recurring_interval || subscriptionData?.id ? 'year' : 'month'; // Default based on payload pattern
     const planType = getPlanType(productName, recurringInterval);
-    await prisma.user.update({
-        where: { id: user.id },
-        data: { plan: planType }
+    await applyUserEntitlement(user.id, {
+        isPro: true,
+        plan: planType,
+        status: 'active',
+        productId: data.product?.id ?? null,
+        expiresAt: data.current_period_end ? new Date(data.current_period_end) : null,
+        purchasedAt: data.created_at ? new Date(data.created_at as string) : new Date(),
     });
 
     // Referral system logic
@@ -198,10 +203,7 @@ async function handleOrderRefunded(event: PolarWebhookEvent): Promise<void> {
         });
     }
 
-    await prisma.user.update({
-        where: { id: user.id },
-        data: { plan: 'free' }
-    });
+    await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'expired' });
 
     log.success(`Order refunded processed for ${email} - Plan reverted to free`);
 }
@@ -258,9 +260,13 @@ async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void
 
     // Update user plan based on recurring interval
     const planType = getPlanType(productName, data.recurring_interval);
-    await prisma.user.update({
-        where: { id: user.id },
-        data: { plan: planType }
+    await applyUserEntitlement(user.id, {
+        isPro: true,
+        plan: planType,
+        status: 'active',
+        productId: data.product?.id ?? null,
+        expiresAt: data.current_period_end ? new Date(data.current_period_end) : null,
+        purchasedAt: data.created_at ? new Date(data.created_at as string) : new Date(),
     });
 
     // Referral system logic for subscription creation
@@ -360,9 +366,13 @@ async function handleSubscriptionUpdated(event: PolarWebhookEvent): Promise<void
     // Update user plan based on status and recurring interval
     if (status === 'active') {
         const planType = getPlanType(productName, data.recurring_interval);
-        await prisma.user.update({
-            where: { id: user.id },
-            data: { plan: planType }
+        await applyUserEntitlement(user.id, {
+            isPro: true,
+            plan: planType,
+            status: 'active',
+            productId: data.product?.id ?? null,
+            expiresAt: data.current_period_end ? new Date(data.current_period_end) : null,
+            purchasedAt: data.created_at ? new Date(data.created_at as string) : new Date(),
         });
 
         // Fire-and-forget: welcome to Pro notification
@@ -372,10 +382,7 @@ async function handleSubscriptionUpdated(event: PolarWebhookEvent): Promise<void
 
         log.success(`Subscription updated for ${email} - Plan: ${planType}`);
     } else if (status === 'canceled' || status === 'past_due') {
-        await prisma.user.update({
-            where: { id: user.id },
-            data: { plan: 'free' }
-        });
+        await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'canceled' });
         log.success(`Subscription updated for ${email} - Plan: free`);
     }
 }
@@ -420,10 +427,7 @@ async function handleSubscriptionCanceled(event: PolarWebhookEvent): Promise<voi
     });
 
     // Revert user plan to free
-    await prisma.user.update({
-        where: { id: user.id },
-        data: { plan: 'free' }
-    });
+    await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'canceled' });
 
     log.success(`Subscription canceled for ${email} - Plan reverted to free`);
 }
