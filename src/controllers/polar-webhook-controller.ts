@@ -113,7 +113,7 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
     });
 
     // Update user plan based on recurring interval
-    const recurringInterval = data.recurring_interval || subscriptionData?.id ? 'year' : 'month'; // Default based on payload pattern
+    const recurringInterval = data.recurring_interval ?? (subscriptionData?.id ? 'year' : 'month');
     const planType = getPlanType(productName, recurringInterval);
     await applyUserEntitlement(user.id, {
         isPro: true,
