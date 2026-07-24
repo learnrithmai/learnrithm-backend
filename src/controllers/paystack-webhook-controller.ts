@@ -11,6 +11,7 @@ import log from '@/utils/chalkLogger';
 import { paystackService } from '@/utils/paystackUtils';
 import type { Prisma } from '@prisma/client';
 import { notifyWelcomePro } from '@/services/oneSignalService';
+import { applyUserEntitlement } from '@/utils/paymentUtils';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -158,19 +159,34 @@ async function handleSubscriptionCreate(data: PaystackWebhookBody['data']): Prom
       log.info(`Updated subscription ${subscription.id} for user ${customer.email}`);
     }
 
-    await prisma.user.update({
+    // Resolve the user id from email — applyUserEntitlement writes by id.
+    const user = await prisma.user.findUnique({
       where: { email: customer.email },
-      data: {
-        plan: mapPlanTypeToEnum(plan.interval),
-      },
+      select: { id: true },
     });
 
-    // Fire-and-forget: welcome to Pro notification
-    notifyWelcomePro(customer.email).catch((error) => {
-      log.error('Failed to send welcome Pro notification:', error);
-    });
+    if (!user) {
+      log.warning(
+        `Subscription ${subscription_code}: no user found for ${customer.email}; skipping entitlement grant`,
+      );
+    } else {
+      const grantedPlan = mapPlanTypeToEnum(plan.interval);
+      await applyUserEntitlement(user.id, {
+        isPro: true,
+        plan: grantedPlan,
+        status: 'active',
+        productId: plan.plan_code ?? null,
+        expiresAt: data.next_payment_date ? new Date(data.next_payment_date) : null,
+        purchasedAt: new Date(),
+      });
 
-    log.info(`Updated user ${customer.email} plan to ${mapPlanTypeToEnum(plan.interval)}`);
+      // Fire-and-forget: welcome to Pro notification
+      notifyWelcomePro(user.id).catch((error) => {
+        log.error('Failed to send welcome Pro notification:', error);
+      });
+
+      log.info(`Granted Pro entitlement to user ${user.id} (${customer.email}), plan=${grantedPlan}`);
+    }
 
     // Email notification (renewal email for existing subscriptions)
     if (!subscription) {
@@ -241,21 +257,38 @@ async function handlePaymentSuccess(data: PaystackWebhookBody['data']): Promise<
 
       log.info(`Invoice created for subscription ${subscriptionCode}`);
 
-      await prisma.user.update({
+      // Resolve the user id from email — applyUserEntitlement writes by id.
+      // metadata.userId, when present, is treated as a fallback identifier but is
+      // not guaranteed to be a Prisma user id, so the email lookup is authoritative.
+      const user = await prisma.user.findUnique({
         where: { email: customer.email },
-        data: {
-          plan: mapPlanTypeToEnum((metadata.planType as string) || 'monthly'),
-        },
+        select: { id: true },
       });
 
-      // Fire-and-forget: welcome to Pro notification
-      notifyWelcomePro((metadata.userId as string) || customer.email).catch((error) => {
-        log.error('Failed to send welcome Pro notification:', error);
-      });
+      if (!user) {
+        log.warning(
+          `Payment success: no user found for ${customer.email}; skipping entitlement grant`,
+        );
+      } else {
+        const grantedPlan = mapPlanTypeToEnum((metadata.planType as string) || 'monthly');
+        await applyUserEntitlement(user.id, {
+          isPro: true,
+          plan: grantedPlan,
+          status: 'active',
+          productId: plan.plan_code ?? null,
+          expiresAt: data.next_payment_date ? new Date(data.next_payment_date) : null,
+          purchasedAt: new Date(),
+        });
 
-      log.info(
-        `User ${customer.email} plan updated to ${mapPlanTypeToEnum((metadata.planType as string) || 'monthly')}`,
-      );
+        // Fire-and-forget: welcome to Pro notification
+        notifyWelcomePro(user.id).catch((error) => {
+          log.error('Failed to send welcome Pro notification:', error);
+        });
+
+        log.info(
+          `Granted Pro entitlement to user ${user.id} (${customer.email}), plan=${grantedPlan}`,
+        );
+      }
 
       // Email notification stub
       log.info(
@@ -340,14 +373,27 @@ async function handleSubscriptionCancellation(data: PaystackWebhookBody['data'])
       data: { status: 'cancelled' },
     });
 
-    await prisma.user.update({
+    // Resolve the user id from email — applyUserEntitlement writes by id.
+    const user = await prisma.user.findUnique({
       where: { email: customer.email },
-      data: { plan: 'free' as const },
+      select: { id: true },
     });
 
-    log.info(
-      `Subscription ${subscription_code} cancelled, user ${customer.email} downgraded to free plan`,
-    );
+    if (!user) {
+      log.warning(
+        `Subscription cancellation ${subscription_code}: no user found for ${customer.email}; skipping entitlement revoke`,
+      );
+    } else {
+      await applyUserEntitlement(user.id, {
+        isPro: false,
+        plan: 'free',
+        status: 'canceled',
+      });
+
+      log.info(
+        `Revoked Pro entitlement for user ${user.id} (${customer.email}); subscription ${subscription_code} cancelled`,
+      );
+    }
 
     // Email notification stub
     log.info(
