@@ -1,4 +1,5 @@
 import logger from "./chalkLogger";
+import prisma from "@/config/db/prisma";
 import type { Prisma, User, Subscription } from "@prisma/client";
 
 // Types for unified subscription checking
@@ -393,4 +394,30 @@ export async function getSubscriptionDetails(
       },
     },
   };
+}
+
+export type EntitlementUpdate = {
+  isPro: boolean;
+  plan: string;
+  status?: 'active' | 'canceled' | 'expired' | 'past_due' | 'trialing';
+  productId?: string | null;
+  expiresAt?: Date | null;
+  purchasedAt?: Date | null;
+};
+
+/** Single source of truth for writing a user's subscription/entitlement columns.
+ *  Mirrors the shape used by the RevenueCat webhook (routes/webhooks/revenuecat.ts:333-346). */
+export async function applyUserEntitlement(userId: string, upd: EntitlementUpdate): Promise<void> {
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      isPro: upd.isPro,
+      // prisma User.plan is a dynamic string
+      plan: upd.plan as any,
+      subscriptionStatus: upd.status ?? (upd.isPro ? 'active' : 'canceled'),
+      subscriptionPlan: upd.productId ?? null,
+      subscriptionExpiresAt: upd.expiresAt ?? null,
+      subscriptionPurchasedAt: upd.purchasedAt ?? null,
+    },
+  });
 }
