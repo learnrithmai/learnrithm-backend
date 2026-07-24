@@ -3,8 +3,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // vi.hoisted ensures the mock objects exist before the vi.mock factories run
 // (vi.mock is hoisted above all imports by vitest's transform).
-const { applyEntitlementSpy, prismaMock } = vi.hoisted(() => ({
+const { applyEntitlementSpy, notifyWelcomeProSpy, prismaMock } = vi.hoisted(() => ({
   applyEntitlementSpy: vi.fn(),
+  notifyWelcomeProSpy: vi.fn().mockResolvedValue(undefined),
   prismaMock: {
     user: { findUnique: vi.fn(), update: vi.fn() },
     subscription: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -30,9 +31,10 @@ vi.mock('../../src/utils/paystackUtils', () => ({
 }));
 
 vi.mock('../../src/services/oneSignalService', () => ({
-  notifyWelcomePro: vi.fn().mockResolvedValue(undefined),
+  notifyWelcomePro: notifyWelcomeProSpy,
 }));
 
+import { notifyWelcomePro } from '../../src/services/oneSignalService';
 import { paystackWebhookHandler } from '../../src/controllers/paystack-webhook-controller';
 
 function buildRes() {
@@ -100,6 +102,9 @@ describe('paystackWebhookHandler – entitlement wiring (B-1)', () => {
           status: 'active',
         }),
       );
+      // Bug fix (B-1): notifyWelcomePro must receive the resolved user id,
+      // not the customer email (its signature is (userId: string)).
+      expect(notifyWelcomePro).toHaveBeenCalledWith('user-123');
     });
   });
 
