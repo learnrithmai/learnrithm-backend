@@ -1,54 +1,251 @@
 /**
- * Onboarding Sample Controller (Phase 1, RC-1)
+ * Onboarding Sample Controller (Phase 2 — AI value moment)
  *
- * Serves ONE curated, non-secret sample question for the pre-signup onboarding
- * flow. The mobile app renders the question, grades client-side, and shows the
- * result before the paywall — giving users a real taste of product value.
+ * Serves THREE sample questions for the pre-signup onboarding flow.
  *
- * Design constraints (see audit B-8 / RC-1):
+ *  - Primary path: AI-generate questions on the user's ACTUAL subject via the
+ *    centralized, cost-tracked OpenAI service (the same one POST /ai/generate-quiz
+ *    uses — `openaiService.generateQuiz`), which runs on gpt-4o-mini by default
+ *    (cheapest supported model). A relevant YouTube video is attached per
+ *    question using the same `searchYouTubeVideos` helper the course flow uses.
+ *  - Fallback path: if the AI call fails or returns invalid output, serve three
+ *    questions from the static curated bank (`onboardingSampleQuestions.ts`) so
+ *    the onboarding funnel never breaks.
+ *
+ * Design constraints (audit B-8 / RC-1):
  *  - PUBLIC endpoint (no auth) — called before the user even signs up.
- *  - NO AI call — questions are a static, curated bank (bounded cost/abuse surface).
+ *  - Anonymous AI + YouTube calls → tightly rate-limited (onboardingRateLimiter,
+ *    10 / hour / IP). Reuses the centralized AI service — no direct OpenAI
+ *    client, cost-tracked via the service's internal monitoring.
+ *  - The bank is KEPT as a fallback file (do not delete it).
  *  - NO DB read/write, NO schema change.
  *  - The full question (including `correctAnswer` + `explanation`) is returned;
  *    sample questions are non-secret because grading happens locally on-device.
+ *  - `correctAnswer` is ALWAYS a 0-based numeric index into `options` (the mobile
+ *    client grades by index). The AI service prompts for a letter ("A".."D") so
+ *    each AI answer is resolved to an index before return.
  */
 
 import { Request, Response } from "express";
-import { ONBOARDING_SAMPLE_QUESTIONS } from "@/data/onboardingSampleQuestions";
+import openaiService from "@/services/openai/openaiService";
+import { searchYouTubeVideos } from "@/services/youtube/youtubeService";
+import logger from "@/utils/chalkLogger";
+import {
+  ONBOARDING_SAMPLE_QUESTIONS,
+  OnboardingSampleQuestion,
+} from "@/data/onboardingSampleQuestions";
+
+/** Number of questions served per onboarding request. */
+const ONBOARDING_QUESTION_COUNT = 3;
 
 /**
- * Pick a uniformly-random element from a non-empty array.
- * Falls back to the first element if the array is somehow empty (defensive).
+ * Response question shape. Same as the bank's `OnboardingSampleQuestion` plus
+ * an optional `explanationVideo` (a YouTube video id) attached for AI questions.
+ * Bank-fallback questions omit it (the mobile client handles a missing video).
  */
-function pickRandom<T>(items: T[]): T {
-  if (items.length === 0) {
-    throw new Error("pickRandom: empty array");
+type OnboardingResponseQuestion = OnboardingSampleQuestion & {
+  explanationVideo?: string;
+};
+
+/**
+ * Resolve an AI-returned `correctAnswer` to a 0-based numeric index into
+ * `options`. The centralized quiz service prompts the model to return a letter
+ * ("A".."D"), but it may also return an index or the option text. The mobile
+ * client grades by index, so any non-resolvable value invalidates the question.
+ *
+ * Returns -1 if no valid index can be determined.
+ */
+function resolveCorrectAnswerIndex(answer: unknown, options: string[]): number {
+  if (typeof answer === "number" && Number.isInteger(answer)) {
+    return answer >= 0 && answer < options.length ? answer : -1;
   }
-  const idx = Math.floor(Math.random() * items.length);
-  return items[idx];
+  if (typeof answer === "string") {
+    const trimmed = answer.trim();
+    // Letter form: "A", "b", ... (case-insensitive)
+    if (trimmed.length === 1 && /^[a-zA-Z]$/.test(trimmed)) {
+      const idx = trimmed.toUpperCase().charCodeAt(0) - 65;
+      return idx >= 0 && idx < options.length ? idx : -1;
+    }
+    // Exact (case-insensitive) option-text match
+    const lower = trimmed.toLowerCase();
+    const idx = options.findIndex((o) => o.toLowerCase() === lower);
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+/**
+ * Map a single AI-generated question object into the onboarding shape.
+ * Returns null if the question fails ANY validation check:
+ *  - non-empty `question`
+ *  - `options.length >= 2`
+ *  - `correctAnswer` resolves to a valid index
+ *  - non-empty `explanation`
+ */
+function mapAiQuestion(
+  raw: unknown,
+  normalizedSubject: string,
+  index: number,
+): OnboardingResponseQuestion | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+
+  const question = typeof r.question === "string" ? r.question.trim() : "";
+  if (!question) return null;
+
+  const options = Array.isArray(r.options)
+    ? r.options
+        .map((o) => (typeof o === "string" ? o.trim() : ""))
+        .filter((o) => o.length > 0)
+    : [];
+  if (options.length < 2) return null;
+
+  const correctAnswer = resolveCorrectAnswerIndex(r.correctAnswer, options);
+  if (correctAnswer === -1) return null;
+
+  const explanation =
+    typeof r.explanation === "string" ? r.explanation.trim() : "";
+  if (!explanation) return null;
+
+  const difficulty: "easy" | "medium" =
+    r.difficulty === "easy" || r.difficulty === "medium"
+      ? r.difficulty
+      : "easy";
+
+  return {
+    id: `ai-onboarding-${normalizedSubject || "generic"}-${index}`,
+    subject: normalizedSubject || "general",
+    question,
+    options,
+    correctAnswer,
+    explanation,
+    difficulty,
+  };
+}
+
+/**
+ * Build THREE fallback questions from the curated bank. Prefers the subject
+ * bank; if it has fewer than three, pads with `generic` (cycling/repeating if
+ * needed) so the count is always exactly three. Deterministic + predictable.
+ */
+function buildBankFallback(
+  normalizedSubject: string,
+): OnboardingResponseQuestion[] {
+  const subjectBank =
+    ONBOARDING_SAMPLE_QUESTIONS.bySubject[normalizedSubject] ?? [];
+  const generic = ONBOARDING_SAMPLE_QUESTIONS.generic;
+  const pool =
+    subjectBank.length >= ONBOARDING_QUESTION_COUNT
+      ? subjectBank
+      : [...subjectBank, ...generic];
+  // `generic` is always non-empty, so pool is never empty.
+  return Array.from({ length: ONBOARDING_QUESTION_COUNT }, (_, i) => ({
+    ...pool[i % pool.length],
+  }));
+}
+
+/**
+ * Attach a `explanationVideo` (YouTube video id) to each AI question using the
+ * same `searchYouTubeVideos` helper the course-generation flow uses. Runs the
+ * searches in parallel. Purely additive: any failure (no API key, API error,
+ * empty results, thrown promise) → `explanationVideo = undefined` for that
+ * question. A YouTube failure NEVER breaks the response.
+ */
+async function attachExplanationVideos(
+  questions: OnboardingResponseQuestion[],
+  promptSubject: string,
+): Promise<OnboardingResponseQuestion[]> {
+  if (questions.length === 0) return questions;
+
+  const results = await Promise.allSettled(
+    questions.map((q) => {
+      const concept = q.question.replace(/\s+/g, " ").trim().slice(0, 80);
+      const query = `${promptSubject} ${concept} explained`.trim();
+      return searchYouTubeVideos(query, 1);
+    }),
+  );
+
+  return questions.map((q, i) => {
+    const result = results[i];
+    let explanationVideo: string | undefined;
+    if (result && result.status === "fulfilled") {
+      const videos = result.value?.videos;
+      if (Array.isArray(videos) && videos.length > 0 && videos[0].videoId) {
+        explanationVideo = videos[0].videoId;
+      }
+    }
+    return { ...q, explanationVideo };
+  });
 }
 
 /**
  * GET /api/v2/quiz/onboarding-sample
  *
  * Query params:
- *   - subject (optional): e.g. "maths", "Biology", "  physics  ". Normalized to
- *     lowercase + trimmed. Unknown/missing subject → a generic question.
- *   - level   (optional): accepted for forward-compat (e.g. "igcse", "gcse") but
- *     not yet used to filter — the bank is currently level-agnostic.
+ *   - subject (optional): e.g. "maths", "Biology", "  Geography  ". Trimmed;
+ *     the trimmed ORIGINAL CASING is sent to the AI (it generalizes better from
+ *     "Geography" than "geography"), while a lowercase key is used for any bank
+ *     fallback lookup.
+ *   - level   (optional): education level forwarded to the AI (e.g. "igcse").
  *
- * Response: 200 with a single question object:
- *   { id, subject, question, options, correctAnswer, explanation, difficulty }
+ * Response: 200 with an array of THREE questions:
+ *   [{ id, subject, question, options, correctAnswer, explanation, difficulty,
+ *      explanationVideo? }, ...]
  */
-export const getOnboardingSample = async (req: Request, res: Response): Promise<void> => {
-  const rawSubject = typeof req.query.subject === "string" ? req.query.subject : "";
+export const getOnboardingSample = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const rawSubject =
+    typeof req.query.subject === "string" ? req.query.subject : "";
   const normalized = rawSubject.trim().toLowerCase();
+  const promptSubject = rawSubject.trim(); // original case for the AI prompt
+  const level =
+    typeof req.query.level === "string" ? req.query.level.trim() : undefined;
 
-  const subjectBank = ONBOARDING_SAMPLE_QUESTIONS.bySubject[normalized];
-  const question =
-    subjectBank && subjectBank.length > 0
-      ? pickRandom(subjectBank)
-      : pickRandom(ONBOARDING_SAMPLE_QUESTIONS.generic);
+  // ── Primary: AI-generated questions on the user's subject ──────────────
+  try {
+    const aiResult = await openaiService.generateQuiz({
+      topic: promptSubject || "general knowledge",
+      numberOfQuestions: ONBOARDING_QUESTION_COUNT,
+      difficulty: "easy",
+      educationLevel: level,
+    });
 
-  res.status(200).json(question);
+    let rawQuestions: unknown[] = [];
+    try {
+      const parsed = JSON.parse(aiResult.content);
+      if (parsed && Array.isArray(parsed.questions)) {
+        rawQuestions = parsed.questions;
+      }
+    } catch {
+      // Non-JSON / unexpected shape → treat as no valid questions.
+      rawQuestions = [];
+    }
+
+    const mapped = rawQuestions
+      .map((q, i) => mapAiQuestion(q, normalized, i))
+      .filter((q): q is OnboardingResponseQuestion => q !== null);
+
+    if (mapped.length >= ONBOARDING_QUESTION_COUNT) {
+      const questions = mapped.slice(0, ONBOARDING_QUESTION_COUNT);
+      const withVideos = await attachExplanationVideos(questions, promptSubject);
+      res.status(200).json(withVideos);
+      return;
+    }
+
+    logger.warn(
+      "OnboardingSample",
+      `AI returned fewer than ${ONBOARDING_QUESTION_COUNT} valid questions (got ${mapped.length}); falling back to bank.`,
+    );
+  } catch (error) {
+    logger.warn(
+      "OnboardingSample",
+      "AI generateQuiz call failed; falling back to bank.",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
+  // ── Fallback: curated bank ─────────────────────────────────────────────
+  res.status(200).json(buildBankFallback(normalized));
 };
