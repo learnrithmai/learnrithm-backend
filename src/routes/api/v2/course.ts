@@ -25,6 +25,7 @@
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
+import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
 import {
   listCourses,
   listDashboardCourses,
@@ -48,6 +49,7 @@ import {
 } from "@/controllers/course-controller";
 import { createTopicsInBackground } from "@/controllers/courseTopicsController";
 import { getCourseTopicsHandler as getCourseTopics } from "@/controllers/topicControllerSimple";
+import { generateRoadmap } from "@/controllers/roadmapController";
 
 const router = Router();
 
@@ -64,6 +66,11 @@ router.post("/fix-completion-status", frontendSessionAuth, asyncWrapper(fixCompl
 router.post("/certificate/claim", frontendSessionAuth, asyncWrapper(claimCertificate));
 router.get("/stats", frontendSessionAuth, asyncWrapper(getCourseStats));
 router.post("/feedback", frontendSessionAuth, asyncWrapper(submitFeedback));
+
+// ─── Post-signup roadmap (auth + AI rate limit) ────────────────────
+// LIGHT AI topic-structure for the "your plan" hook. Per-user AI call, so it
+// sits behind frontendSessionAuth + aiRateLimiter like /ai/*.
+router.post("/roadmap", frontendSessionAuth, aiRateLimiter, asyncWrapper(generateRoadmap));
 
 // ─── Single course operations (require auth) ─────────────────
 router.get("/:id", frontendSessionAuth, asyncWrapper(getCourse));
