@@ -6,19 +6,20 @@ import logger from "../../utils/chalkLogger";
  * Light, IP-based rate limiter for the PUBLIC onboarding sample endpoint.
  *
  * Why a dedicated limiter (vs the global `rateLimiterMiddleware`):
- *  - `/onboarding-sample` is anonymous (called pre-signup) and returns a small,
- *    scrapable static bank. Audit B-8 flags anonymous endpoints as an abuse
- *    surface, so we want an isolated bucket that can't be exhausted by, or
- *    shared with, the rest of the API.
+ *  - `/onboarding-sample` is anonymous (called pre-signup) and now triggers an
+ *    AI (gpt-4o-mini) + YouTube Data API call per request. Audit B-8 flags
+ *    anonymous endpoints as an abuse/cost surface, so we want an isolated
+ *    bucket that can't be exhausted by, or shared with, the rest of the API.
  *  - Mirrors the `deleteRateLimiter` pattern (its own RateLimiterMemory),
  *    but keyed on IP (no auth → no user id available).
  *
- * Limit: 30 requests / minute / IP (lenient enough for legitimate onboarding
- * retries, tight enough to prevent bank-scraping).
+ * Limit: 10 requests / hour / IP (3600s). Lenient enough for legitimate
+ * onboarding retries (a teen re-opening the screen a few times), tight enough
+ * to bound the cost/abuse surface of an unauthenticated AI-backed endpoint.
  */
 const onboardingRateLimiter = new RateLimiterMemory({
-  points: 30,
-  duration: 60,
+  points: 10,
+  duration: 3600,
 });
 
 export const onboardingSampleRateLimiter = async (
@@ -29,7 +30,7 @@ export const onboardingSampleRateLimiter = async (
   try {
     const rateLimiterRes = await onboardingRateLimiter.consume(req.ip || "unknown");
     res.setHeader("Retry-After", Math.round(rateLimiterRes.msBeforeNext / 1000));
-    res.setHeader("X-RateLimit-Limit", "30");
+    res.setHeader("X-RateLimit-Limit", "10");
     res.setHeader("X-RateLimit-Remaining", rateLimiterRes.remainingPoints);
     res.setHeader(
       "X-RateLimit-Reset",
@@ -44,7 +45,7 @@ export const onboardingSampleRateLimiter = async (
     }
     const rlRes = error as RateLimiterRes;
     res.setHeader("Retry-After", Math.round(rlRes.msBeforeNext / 1000));
-    res.setHeader("X-RateLimit-Limit", "30");
+    res.setHeader("X-RateLimit-Limit", "10");
     res.setHeader("X-RateLimit-Remaining", "0");
     res.setHeader(
       "X-RateLimit-Reset",
