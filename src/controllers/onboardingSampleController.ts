@@ -150,6 +150,13 @@ function buildBankFallback(
  * searches in parallel. Purely additive: any failure (no API key, API error,
  * empty results, thrown promise) → `explanationVideo = undefined` for that
  * question. A YouTube failure NEVER breaks the response.
+ *
+ * Query strategy: target the SPECIFIC concept the question teaches — the best
+ * signal is the correct option's text (e.g. "Geography Nile tutorial"). This
+ * pulls a focused, tutorial-style video for that exact concept rather than a
+ * generic match on the (often long) question wording. The question text is
+ * only used as a defensive fallback if the correct option is somehow empty.
+ * Still ONE search per question, maxResults: 1 (unchanged YouTube cost).
  */
 async function attachExplanationVideos(
   questions: OnboardingResponseQuestion[],
@@ -159,8 +166,14 @@ async function attachExplanationVideos(
 
   const results = await Promise.allSettled(
     questions.map((q) => {
-      const concept = q.question.replace(/\s+/g, " ").trim().slice(0, 80);
-      const query = `${promptSubject} ${concept} explained`.trim();
+      // The resolved correct option's text is the concept the video should teach.
+      const correctAnswerText = String(q.options[q.correctAnswer] ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60);
+      const concept =
+        correctAnswerText || q.question.replace(/\s+/g, " ").trim().slice(0, 80);
+      const query = `${promptSubject} ${concept} tutorial`.trim();
       return searchYouTubeVideos(query, 1);
     }),
   );

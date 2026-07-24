@@ -132,12 +132,16 @@ describe("getOnboardingSample controller", () => {
 
     // explanationVideo is the top YouTube result's videoId.
     expect(payload[0].explanationVideo).toBe("vid-123");
-    // One YouTube search per question (3 total), each containing the subject.
+
+    // YouTube query targets the SPECIFIC concept each question teaches:
+    // subject + resolved-correct-option text + "tutorial" (NOT the question text).
+    // Q0 correct = "Nile", Q1 correct = "Tokyo", Q2 correct = "Africa".
     expect(searchYouTubeMock).toHaveBeenCalledTimes(3);
-    expect(searchYouTubeMock).toHaveBeenCalledWith(
-      expect.stringContaining("Geography"),
-      1,
-    );
+    const calls = (searchYouTubeMock as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls.every((c) => c[1] === 1)).toBe(true); // maxResults always 1
+    expect(calls[0][0]).toBe("Geography Nile tutorial");
+    expect(calls[1][0]).toBe("Geography Tokyo tutorial");
+    expect(calls[2][0]).toBe("Geography Africa tutorial");
   });
 
   it("falls back to 3 bank questions when the AI service rejects (funnel not broken)", async () => {
