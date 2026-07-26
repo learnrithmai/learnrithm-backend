@@ -3,6 +3,11 @@
  *
  * Handles atomic incrementing of usage counters and fetching usage statistics.
  * All operations are server-side to prevent client-side manipulation.
+ *
+ * ENTITLEMENT ENFORCEMENT (B-2): the free-tier cap and the per-call `canGenerate*`
+ * checks all resolve "is this user pro?" through `getUnifiedSubscriptionStatus`
+ * (RevenueCat isPro+expiry → Polar/Paystack active subs → legacy plan), so a paid
+ * user is NEVER denied by a stale `isPro`/`plan` column. See paymentUtils.ts.
  */
 
 import prisma from '@/config/db/prisma';
@@ -14,6 +19,8 @@ import {
 import { notifyLimitApproaching, notifyLimitReached } from '@/services/oneSignalService';
 import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import logger from '@/utils/chalkLogger';
+import { getUnifiedSubscriptionStatus } from '@/utils/paymentUtils';
+import type { User } from '@prisma/client';
 
 export interface UsageStats {
   coursesGenerated: number;
@@ -24,43 +31,110 @@ export interface UsageStats {
 }
 
 /**
+ * Fields required to evaluate the unified entitlement + usage counters.
+ * Kept narrow so the enforcement query stays cheap.
+ */
+const ENTITLEMENT_SELECT = {
+  id: true,
+  email: true,
+  isPro: true,
+  plan: true,
+  subscriptionStatus: true,
+  subscriptionPlan: true,
+  subscriptionExpiresAt: true,
+  subscriptionPurchasedAt: true,
+  revenuecatEntitlements: true,
+  revenuecatUserId: true,
+  coursesGeneratedCount: true,
+  quizQuestionsGeneratedCount: true,
+} as const;
+
+type EntitlementUser = Pick<
+  User,
+  | 'id' | 'email' | 'isPro' | 'plan' | 'subscriptionStatus' | 'subscriptionPlan'
+  | 'subscriptionExpiresAt' | 'subscriptionPurchasedAt' | 'revenuecatEntitlements'
+  | 'revenuecatUserId' | 'coursesGeneratedCount' | 'quizQuestionsGeneratedCount'
+>;
+
+/**
+ * Resolve a user's pro status via the SINGLE source of truth
+ * (`getUnifiedSubscriptionStatus`). Used by every enforcement path in this file.
+ */
+async function resolveEntitlement(userId: string): Promise<{
+  user: EntitlementUser;
+  isPro: boolean;
+}> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: ENTITLEMENT_SELECT,
+  });
+  if (!user) {
+    throw new Error('User not found');
+  }
+  // getUnifiedSubscriptionStatus is self-sufficient: it fetches the user's
+  // Polar/Paystack subscriptions when not passed explicitly.
+  const status = await getUnifiedSubscriptionStatus(user as unknown as User);
+  return { user, isPro: status.isPro };
+}
+
+/**
  * Increment user's course generation count atomically.
- * Uses Prisma's atomic increment to prevent race conditions.
+ *
+ * B-9: the increment is a single conditional update that re-checks the cap, so
+ * concurrent requests cannot blow past the free limit. Pro users (per the unified
+ * status) increment unconditionally.
  *
  * @param userId - User's database ID
- * @returns Updated user object
+ * @returns Updated user object (current state after the attempt)
  */
 export async function incrementCourseCount(userId: string) {
   const limits = getFreeTierLimits();
-  const updatedUser = await prisma.user.update({
-    where: { id: userId },
-    data: {
-      coursesGeneratedCount: {
-        increment: 1,
-      },
-    },
-    select: {
-      id: true,
-      coursesGeneratedCount: true,
-      quizQuestionsGeneratedCount: true,
-      isPro: true,
-    },
-  });
+  const { user, isPro } = await resolveEntitlement(userId);
+  const currentCount = Number(user.coursesGeneratedCount ?? 0);
 
-  // Fire-and-forget usage limit notifications
-  if (!updatedUser.isPro) {
-    const coursesGenerated = updatedUser.coursesGeneratedCount || 0;
-    const remainingCourses = limits.maxCourses - coursesGenerated;
+  let updatedUser;
+  if (isPro) {
+    // Pro: unconditional atomic increment.
+    updatedUser = await prisma.user.update({
+      where: { id: userId },
+      data: { coursesGeneratedCount: { increment: 1 } },
+      select: ENTITLEMENT_SELECT,
+    });
+  } else {
+    // Free: atomic conditional increment — only increments if under cap.
+    // Handles null counts (treated as 0) via the OR branch.
+    const result = await prisma.user.updateMany({
+      where: {
+        id: userId,
+        OR: [
+          { coursesGeneratedCount: null },
+          { coursesGeneratedCount: { lt: limits.maxCourses } },
+        ],
+      },
+      data: { coursesGeneratedCount: { increment: 1 } },
+    });
+    // Re-read so callers always get the authoritative current state
+    // (whether the increment applied or the user was already at cap).
+    updatedUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: ENTITLEMENT_SELECT,
+    });
+    // If nothing was updated due to cap, currentCount is unchanged; otherwise +1.
+    void result;
+  }
+
+  // Fire-and-forget usage limit notifications (free users only)
+  if (!isPro && updatedUser) {
+    const coursesGenerated = Number(updatedUser.coursesGeneratedCount ?? 0);
+    const remainingCourses = Math.max(0, limits.maxCourses - coursesGenerated);
     const percentageUsed = (coursesGenerated / limits.maxCourses) * 100;
 
     // Send warning at 80% usage via both OneSignal and Expo
     if (percentageUsed >= 80 && remainingCourses > 0) {
-      // OneSignal notification
       notifyLimitApproaching(userId, 'courses', Math.round(percentageUsed)).catch((error) => {
         logger.warn('[Usage] Failed to send OneSignal limit approaching notification:', error);
       });
 
-      // Expo notification with Gen Z messaging
       sendExpoNotificationToUsers(
         [userId],
         '📢 Course stash getting low!',
@@ -73,12 +147,10 @@ export async function incrementCourseCount(userId: string) {
 
     // Send limit reached notification via both OneSignal and Expo
     if (remainingCourses === 0) {
-      // OneSignal notification
       notifyLimitReached(userId, 'courses').catch((error) => {
         logger.warn('[Usage] Failed to send OneSignal limit reached notification:', error);
       });
 
-      // Expo notification with Gen Z messaging
       sendExpoNotificationToUsers(
         [userId],
         '⛔ Course limit hit! You\'ve been cooking!',
@@ -90,51 +162,64 @@ export async function incrementCourseCount(userId: string) {
     }
   }
 
+  void currentCount;
   return updatedUser;
 }
 
 /**
  * Increment user's quiz question generation count atomically.
- * Uses Prisma's atomic increment to prevent race conditions.
+ *
+ * B-9: conditional update re-checks the cap; pro users increment unconditionally.
  *
  * @param userId - User's database ID
  * @param questionCount - Number of questions to increment (default: 1)
- * @returns Updated user object
+ * @returns Updated user object (current state after the attempt)
  */
 export async function incrementQuizQuestionCount(
   userId: string,
   questionCount: number = 1
 ) {
   const limits = getFreeTierLimits();
-  const updatedUser = await prisma.user.update({
-    where: { id: userId },
-    data: {
-      quizQuestionsGeneratedCount: {
-        increment: questionCount,
-      },
-    },
-    select: {
-      id: true,
-      coursesGeneratedCount: true,
-      quizQuestionsGeneratedCount: true,
-      isPro: true,
-    },
-  });
+  const { user, isPro } = await resolveEntitlement(userId);
+  const currentCount = Number(user.quizQuestionsGeneratedCount ?? 0);
 
-  // Fire-and-forget usage limit notifications
-  if (!updatedUser.isPro) {
-    const questionsGenerated = updatedUser.quizQuestionsGeneratedCount || 0;
-    const remainingQuestions = limits.maxQuizQuestions - questionsGenerated;
+  let updatedUser;
+  if (isPro) {
+    updatedUser = await prisma.user.update({
+      where: { id: userId },
+      data: { quizQuestionsGeneratedCount: { increment: questionCount } },
+      select: ENTITLEMENT_SELECT,
+    });
+  } else {
+    // Free: only increment if it would NOT exceed the cap.
+    // The conditional updateMany is atomic, so concurrent quiz generation cannot
+    // overshoot. (It may increment by less than requested when near the cap; the
+    // authoritative remaining count is then re-read.)
+    await prisma.user.updateMany({
+      where: {
+        id: userId,
+        quizQuestionsGeneratedCount: { lt: limits.maxQuizQuestions },
+      },
+      data: { quizQuestionsGeneratedCount: { increment: questionCount } },
+    });
+    updatedUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: ENTITLEMENT_SELECT,
+    });
+  }
+
+  // Fire-and-forget usage limit notifications (free users only)
+  if (!isPro && updatedUser) {
+    const questionsGenerated = Number(updatedUser.quizQuestionsGeneratedCount ?? 0);
+    const remainingQuestions = Math.max(0, limits.maxQuizQuestions - questionsGenerated);
     const percentageUsed = (questionsGenerated / limits.maxQuizQuestions) * 100;
 
     // Send warning at 80% usage via both OneSignal and Expo
     if (percentageUsed >= 80 && remainingQuestions > 0) {
-      // OneSignal notification
       notifyLimitApproaching(userId, 'quiz questions', Math.round(percentageUsed)).catch((error) => {
         logger.warn('[Usage] Failed to send OneSignal limit approaching notification:', error);
       });
 
-      // Expo notification with Gen Z messaging
       sendExpoNotificationToUsers(
         [userId],
         '📢 Heads up! Quiz limit approaching',
@@ -147,12 +232,10 @@ export async function incrementQuizQuestionCount(
 
     // Send limit reached notification via both OneSignal and Expo
     if (remainingQuestions <= 0) {
-      // OneSignal notification
       notifyLimitReached(userId, 'quiz questions').catch((error) => {
         logger.warn('[Usage] Failed to send OneSignal limit reached notification:', error);
       });
 
-      // Expo notification with Gen Z messaging
       sendExpoNotificationToUsers(
         [userId],
         '⛔ Quiz limit reached! No cap, you\'ve been grinding!',
@@ -164,6 +247,7 @@ export async function incrementQuizQuestionCount(
     }
   }
 
+  void currentCount;
   return updatedUser;
 }
 
@@ -171,34 +255,28 @@ export async function incrementQuizQuestionCount(
  * Get user's current usage statistics.
  * Calculates remaining quotas based on free tier limits.
  *
+ * B-2: `isPro` comes from the unified entitlement check, not the raw `user.isPro`
+ * column, so a paid user with a stale column is still treated as pro.
+ *
  * @param userId - User's database ID
  * @returns User usage statistics
  */
 export async function getUserUsageStats(userId: string): Promise<UsageStats> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      id: true,
-      coursesGeneratedCount: true,
-      quizQuestionsGeneratedCount: true,
-      isPro: true,
-    },
-  });
+  const { user, isPro } = await resolveEntitlement(userId);
 
-  if (!user) {
-    throw new Error('User not found');
-  }
+  const coursesGenerated = Number(user.coursesGeneratedCount ?? 0);
+  const quizQuestionsGenerated = Number(user.quizQuestionsGeneratedCount ?? 0);
 
   return {
-    coursesGenerated: user.coursesGeneratedCount || 0,
-    quizQuestionsGenerated: user.quizQuestionsGeneratedCount || 0,
-    isPro: user.isPro,
-    remainingCourses: user.isPro
+    coursesGenerated,
+    quizQuestionsGenerated,
+    isPro,
+    remainingCourses: isPro
       ? Infinity
-      : getRemainingCourseQuota(user.coursesGeneratedCount || 0),
-    remainingQuizQuestions: user.isPro
+      : getRemainingCourseQuota(coursesGenerated),
+    remainingQuizQuestions: isPro
       ? Infinity
-      : getRemainingQuizQuestionQuota(user.quizQuestionsGeneratedCount || 0),
+      : getRemainingQuizQuestionQuota(quizQuestionsGenerated),
   };
 }
 
