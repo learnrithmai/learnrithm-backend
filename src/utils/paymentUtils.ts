@@ -190,6 +190,11 @@ export async function getUnifiedSubscriptionStatus(
     details: { reason: "No active subscription found" },
   };
 
+  // Track whether the RevenueCat entitlement was *explicitly expired* at decision
+  // time. If it was, the legacy `plan` field is stale and MUST NOT re-grant pro
+  // (B-3: expiry is enforced on the read side, not only via the EXPIRATION webhook).
+  let rcExpired = false;
+
   try {
     // 1. Check RevenueCat (highest priority - in-app purchases)
     // Debug logging to diagnose subscription status
@@ -205,9 +210,12 @@ export async function getUnifiedSubscriptionStatus(
     if (user.isPro === true) {
       logger.info(`[UnifiedSubscription] User ${user.email} has active RevenueCat subscription`);
 
-      // Check if subscription is expired
+      // B-3: Check expiry at decision time. If the RC entitlement is in the past,
+      // it is NOT pro — fall through to other providers, but do NOT use the stale
+      // `plan` field as a fallback (handled below via rcExpired).
       if (user.subscriptionExpiresAt && new Date(user.subscriptionExpiresAt) < new Date()) {
         logger.warning(`[UnifiedSubscription] RevenueCat subscription expired for ${user.email}`);
+        rcExpired = true;
         // Fall through to check other providers
       } else {
         logger.success(`[UnifiedSubscription] Returning Pro status for ${user.email} from RevenueCat`);
@@ -229,13 +237,21 @@ export async function getUnifiedSubscriptionStatus(
     }
 
     // 2. Check Polar/Paystack (web-based subscriptions)
-    // If subscriptions not provided, fetch them
-    const activeSubscriptions = subscriptions;
+    // Self-sufficient: if the caller did not pre-fetch, query Prisma now.
+    // (paymentUtils already imports `prisma`; the old circular-dep caveat is gone.)
+    let activeSubscriptions = subscriptions;
     if (!activeSubscriptions) {
-      // We can't import prisma here due to circular dependencies,
-      // so this should be called with subscriptions provided
-      logger.debug(`[UnifiedSubscription] No subscriptions provided, skipping web-based check`);
-      return defaultStatus;
+      try {
+        activeSubscriptions = await prisma.subscription.findMany({
+          where: { userId: user.id, status: { in: ['active', 'trialing'] } },
+        });
+      } catch (err) {
+        logger.error(
+          `[UnifiedSubscription] Failed to fetch subscriptions for ${user.email}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        activeSubscriptions = [];
+      }
     }
 
     // Find active subscriptions from web providers
@@ -275,7 +291,9 @@ export async function getUnifiedSubscriptionStatus(
     }
 
     // 3. Check user.plan field (legacy/fallback)
-    if (user.plan && user.plan !== "free") {
+    // B-3: skip this fallback when the RC entitlement was expired at decision
+    // time — the `plan` column is stale in that case and must not re-grant pro.
+    if (!rcExpired && user.plan && user.plan !== "free") {
       logger.info(`[UnifiedSubscription] User ${user.email} has plan: ${user.plan}`);
 
       return {
