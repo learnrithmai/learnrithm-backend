@@ -12,6 +12,8 @@
 import { RateLimiterMemory, RateLimiterRes } from "rate-limiter-flexible";
 import { Request, Response, NextFunction } from "express";
 import logger from "../../utils/chalkLogger";
+import { isUserPro } from "../../utils/paymentUtils";
+import type { User } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
 // Tier configuration
@@ -45,12 +47,25 @@ const premiumLimiter = new RateLimiterMemory({
 });
 
 // ---------------------------------------------------------------------------
-// Helper: determine if user has a premium plan
+// Helper: determine if a user has premium access.
+// B-2: routed through the unified entitlement check (isUserPro →
+// getUnifiedSubscriptionStatus) so RC isPro+expiry, Polar/Paystack active subs,
+// and the legacy plan field all agree. No more divergence from usageUtils.
+// Exported so tests can assert enforcement-path agreement.
 // ---------------------------------------------------------------------------
-
-function isPremiumPlan(plan: string | null | undefined): boolean {
-  if (!plan) return false;
-  return plan !== "free";
+export async function isPremiumUser(user: { id?: string } | undefined): Promise<boolean> {
+  if (!user?.id) return false;
+  try {
+    return await isUserPro(user as unknown as User);
+  } catch (err) {
+    // Fail closed: on lookup error, treat as free so we never accidentally grant
+    // premium limits. The unified check is self-sufficient (fetches subs itself).
+    logger.warn(
+      "AIRateLimiter: entitlement lookup failed, defaulting to free tier:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -63,10 +78,9 @@ export const aiRateLimiter = async (
   next: NextFunction,
 ): Promise<void> => {
   try {
-    // req.user is set by frontendSessionAuth (or passport auth)
-    const user = req.user as
-      | { id?: string; plan?: string | null }
-      | undefined;
+    // req.user is set by frontendSessionAuth (or passport auth) and is the full
+    // DB User row, so it carries isPro / plan / subscriptionExpiresAt / etc.
+    const user = req.user as { id?: string } | undefined;
 
     if (!user?.id) {
       // Should never happen — auth middleware runs first
@@ -74,7 +88,7 @@ export const aiRateLimiter = async (
       return;
     }
 
-    const premium = isPremiumPlan(user.plan);
+    const premium = await isPremiumUser(user);
     const limiter = premium ? premiumLimiter : freeLimiter;
     const tier = premium ? TIERS.premium : TIERS.free;
 

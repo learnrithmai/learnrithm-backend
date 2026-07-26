@@ -3,6 +3,7 @@ import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { notifyWelcomePro } from '@/services/oneSignalService';
 import { applyUserEntitlement } from '../utils/paymentUtils';
+import { claimWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEvents';
 
 interface PolarWebhookEvent {
     type: string;
@@ -124,7 +125,7 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
         purchasedAt: data.created_at ? new Date(data.created_at as string) : new Date(),
     });
 
-    // Referral system logic
+    // Referral system logic (B-5: idempotent — a retried order.paid must NOT double-pay)
     try {
         const userReferral = await prisma.userReferred.findFirst({
             where: { userId: user.id },
@@ -137,29 +138,44 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
                 });
 
                 if (referrer) {
-                    // Calculate 60% commission from the total amount (amount is already in dollars)
-                    const referralAmount = amount ? Number(amount) * 0.6 / 100 : 0; // 60% of the subscription price
-
-                    await prisma.partner.update({
-                        where: { id: referrer.id },
-                        data: {
-                            totalCashEarned: {
-                                increment: referralAmount
-                            },
-                            totalReferredUsers: referrer.totalReferredUsers + 1,
-                        },
+                    // Atomically claim this order's referral payout via the WebhookEvent
+                    // unique constraint. A retried order.paid (same data.id) yields the
+                    // SAME eventId, so the claim returns false and the payout is skipped.
+                    const referralEventId = `polar_referral_order_${data.id}`;
+                    const owned = await claimWebhookEvent(referralEventId, 'polar:referral_order', {
+                        orderId: data.id,
+                        userId: user.id,
+                        partnerId: referrer.id,
                     });
 
-                    await prisma.referralCode.update({
-                        where: { code: userReferral.refCodeUsed },
-                        data: {
-                            referredAmount: {
-                                increment: referralAmount
-                            },
-                        },
-                    });
+                    if (!owned) {
+                        log.info(`Referral payout for order ${data.id} already claimed — skipping (idempotent)`);
+                    } else {
+                        // Calculate 60% commission from the total amount (amount is already in dollars)
+                        const referralAmount = amount ? Number(amount) * 0.6 / 100 : 0; // 60% of the subscription price
 
-                    log.success(`Referral processed: $${referralAmount.toFixed(2)} for partner ${referrer.id}`);
+                        await prisma.partner.update({
+                            where: { id: referrer.id },
+                            data: {
+                                totalCashEarned: {
+                                    increment: referralAmount
+                                },
+                                totalReferredUsers: referrer.totalReferredUsers + 1,
+                            },
+                        });
+
+                        await prisma.referralCode.update({
+                            where: { code: userReferral.refCodeUsed },
+                            data: {
+                                referredAmount: {
+                                    increment: referralAmount
+                                },
+                            },
+                        });
+
+                        await markWebhookEventProcessed(referralEventId, true);
+                        log.success(`Referral processed: $${referralAmount.toFixed(2)} for partner ${referrer.id}`);
+                    }
                 }
             } catch (err: unknown) {
                 log.error("Error processing partner referral:", err instanceof Error ? err.message : String(err));

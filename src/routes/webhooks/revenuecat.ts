@@ -8,6 +8,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { Router } from 'express';
+import * as Sentry from '@sentry/node';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { isValidObjectId } from '@/utils/userUtils';
@@ -20,6 +21,7 @@ import {
   sendExpoSubscriptionExpirationNotification,
   sendExpoBillingIssueNotification
 } from '@/services/expoNotificationService';
+import { enqueueWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEvents';
 
 const router = Router();
 
@@ -569,31 +571,84 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
+ * Build a deterministic event id for a RevenueCat event.
+ * RC does not send a top-level id, so we compose one from the stable identifying
+ * fields. Retries carry the SAME payload, so they produce the SAME id → the
+ * WebhookEvent unique constraint makes retries idempotent.
+ */
+function buildRevenueCatEventId(event: RevenueCatEvent): string {
+  const tx = event.transaction_id || 'notx';
+  const ts = event.purchased_at_ms || event.expiration_at_ms || 0;
+  const appUserId = event.app_user_id || event.original_app_user_id || 'anon';
+  return `rc_${event.type}_${appUserId}_${tx}_${ts}`;
+}
+
+/**
  * POST /api/webhooks/revenuecat
  *
  * Main webhook endpoint for RevenueCat events.
- * Responds immediately with 200, then processes events asynchronously.
+ *
+ * B-4 (durable): the event is enqueued to `WebhookEvent` BEFORE we respond, so a
+ * crash after the 200 cannot lose a conversion. The 200 is returned only once the
+ * event is safely persisted. Processing then runs to completion and records the
+ * outcome; failures are captured to Sentry instead of being silently dropped.
  */
 router.post('/', verifyRevenueCatWebhook, async (req: Request, res: Response) => {
-  // Respond with 200 immediately — RevenueCat expects a fast response.
-  // Process the event asynchronously.
-  res.status(200).json({ received: true });
+  const { api_version, event } = req.body as RevenueCatWebhookBody;
 
+  if (!event) {
+    log.error('[RevenueCat Webhook] No event in request body');
+    res.status(400).json({ error: 'No event in request body' });
+    return;
+  }
+
+  // Deterministic id → idempotent across RC retries.
+  const eventId = buildRevenueCatEventId(event);
+
+  // 1. Enqueue BEFORE responding. If this fails, return 500 so RevenueCat retries.
+  let alreadyProcessed = false;
   try {
-    const { api_version, event } = req.body as RevenueCatWebhookBody;
+    const enqueued = await enqueueWebhookEvent(eventId, `revenuecat:${event.type}`, req.body);
+    alreadyProcessed = enqueued.alreadyProcessed;
+  } catch (err) {
+    log.error(
+      '[RevenueCat Webhook] Failed to enqueue event — returning 500 so RC retries:',
+      err instanceof Error ? err.message : String(err),
+    );
+    Sentry.captureException(err, {
+      tags: { source: 'revenuecat-webhook', stage: 'enqueue' },
+      extra: { eventId, eventType: event.type },
+    });
+    res.status(500).json({ error: 'Failed to enqueue event' });
+    return;
+  }
 
-    if (!event) {
-      log.error('[RevenueCat Webhook] No event in request body');
-      return;
-    }
+  // 2. Respond 200 now that the event is durably stored. RC expects a fast reply.
+  res.status(200).json({ received: true, eventId, deduplicated: alreadyProcessed });
 
-    log.info(`[RevenueCat Webhook] Received event: ${event.type}, API version: ${api_version}`);
-    log.info(`[RevenueCat Webhook] Event payload - app_user_id: ${event.app_user_id}, entitlement_ids: ${JSON.stringify(event.entitlement_ids)}, product_id: ${event.product_id}`);
+  // 3. If this exact event was already fully processed, do not re-run side effects.
+  if (alreadyProcessed) {
+    log.info(`[RevenueCat Webhook] Event ${eventId} already processed — skipping`);
+    return;
+  }
 
+  log.info(`[RevenueCat Webhook] Received event: ${event.type}, API version: ${api_version}`);
+  log.info(`[RevenueCat Webhook] Event payload - app_user_id: ${event.app_user_id}, entitlement_ids: ${JSON.stringify(event.entitlement_ids)}, product_id: ${event.product_id}`);
+
+  // 4. Process asynchronously (the 200 is already sent) and record the outcome.
+  try {
     await handleRevenueCatEvent(event);
+    await markWebhookEventProcessed(eventId, true);
+    log.info(`[RevenueCat Webhook] Event ${eventId} processed successfully`);
   } catch (error) {
-    // Don't throw — the 200 was already sent. Log for monitoring.
-    log.error('[RevenueCat Webhook] Error processing event:', error instanceof Error ? error.message : String(error));
+    const msg = error instanceof Error ? error.message : String(error);
+    log.error('[RevenueCat Webhook] Error processing event:', msg);
+    await markWebhookEventProcessed(eventId, false, msg);
+    // Surface the failure instead of silently dropping it.
+    Sentry.captureException(error, {
+      tags: { source: 'revenuecat-webhook', stage: 'process' },
+      extra: { eventId, eventType: event.type, appUserId: event.app_user_id },
+    });
   }
 });
 
