@@ -711,34 +711,34 @@ export async function generateAnalyticsReport(
       .slice(0, 5);
 
     // LEARNING PROGRESS ANALYTICS
-    // Get user course progress data
-    const userCourses = await prisma.userCourse.findMany({
+    // Per-user course data lives on the Course model (each row is a user's generated
+    // course, carrying its own progress + completed flag). The original code queried
+    // UserCourse, an empty schema stub, which threw "Unknown argument lastAccessed".
+    // updatedAt is the best available proxy for lastAccessed (last course activity).
+    const userCourses = await prisma.course.findMany({
       where: {
-        lastAccessed: {
+        updatedAt: {
           gte: startDate,
           lte: endDate
         }
       },
       select: {
-        id: true,
         progress: true,
-        quizzesTaken: true,
-        completedAt: true,
-        lastAccessed: true,
-        userId: true
+        completed: true
       }
     });
 
     // Calculate learning progress metrics
     const totalCourseEnrollments = userCourses.length;
-    const completedCourses = userCourses.filter(course => course.completedAt).length;
+    const completedCourses = userCourses.filter(course => course.completed).length;
     const courseCompletionRate = totalCourseEnrollments > 0 ? (completedCourses / totalCourseEnrollments) * 100 : 0;
 
     const averageProgress = totalCourseEnrollments > 0
-      ? userCourses.reduce((sum, course) => sum + (course.progress || 0), 0) / totalCourseEnrollments
+      ? userCourses.reduce((sum, course) => sum + (Number(course.progress) || 0), 0) / totalCourseEnrollments
       : 0;
 
-    const totalQuizzesInCourses = userCourses.reduce((sum, course) => sum + (course.quizzesTaken || 0), 0);
+    // Per-course quiz counts are not modeled on Course, so this metric is unavailable.
+    const totalQuizzesInCourses = 0;
 
     // Progress distribution analysis
     const progressRanges = {
@@ -751,10 +751,10 @@ export async function generateAnalyticsReport(
     };
 
     userCourses.forEach(course => {
-      if (course.completedAt) {
+      if (course.completed) {
         progressRanges['Completed']++;
       } else {
-        const progress = course.progress || 0;
+        const progress = Number(course.progress) || 0;
         if (progress <= 20) progressRanges['0-20%']++;
         else if (progress <= 40) progressRanges['21-40%']++;
         else if (progress <= 60) progressRanges['41-60%']++;
