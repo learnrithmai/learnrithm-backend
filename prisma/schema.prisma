@@ -14,36 +14,23 @@ type AssignmentGradeRecommendedResources {
 }
 
 type AuditLogDetails {
-  completionTokens Int?
-  durationMs       Int?
-  email            String?
-  /// Multiple data types found: Float: 87.5%, Int: 12.5% out of 120 sampled entries
+  /// Multiple data types found: Int: 78.7%, BigInt: 21.3% out of 127 sampled entries
+  completionTokens Json?
+  /// Multiple data types found: Int: 78.6%, BigInt: 21.4% out of 126 sampled entries
+  durationMs       Json?
+  /// Multiple data types found: Float: 81.1%, Int: 18.9% out of 127 sampled entries
   estimatedCost    Json?
-  existingUser     Boolean?
   method           String?
   model            String?
   partnerId        String?
   partnerName      String?
   path             String?
-  promptTokens     Int?
+  /// Multiple data types found: Int: 78.7%, BigInt: 21.3% out of 127 sampled entries
+  promptTokens     Json?
   referralCode     String?
   source           String?
-  totalTokens      Int?
-  validationResult AuditLogDetailsValidationResult?
-  validationTimeMs Int?
-}
-
-type AuditLogDetailsValidationResult {
-  details      AuditLogDetailsValidationResultDetails
-  isAvailable  Boolean
-  isDisposable Boolean
-  isValid      Boolean
-  message      String
-}
-
-type AuditLogDetailsValidationResultDetails {
-  domainType  String
-  formatValid Boolean
+  /// Multiple data types found: Int: 78.7%, BigInt: 21.3% out of 127 sampled entries
+  totalTokens      Json?
 }
 
 type CourseMetadata {
@@ -372,6 +359,13 @@ type PayoutRequestStripeDetails {
   email String
 }
 
+type PaywallEventEventData {
+  component_id     String?
+  /// Could not determine type: the field only had null or empty values in the sample set.
+  entitlement_ids  Json?
+  interaction_type String?
+}
+
 type QuizAnalysisRecommendedResources {
   description String
   title       String
@@ -381,7 +375,7 @@ type QuizAnalysisRecommendedResources {
 type QuizResultFailedConcepts {
   correctAnswer String?
   explanation   String
-  /// Multiple data types found: String: 81.6%, Int: 18.4% out of 38 sampled entries
+  /// Multiple data types found: String: 92.3%, Int: 7.7% out of 91 sampled entries
   id            Json
   question      String
   userAnswer    String?
@@ -392,7 +386,7 @@ type QuizResultQuestions {
   difficulty     String?
   educationLevel String?
   explanation    String?
-  /// Multiple data types found: String: 10.9%, Int: 89.1% out of 1986 sampled entries
+  /// Multiple data types found: String: 14.1%, Int: 85.9% out of 2059 sampled entries
   id             Json?
   isAiGenerated  Boolean?
   isCorrect      Boolean?
@@ -510,7 +504,8 @@ type UserLearningProfileIrtAbilityBySubjectPrinciplesAndCasesAndAuthors {
 }
 
 type UserLearningProfileKnowledgeState {
-  mathematics UserLearningProfileKnowledgeStateMathematics?
+  mathematics                      UserLearningProfileKnowledgeStateMathematics?
+  principles_and_cases_and_authors UserLearningProfileKnowledgeStatePrinciplesAndCasesAndAuthors? @map("principles and cases and authors")
 }
 
 type UserLearningProfileKnowledgeStateMathematics {
@@ -535,6 +530,10 @@ type UserLearningProfileKnowledgeStateMathematicsLimits {
   alpha   Int
   beta    Int
   mastery Float
+}
+
+type UserLearningProfileKnowledgeStatePrinciplesAndCasesAndAuthors {
+  Y2013 UserLearningProfileKnowledgeStatePrinciplesAndCasesAndAuthors2013? @map("2013")
 }
 
 type UserLearningProfileKnowledgeStatePrinciplesAndCasesAndAuthors2013 {
@@ -590,43 +589,8 @@ type UserLearningProfileLearningTrajectoryStateProbabilities {
   struggling Float
 }
 
-type UserPreviousData {
-  completeUserData     UserPreviousDataCompleteUserData
-  dataRetainedUntil    String
-  deletionDate         String
-  deletionReason       String
-  legalRetentionReason String
-  originalEmail        String
-  originalName         String
-}
-
-type UserPreviousDataCompleteUserData {
-  birthDate       String?
-  country         String?
-  createdAt       String?
-  email           String
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  facebook        Json?
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  howDidYouFindUs Json?
-  image           String?
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  instagram       Json?
-  isVerified      Boolean
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  linkedin        Json?
-  method          String
-  name            String
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  phoneNumber     Json?
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  whoAreYou       Json?
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  x               Json?
-}
-
 type UserProgressTopicProgress {
-  Human_Physiology_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             Int? @map(" Human Physiology ")
+  Human_Physiology_2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            Int? @map(" Human Physiology ")
   Physical_Geography_101                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        Int? @map(" Physical Geography 101")
   SS1_third_term_Physics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        Int? @map(" SS1 third term Physics")
   A_Levels_English_Literature__2025_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            Int? @map("A Levels English Literature (2025)")
@@ -711,6 +675,7 @@ type UserProgressTopicProgress {
   How_to_code                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   Int? @map("How to code")
   How_to_cook_rice_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             Int? @map("How to cook rice ")
   How_to_make_ommlete_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          Int? @map("How to make ommlete ")
+  Human_Physiology_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             Int? @map("Human Physiology ")
   Human_Resources_Management_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   Int? @map("Human Resources Management ")
   Humanitarian_law                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              Int? @map("Humanitarian law")
   I_m_studying_physical_science_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                Int? @map("I'm studying physical science ")
@@ -1224,7 +1189,7 @@ model AssignmentSubmission {
 model AuditLog {
   id           String          @id @default(auto()) @map("_id") @db.ObjectId
   action       String
-  /// Multiple data types found: String: 0.5%, DateTime (Date): 99.5% out of 1000 sampled entries
+  /// Multiple data types found: String: 3%, DateTime (Date): 97% out of 1000 sampled entries
   createdAt    Json
   details      AuditLogDetails
   entityId     String?
@@ -1292,7 +1257,6 @@ model Conversation {
   title                 String
   updatedAt             DateTime  @db.Date
   userId                String
-  messages              Message[]
 }
 
 model Course {
@@ -1305,62 +1269,31 @@ model Course {
   createdAt          DateTime        @db.Date
   description        String?
   difficulty         String
+  isFinalTopic       Boolean
   isPublic           Boolean?
   mainTopic          String
   metadata           CourseMetadata?
+  nextTopicId        String?
   originalCourseName String?
+  parentCourseId     String?
+  previousTopicId    String?
   progress           BigInt
   publicId           String?
   selectedSubtopics  String?
   sharedAt           DateTime?       @db.Date
   subtopic           String
   title              String
+  topicOrder         BigInt?
   updatedAt          DateTime        @db.Date
   userEmail          String
   /// Multiple data types found: String: 0.4%, String (ObjectId): 99.6% out of 449 sampled entries
   userId             Json?
   videoId            String?
   viewCount          BigInt?
-  isFinalTopic       Boolean         @default(false)
-  topicOrder         Int?
-  previousTopicId    String?
-  nextTopicId        String?
-  parentCourseId     String?
-  topics            Topic[]
 
   @@index([userEmail])
   @@index([updatedAt])
   @@index([userEmail, updatedAt])
-}
-
-// Topic model representing individual lessons within a course
-model Topic {
-  id               String         @id @default(auto()) @map("_id") @db.ObjectId
-  courseId         String         @db.ObjectId
-  title            String
-  moduleIndex      Int
-  lessonIndex      Int
-  theory           String
-  youtubeVideoId   String?
-  image            String?
-  order            Int
-  quizGenerated    Boolean        @default(false)
-  quizRequired     Boolean        @default(true)
-  quizScore        Int?
-  quizStatus       QuizStatus     @default(NOT_STARTED)
-  lessonCompleted  Boolean        @default(false)
-  completedAt      DateTime?      @db.Date
-  createdAt        DateTime       @default(now()) @db.Date
-  updatedAt        DateTime       @updatedAt @db.Date
-  course           Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  @@index([courseId])
-  @@index([courseId, order])
-}
-
-enum QuizStatus {
-  NOT_STARTED
-  PASSED
-  FAILED
 }
 
 model Feedback {
@@ -1390,12 +1323,11 @@ model LocalProduct {
 }
 
 model Message {
-  id             String       @id @default(auto()) @map("_id") @db.ObjectId
-  conversationId String       @db.ObjectId
-  role           String // "user", "assistant", "system"
-  content        String // Message text content
-  timestamp      DateTime     @db.Date
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  content        String
+  conversationId String   @db.ObjectId
+  role           String
+  timestamp      DateTime @db.Date
 
   @@index([conversationId])
   @@index([timestamp])
@@ -1410,7 +1342,7 @@ model Notifier {
   email      String
   notify     DateTime @db.Date
   notifyType String
-  /// Multiple data types found: String: 3.1%, String (ObjectId): 96.9% out of 1000 sampled entries
+  /// Multiple data types found: String: 2.9%, String (ObjectId): 97.1% out of 1000 sampled entries
   userId     Json
 }
 
@@ -1441,21 +1373,35 @@ model PayoutRequest {
   updatedAt     DateTime                    @db.Date
 }
 
+model PaywallEvent {
+  id        String                @id @default(auto()) @map("_id") @db.ObjectId
+  createdAt DateTime              @db.Date
+  eventData PaywallEventEventData
+  eventType String
+  timestamp DateTime              @db.Date
+  userId    String                @db.ObjectId
+
+  @@index([userId])
+  @@index([eventType])
+  @@index([timestamp])
+}
+
 model Question {
   id String @id @default(auto()) @map("_id") @db.ObjectId
 }
 
 model QuizAnalysis {
-  id                String      @id @default(auto()) @map("_id") @db.ObjectId
-  aiSuggestions     String[]
-  bestTopics        String[]
-  detailedAnalysis  String
-  generatedAt       DateTime    @db.Date
-  modelUsed         String?
-  needsImprovement  String[]
-  quizResultId      String      @unique @db.ObjectId
-  quizResult        QuizResult? @relation("QuizAnalysis", fields: [quizResultId], references: [id])
-  strengthsAnalysis String
+  id                   String                             @id @default(auto()) @map("_id") @db.ObjectId
+  aiSuggestions        String[]
+  bestTopics           String[]
+  detailedAnalysis     String
+  generatedAt          DateTime                           @db.Date
+  modelUsed            String?
+  needsImprovement     String[]
+  quizResultId         String                             @unique @db.ObjectId
+  recommendedResources QuizAnalysisRecommendedResources[]
+  strengthsAnalysis    String
+  quizResult           QuizResult                         @relation(fields: [quizResultId], references: [id], onDelete: Cascade)
 }
 
 model QuizCourseRecommendation {
@@ -1506,18 +1452,19 @@ model QuizResult {
   failedConcepts    QuizResultFailedConcepts[]
   failedQuestionIds String[]
   questions         QuizResultQuestions[]
+  quizType          String?
   score             BigInt
   subtopics         String[]
   timeSpent         BigInt
   topic             String
+  topicOrder        BigInt?
+  topicsCovered     String?
   totalQuestions    BigInt
   userCountry       String?
   userEmail         String
   userId            String                     @db.ObjectId
-  analysis          QuizAnalysis?              @relation("QuizAnalysis")
-  quizType          String?
-  topicsCovered     String?
-  topicOrder        Int?
+  analysis          QuizAnalysis?
+  reward            QuizReward?
 
   @@index([userEmail])
   @@index([userId])
@@ -1535,6 +1482,7 @@ model QuizReward {
   coinsEarned  BigInt
   quizResultId String   @unique @db.ObjectId
   xpEarned     BigInt
+  quizResult   QuizResult @relation(fields: [quizResultId], references: [id], onDelete: Cascade)
 }
 
 model ReferralCode {
@@ -1644,10 +1592,40 @@ model Token {
   @@unique([userId, tokenType])
 }
 
+model Topic {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  courseId        String   @db.ObjectId
+  createdAt       DateTime @db.Date
+  image           String
+  lessonCompleted Boolean
+  lessonIndex     BigInt
+  moduleIndex     BigInt
+  order           BigInt
+  quizGenerated   Boolean
+  quizRequired    Boolean
+  quizStatus      String
+  theory          String
+  title           String
+  updatedAt       DateTime @db.Date
+  youtubeVideoId  String
+}
+
 model TopicCount {
   id    String @id @default(auto()) @map("_id") @db.ObjectId
   /// Field referred in an index, but found no data to define the type.
   topic Json?  @unique
+}
+
+model TopicProgress {
+  id               String @id @default(auto()) @map("_id") @db.ObjectId
+  /// Field referred in an index, but found no data to define the type.
+  courseIdentifier Json?
+  /// Field referred in an index, but found no data to define the type.
+  userId           Json?
+
+  @@unique([userId, courseIdentifier])
+  @@index([userId])
+  @@index([courseIdentifier])
 }
 
 model Transaction {
@@ -1657,18 +1635,18 @@ model Transaction {
 }
 
 model User {
-  id                          String            @id @default(auto()) @map("_id") @db.ObjectId
+  id                          String    @id @default(auto()) @map("_id") @db.ObjectId
   age                         BigInt?
   appleId                     String?
-  googleId                    String? // Added for native Google Sign-In
   archived                    Boolean?
-  archivedAt                  DateTime?         @db.Date
-  archivedReason              String?
-  birthDate                   DateTime?         @db.Date
+  birthDate                   DateTime? @db.Date
   country                     String?
   coursesGeneratedCount       BigInt?
-  createdAt                   DateTime          @db.Date
-  email                       String            @unique
+  createdAt                   DateTime  @db.Date
+  email                       String    @unique
+  expoPlatform                String?
+  expoPushToken               String?
+  expoTokenUpdatedAt          DateTime? @db.Date
   facebook                    String?
   howDidYouFindUs             String?
   image                       String?
@@ -1677,42 +1655,24 @@ model User {
   isPro                       Boolean?
   isVerified                  Boolean
   language                    String?
-  lastLogin                   DateTime          @db.Date
+  lastLogin                   DateTime  @db.Date
   linkedin                    String?
   method                      String
   name                        String
+  notificationsEnabled        Boolean?
   oneSignalEnabled            Boolean?
-  // OneSignal Legacy (fix existing backend API issues)
-  oneSignalPlayerId           String?
-  // Token source tracking for migration
-  oneSignalPlayerIdSource     String?
-  // Expo Notifications
-  expoPushToken               String?
-  expoPlatform                String?
-  expoTokenUpdatedAt          DateTime?
-  notificationsEnabled        Boolean?          @default(false)
   parentsEmail                String?
   password                    String?
+  paywallDismissCount         BigInt?
+  paywallImpressions          BigInt?
   phoneNumber                 String?
   plan                        String
-  subscriptionStatus          String?
-  subscriptionPlan            String?
-  subscriptionExpiresAt       DateTime?         @db.Date
-  subscriptionPurchasedAt     DateTime?         @db.Date
-  previousData                UserPreviousData?
   privacyPolicy               Boolean?
   quizQuestionsGeneratedCount BigInt?
   /// Could not determine type: the field only had null or empty values in the sample set.
   revenuecatEntitlements      Json?
-  revenuecatUserId            String? // RevenueCat user ID mapping
   whoAreYou                   String?
   x                           String?
-  // Paywall conversion tracking
-  paywallImpressions          BigInt            @default(0)
-  lastPaywallInteraction      DateTime?         @db.Date
-  paywallConversionStage      String? // 'awareness', 'interest', 'consideration', 'intent'
-  paywallDismissCount         BigInt            @default(0)
-  lastPaywallClosedAt         DateTime?         @db.Date
 }
 
 model UserActivity {
@@ -1808,19 +1768,6 @@ model WebhookEvent {
   @@index([eventType])
   @@index([processed])
   @@index([createdAt])
-}
-
-model PaywallEvent {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId    String   @db.ObjectId
-  eventType String // 'impression', 'closed', 'payment_cancelled', 'exit_offer_shown', 'component_interaction'
-  eventData Json?
-  timestamp DateTime @db.Date
-  createdAt DateTime @default(now()) @db.Date
-
-  @@index([userId])
-  @@index([eventType])
-  @@index([timestamp])
 }
 
 model ambassadors {
@@ -1973,7 +1920,7 @@ model messages {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   content        String
   conversationId String   @db.ObjectId
-  /// Multiple data types found: String: 87.4%, Array(MessagesFiles): 12.6% out of 318 sampled entries
+  /// Multiple data types found: String: 89.5%, Array(MessagesFiles): 10.5% out of 330 sampled entries
   files          Json?
   role           String
   timestamp      DateTime @db.Date
@@ -2002,7 +1949,7 @@ model partner {
   referredByEmail    String?
   startDate          DateTime @db.Date
   tiktok             String?
-  /// Multiple data types found: Float: 95.6%, BigInt: 4.4% out of 160 sampled entries
+  /// Multiple data types found: Float: 95.7%, BigInt: 4.3% out of 161 sampled entries
   totalCashEarned    Json
   totalReferredUsers BigInt
   verified           Boolean
@@ -2021,7 +1968,7 @@ model referralCode {
   name           String
   partnerEmail   String
   partnerId      String
-  /// Multiple data types found: Float: 92.5%, BigInt: 7.5% out of 107 sampled entries
+  /// Multiple data types found: Float: 92.6%, BigInt: 7.4% out of 108 sampled entries
   referredAmount Json
 }
 
@@ -2054,28 +2001,4 @@ model user_level_progress {
   @@unique([userId, courseGroupId])
   @@index([userId])
   @@index([courseGroupId])
-}
-
-model TopicProgress {
-  id                 String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId             String   @db.ObjectId
-  userEmail          String
-  courseIdentifier   String
-
-  // New fields for course-centric navigation (backward compatible)
-  currentTopicIndices   String?  // Format: "moduleIndex-lessonIndex" (e.g., "0-1")
-  lastCompletedIndices  String?  // Same format
-
-  // Keep existing fields for backward compatibility during transition
-  currentTopic         String?   // Old topicId format (deprecated but still used)
-  lastCompletedTopic    String?   // Old topicId format (deprecated but still used)
-
-  quizPending        Boolean  @default(false)
-  quizRequired       Boolean  @default(true)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
-
-  @@unique([userId, courseIdentifier])
-  @@index([userId])
-  @@index([courseIdentifier])
 }
