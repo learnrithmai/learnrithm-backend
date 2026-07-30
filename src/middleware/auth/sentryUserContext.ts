@@ -166,27 +166,43 @@ export const sentryRequestContext = (req: Request, res: Response, next: NextFunc
  * Error tracking middleware
  * Captures errors with user and request context
  */
+/**
+ * Best-effort serialization for Sentry context. Returns undefined rather than
+ * throwing: `JSON.stringify(undefined)` yields the value `undefined` (not a
+ * string), and circular structures throw outright. Either case used to blow up
+ * this middleware and swallow the error we were trying to report.
+ */
+const safeStringify = (value: unknown, maxLength = 1000): string | undefined => {
+  if (value === undefined || value === null) return undefined;
+  try {
+    const serialized = JSON.stringify(value);
+    return typeof serialized === 'string' ? serialized.slice(0, maxLength) : undefined;
+  } catch {
+    return '[unserializable]';
+  }
+};
+
 export const sentryErrorTracker = (error: Error, req: Request, res: Response, next: NextFunction) => {
   try {
     // Capture exception with additional context
     Sentry.captureException(error, {
       tags: {
-        error_type: error.constructor.name,
+        error_type: error?.constructor?.name ?? typeof error,
         route: req.path,
         method: req.method,
       },
       extra: {
         user_id: (req.user as any)?.id,
         request_id: req.id,
-        error_message: error.message,
-        stack_trace: error.stack,
+        error_message: error?.message,
+        stack_trace: error?.stack,
       },
       contexts: {
         request: {
           method: req.method,
           path: req.path,
-          query: JSON.stringify(req.query),
-          body: JSON.stringify(req.body).substring(0, 1000),
+          query: safeStringify(req.query),
+          body: safeStringify(req.body),
         },
         user: req.user ? {
           id: (req.user as any).id,
