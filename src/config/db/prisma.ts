@@ -139,23 +139,40 @@ try {
   // Non-fatal - continue without log monitoring
 }
 
+/**
+ * Recursively convert BigInt values to Numbers so results are JSON-serializable.
+ *
+ * This deliberately walks the structure instead of round-tripping through
+ * JSON.parse(JSON.stringify(...)): JSON.stringify invokes Date.prototype.toJSON,
+ * which silently turned every Date returned by Prisma into an ISO string while
+ * the generated types still claimed `Date`. That mismatch is invisible to
+ * TypeScript and caused runtime failures like `createdAt.getTime is not a
+ * function`. Dates (and any other non-plain object) are returned untouched.
+ */
+function convertBigInts(value: any): any {
+  if (typeof value === 'bigint') return Number(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (value instanceof Date) return value;
+  if (Array.isArray(value)) return value.map(convertBigInts);
+
+  // Only walk plain objects; leave Buffer, Decimal, ObjectId, etc. intact.
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+
+  const out: Record<string, any> = {};
+  for (const [key, val] of Object.entries(value)) {
+    out[key] = convertBigInts(val);
+  }
+  return out;
+}
+
 // Create extended Prisma client with BigInt serialization
 const prisma = basePrisma.$extends({
   name: 'bigintSerialization',
   query: {
     $allOperations: ({ query, args }) => {
       const result = query(args);
-      // Convert BigInt values to Numbers for JSON serialization
-      return Promise.resolve(result).then((data) => {
-        if (data && typeof data === 'object') {
-          return JSON.parse(
-            JSON.stringify(data, (_, value) =>
-              typeof value === 'bigint' ? Number(value) : value
-            )
-          );
-        }
-        return data;
-      });
+      return Promise.resolve(result).then((data) => convertBigInts(data));
     },
   },
 });

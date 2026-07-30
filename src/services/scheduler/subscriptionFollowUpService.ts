@@ -105,7 +105,7 @@ export const processNonSubscribedUsersBatch = async (): Promise<number> => {
     
     for (const user of users) {
       try {        // Calculate days since registration
-        const createdAt = user.createdAt || new Date();
+        const createdAt = user.createdAt ? new Date(user.createdAt) : new Date();
         const daysSinceRegistration = Math.round(
           (new Date().getTime() - createdAt.getTime()) / (1000 * 60 * 60 * 24)
         );
