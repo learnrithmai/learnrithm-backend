@@ -125,7 +125,7 @@ const hasUserActivityToday = async (userId: string): Promise<boolean> => {
     if (quizzesToday) return true;
 
     // Check for any course progress updates today
-    const progressToday = await prisma.courseProgress.findFirst({
+    const progressToday = await prisma.userProgress.findFirst({
       where: {
         userId: userId,
         updatedAt: {
@@ -162,7 +162,7 @@ export const processStreakReminderBatch = async (): Promise<number> => {
     for (const user of users) {
       try {
         // Check if they've reached a milestone
-        if (STREAK_MILESTONES.includes(user.currentStreak) && user.currentStreak > user.longestStreak - 1) {
+        if (STREAK_MILESTONES.includes(user.currentStreak) && Number(user.currentStreak) > Number(user.longestStreak) - 1) {
           // Send milestone notification
           await notifyStreakMilestone(user.id, user.currentStreak);
           logger.info(`Sent streak milestone notification to ${user.email} for ${user.currentStreak} days`);

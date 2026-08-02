@@ -3,6 +3,7 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
+import { sendNotificationToDevice, sendNotificationToUser } from "@/services/oneSignalService";
 
 const router = Router();
 
@@ -169,7 +170,6 @@ router.post(
       if (playerId) {
         console.log('[OneSignal] Test notification requested (by Player ID):', { playerId });
 
-        const { sendNotificationToDevice } = await import("@/services/oneSignalService");
         const result = await sendNotificationToDevice(
           playerId,
           title || "Test Notification",
@@ -200,7 +200,6 @@ router.post(
 
       console.log('[OneSignal] Test notification requested (authenticated):', { userId, title, message });
 
-      const { sendNotificationToUser } = await import("@/services/oneSignalService");
       const result = await sendNotificationToUser(userId, title, message);
 
       if (result.success) {
