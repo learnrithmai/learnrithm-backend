@@ -2,6 +2,14 @@ import logger from "./chalkLogger";
 import prisma from "@/config/db/prisma";
 import type { Prisma, User, Subscription } from "@prisma/client";
 
+/** Subset of User fields needed for subscription checks — accepts both full and select-query users. */
+export type SafeUser = Pick<User,
+  | "id" | "email" | "isPro" | "plan"
+  | "revenuecatEntitlements" | "revenuecatUserId"
+  | "subscriptionStatus" | "subscriptionPlan"
+  | "subscriptionExpiresAt" | "subscriptionPurchasedAt"
+>;
+
 // Types for unified subscription checking
 type SubscriptionSource = "revenuecat" | "polar" | "paystack" | "none";
 type UnifiedSubscriptionStatus = {
@@ -177,7 +185,7 @@ export function formattedPlan(
  * @returns Unified subscription status with source information
  */
 export async function getUnifiedSubscriptionStatus(
-  user: User,
+  user: SafeUser,
   subscriptions?: Subscription[]
 ): Promise<UnifiedSubscriptionStatus> {
   // Default free status
@@ -325,7 +333,7 @@ export async function getUnifiedSubscriptionStatus(
  * @returns boolean indicating if user has Pro access
  */
 export async function isUserPro(
-  user: User,
+  user: SafeUser,
   subscriptions?: Subscription[]
 ): Promise<boolean> {
   const status = await getUnifiedSubscriptionStatus(user, subscriptions);
@@ -340,7 +348,7 @@ export async function isUserPro(
  * @returns Detailed subscription information
  */
 export async function getSubscriptionDetails(
-  user: User,
+  user: SafeUser,
   subscriptions?: Subscription[]
 ): Promise<{
   isPro: boolean;
