@@ -4,7 +4,8 @@ import log from "@/utils/chalkLogger";
 import * as Sentry from "@sentry/node";
 
 interface CustomNodeJsGlobal extends Global {
-  prisma: PrismaClient;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  prisma: any;
 }
 
 declare const global: CustomNodeJsGlobal;

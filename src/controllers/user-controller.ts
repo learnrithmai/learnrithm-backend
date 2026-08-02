@@ -5,6 +5,7 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { profile } from "@/validations/userSchema";
 import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
 import { compare } from "bcryptjs";
+import { sendEmail } from "@/utils/emailUtils";
 
 /**
  * Get a single user by ID.
@@ -51,7 +52,7 @@ export const getUser = asyncWrapper(
           x: user.x ?? undefined,
           howDidYouFindUs: user.howDidYouFindUs || "unknown",
           whoAreYou: user.whoAreYou || "unknown",
-          age: user.age || 0,
+          age: Number(user.age || 0),
           parentsEmail: user.parentsEmail || undefined,
         },
         subscriptions,
@@ -641,8 +642,6 @@ export const exportUserData = asyncWrapper(
         },
       };
 
-      // Import email utilities
-      const { sendEmail } = await import('@/utils/emailUtils');
       const { format } = await import('date-fns');
 
       // Create email content with user data

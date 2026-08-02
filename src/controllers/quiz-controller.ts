@@ -74,8 +74,8 @@ function computeScore(
     return (
       acc +
       (userAnswer &&
-      correctAnswer &&
-      String(userAnswer).trim() === String(correctAnswer).trim()
+        correctAnswer &&
+        String(userAnswer).trim() === String(correctAnswer).trim()
         ? 1
         : 0)
     );
@@ -384,9 +384,9 @@ export const submitSession = async (req: Request, res: Response) => {
         subtopics: session.subtopics,
         questions: completedQuestions,
         score,
-        totalQuestions: total,
+        totalQuestions: Number(total),
         accuracy,
-        timeSpent: timeSpent ?? null,
+        timeSpent: Number(timeSpent ?? 0),
         completed: true,
         failedQuestionIds,
         createdAt: new Date(),
@@ -407,12 +407,12 @@ export const submitSession = async (req: Request, res: Response) => {
 
     const existingParticipants = Array.isArray(session.participants)
       ? session.participants.map((p: unknown) => {
-          try {
-            return typeof p === "string" ? JSON.parse(p) : p;
-          } catch {
-            return p;
-          }
-        })
+        try {
+          return typeof p === "string" ? JSON.parse(p) : p;
+        } catch {
+          return p;
+        }
+      })
       : [];
 
     await tx.sharedQuizSession.update({
@@ -481,14 +481,14 @@ export const getLeaderboard = async (req: Request, res: Response) => {
 
   const participants: Participant[] = Array.isArray(session.participants)
     ? (session.participants as unknown[])
-        .map((p) => {
-          try {
-            return typeof p === "string" ? JSON.parse(p) : p;
-          } catch {
-            return p;
-          }
-        })
-        .filter((p): p is Participant => p && typeof p === "object")
+      .map((p) => {
+        try {
+          return typeof p === "string" ? JSON.parse(p) : p;
+        } catch {
+          return p;
+        }
+      })
+      .filter((p): p is Participant => p && typeof p === "object")
     : [];
 
   // Batch-fetch totalQuestions if needed
@@ -503,7 +503,7 @@ export const getLeaderboard = async (req: Request, res: Response) => {
       select: { id: true, totalQuestions: true },
     });
     totalsById = Object.fromEntries(
-      results.map((r) => [r.id, r.totalQuestions])
+      results.map((r) => [r.id, Number(r.totalQuestions)])
     );
   }
 
@@ -516,7 +516,7 @@ export const getLeaderboard = async (req: Request, res: Response) => {
       const acc =
         typeof p.accuracy === "number"
           ? Math.round(p.accuracy)
-          : Math.round(((p.score || 0) / (qTotal || 1)) * 100);
+          : Math.round(((p.score || 0) / (Number(qTotal) || 1)) * 100);
       const completedAt = p.completedAt
         ? new Date(p.completedAt as string).toISOString()
         : new Date().toISOString();

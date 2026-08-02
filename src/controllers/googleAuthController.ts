@@ -39,7 +39,7 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
       // Update last login
       user = await prisma.user.update({
         where: { id: user.id },
-        data: { lastLogin: new Date().toISOString() },
+        data: { lastLogin: new Date() },
       });
 
       // Generate auth tokens
@@ -136,8 +136,8 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
         image: googleUser.picture,
         isVerified: true,
         country: 'Unknown', // Will be updated in background
-        lastLogin: new Date().toISOString(),
-        createdAt: new Date().toISOString(),
+        lastLogin: new Date(),
+        createdAt: new Date(),
         plan: 'free',
       },
     });
