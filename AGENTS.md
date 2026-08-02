@@ -1,0 +1,83 @@
+# AGENTS.md
+
+Authoritative guide for AI coding agents working in **learnrithm-backend**.
+This Node.js + Express API serves the Learnrithm learning platform (courses, quizzes, AI chat, payments, notifications) and is consumed by the `learnrithm-frontend` (Next.js) and `learnrithm-mobile` (Expo) apps.
+
+## Essential commands
+
+```bash
+npm run dev              # tsx watch, reads .env.development.local explicitly, port 8080
+npm run type-check       # tsc --noEmit — ALWAYS run before committing (no bare @ts-ignore)
+npm run lint             # ESLint 9 flat config, --fix --quiet
+npm test                 # Vitest (globals enabled); suites in tests/{controllers,integration,...}
+npm run test:watch       # watch mode
+npm run build            # prisma generate → tsup (CJS output to dist/)
+npm run dev:prisma:db    # prisma db push — push schema to LOCAL mongo (NOT migrations)
+npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
+```
+
+## Critical conventions & pitfalls
+
+**Environment — `.env.development.local` is the real dev file.** `npm run dev` and the prisma scripts load `.env.development.local` **explicitly** (via `tsx --env-file` / `dotenv -e`), NOT `.env`. Reference `.env.example` for the full set; values are Zod-validated into `ENV` (see `src/validations/envSchema.ts`).
+
+- Several env keys have **unsafe defaults** so the server boots with bogus values: `JWT_SECRET`, `OPENAI_API_KEY`. When debugging auth or AI failures, verify the real value in `ENV.*`, not just `process.env`.
+- `NODE_ENV=production` changes error responses (`errorHandler.ts` strips detail). Tests asserting error shape may behave differently under prod.
+- `DEBUG_PRISMA=true` enables SQL-like query logging; `MOCK_REFERRALS=true` fakes referrals in dev. Most ad-tracking/notification services silently no-op when their env keys are missing.
+
+**The README is stale.** It claims NestJS/Socket.IO/NextAuth/Cloudinary/DeepL/Railway — none are in `package.json`. Trust `package.json`, not `readme.md`.
+
+**Prisma + MongoDB constraints:**
+
+- No `prisma migrate` for MongoDB — use `db push`. No migration history; schema edits can silently break existing data (the schema is full of `Json?` legacy fields).
+- **Prisma schema is shared across backend, mobile, and frontend. Do NOT modify `prisma/schema.prisma` without approval** (see header comment).
+- BigInt/Date serialization: `config/db/prisma.ts` wraps `$extends({ query })` to convert BigInt → Number. Don't `JSON.stringify` raw Prisma results directly (Date methods break silently). Prefer the extended client.
+- `$use` middleware is NOT supported on MongoDB — only `$on('query')`.
+
+**`server.ts` import order is load-bearing.** `dotenv.config()` runs first, then Sentry init, then all other imports that read env. Do not reorder the top of `src/server.ts`. Sentry is initialized as the 2nd thing; schedulers (8) start async after the server listens.
+
+**Webhook routes bypass auth** and are mounted at root paths, NOT under `/api/v2`:
+
+- `/v2/payment/polar/webhook`, `/v2/payment/paystack`, `/api/webhooks/revenuecat`.
+
+**Auth accepts two JWT shapes via `frontendSessionAuth`** (`src/middleware/auth/frontendSessionAuth.ts`): frontend format `{ user: { id } }` and backend format `{ sub }`, both signed with the shared `JWT_SECRET`. `passport.use("jwt", jwtStrategy)` is initialized globally in `server.ts`.
+
+**Package type is `commonjs`** (`module: Node16` / `moduleResolution: node16`, CJS output via tsup). Mixed ESM/CJS deps need dynamic `import()` — see the `generateUUID()` fallback pattern in `course-controller.ts`. Use Node 18+/20+.
+
+## Architecture
+
+**Layers:** `src/routes/api/v2/index.ts` → controllers (`src/controllers/`) → services (`src/services/`) → Prisma (`src/config/db/prisma.ts`). Routes are mounted under `/api/v2`; public routes (`/health`, `/auth`, `/oauth`, `/payment`) and webhooks (see above) are mounted separately.
+
+**Adding an endpoint — reference templates:**
+
+1. Controller: `src/controllers/course-controller.ts` — Zod schemas at the top, handlers wrapped in `asyncWrapper` (catches and forwards to `errorHandler`).
+2. Route: `src/routes/api/v2/index.ts` — mount under `apiV2Routes`, apply `frontendSessionAuth` for protected routes, `aiRateLimiter` for `/ai` `/chat`.
+3. Validation: add to `src/validations/<domain>Schema.ts`; use `stringNonEmpty` from `@/utils/zodUtils`, `validate(<schema>)` middleware before handlers.
+
+**Domains** (controller ↔ route): auth/users, courses, AI/chat, quizzes + **quiz-flow** (interleaved topic↔quiz learning), payments (Polar + Paystack + RevenueCat), notifications (OneSignal + Expo), analytics, assignments, progress, gamification/streaks, course-generation.
+
+**External integrations:** Express 5, Prisma 6 + MongoDB Atlas, Passport-JWT + custom Google/Apple OAuth controllers, OpenAI (`gpt-4o-mini` default, custom base URL supported) + LangChain, Polar/Paystack/RevenueCat payments, Sentry + pino/winston/chalk logger (the app logger is `@/utils/chalkLogger`, not plain `console`). Swagger UI at `/api-docs` (always) and `/api/v2/docs` (dev only).
+
+**Path aliases** (tsconfig + vitest): `@/`, `@controllers/`, `@middleware/`, `@routes/`, `@utils/`, `@services/`, `@config/`, `@validations/`.
+
+## Testing
+
+- Runner: **Vitest 3**, `globals: true`, `environment: node`, setup in `tests/setup.ts` (seeds fake env so `envSchema` parses).
+- Unit tests mirror `src/` layout (`tests/controllers/`, `tests/services/`, ...). Integration tests in `tests/integration/` **mock Prisma** (`vi.mock('@/config/db/prisma')`) — no real DB needed.
+- Path aliases resolve in tests. The Express `app` is exported from `src/server.ts` if you need supertest.
+
+## Feature docs (link, don't re-read)
+
+The **quiz-flow interleaved learning feature** is the dominant recent work — its docs are authoritative:
+
+- Design + plan: [`docs/superpowers/specs/2026-06-24-quiz-interleaved-course-learning-flow-design.md`](docs/superpowers/specs/2026-06-24-quiz-interleaved-course-learning-flow-design.md), [`docs/superpowers/plans/2026-06-24-quiz-interleaved-course-learning-flow.md`](docs/superpowers/plans/2026-06-24-quiz-interleaved-course-learning-flow.md)
+- API examples: [`docs/api/quiz-flow-api-examples.md`](docs/api/quiz-flow-api-examples.md)
+- Impl summary: [`docs/implementation-summary/quiz-flow-implementation-summary.md`](docs/implementation-summary/quiz-flow-implementation-summary.md)
+- Migration + deployment: [`docs/migrations/quiz-flow-migration.md`](docs/migrations/quiz-flow-migration.md), [`docs/deployments/quiz-flow-deployment-checklist.md`](docs/deployments/quiz-flow-deployment-checklist.md)
+
+**New features follow `docs/superpowers/` convention:** design in `specs/`, executable plan in `plans/`, filenames dated `YYYY-MM-DD-<slug>.md`. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for commit style (≤72-char subject, present tense, reference issues; ESLint Airbnb-base + Prettier).
+
+Manual API testing: [`postman/README.md`](postman/README.md) (`Learnrithm-OAuth-Tests.postman_collection.json` — auth flows only; set `baseUrl` + `testEmail`/`testPassword`). No Postman coverage for quiz/course/AI/payment — use Swagger UI or the quiz-flow curl examples.
+
+## Workspace context
+
+This backend is one of three repos. The shared Prisma schema is kept in sync with `learnrithm-mobile/` and `learnrithm-frontend/`. When touching cross-repo concerns (auth tokens, schema, webhook payloads), verify consistency across all three. Throwaway diagnostic scripts at repo root (`test-*.js`, `check-*.js`, `fix-*.js`, `update-*.js`) are NOT part of the app — ignore them.
