@@ -17,6 +17,8 @@ import jwt, { JwtPayload } from "jsonwebtoken";
 import { ENV } from "@/validations/envSchema";
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
+import { isDev } from "@/config/const";
+import type { User as PrismaUser } from "@prisma/client";
 
 interface FrontendSessionPayload extends JwtPayload {
   user?: {
@@ -24,6 +26,33 @@ interface FrontendSessionPayload extends JwtPayload {
     email?: string;
     name?: string;
   };
+}
+
+// ─── Short-TTL User Cache ──────────────────────────────────────
+// Avoids a DB round-trip on every protected request.
+// TTL is short (30s) so changes to archived/isPro/status propagate
+// within a single polling window. No explicit invalidation needed.
+const USER_CACHE_TTL_MS = 30_000;
+interface UserCacheEntry {
+  user: PrismaUser | null;
+  expiresAt: number;
+}
+const userCache = new Map<string, UserCacheEntry>();
+
+/** Lookup a user by id, returning a cached value if fresh. */
+async function getCachedUser(userId: string) {
+  const cached = userCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  userCache.set(userId, { user: user as PrismaUser | null, expiresAt: Date.now() + USER_CACHE_TTL_MS });
+  return user;
+}
+
+/** Invalidate the cache for a specific user (call after auth-relevant mutations). */
+export function invalidateUserCache(userId: string): void {
+  userCache.delete(userId);
 }
 
 /**
@@ -41,27 +70,30 @@ const frontendSessionAuth = async (
   try {
     const authHeader = req.headers.authorization;
 
-    console.log('[DEBUG] frontendSessionAuth - Request path:', req.path);
-    console.log('[DEBUG] frontendSessionAuth - Auth header:', authHeader ? `${authHeader.substring(0, 20)}...` : 'missing');
+    if (isDev) {
+      logger.debug("FrontendSessionAuth", `Authenticating ${req.method} ${req.path}`);
+    }
 
     if (!authHeader?.startsWith("Bearer ")) {
-      console.log('[DEBUG] frontendSessionAuth - Missing or invalid Bearer token');
+      if (isDev) logger.debug("FrontendSessionAuth", "Missing or invalid Bearer token");
       res.status(401).json({ error: "Authentication required" });
       return;
     }
 
     const token = authHeader.substring(7);
-    console.log('[DEBUG] frontendSessionAuth - Token length:', token.length);
-    console.log('[DEBUG] frontendSessionAuth - Token preview:', token.substring(0, 30) + '...');
 
     // Verify the JWT with the shared secret
     let payload: FrontendSessionPayload;
     try {
       payload = jwt.verify(token, ENV.JWT_SECRET) as FrontendSessionPayload;
-      console.log('[DEBUG] frontendSessionAuth - Token verified successfully');
-      console.log('[DEBUG] frontendSessionAuth - Payload:', JSON.stringify(payload, null, 2));
+      if (isDev) logger.debug("FrontendSessionAuth", "Token verified");
     } catch (err) {
-      console.log('[DEBUG] frontendSessionAuth - Token verification failed:', err);
+      if (isDev) {
+        logger.debug(
+          "FrontendSessionAuth",
+          `Token verification failed: ${err instanceof Error ? err.message : err}`,
+        );
+      }
       if (err instanceof jwt.TokenExpiredError) {
         res.status(401).json({ error: "Session expired" });
         return;
@@ -82,10 +114,8 @@ const frontendSessionAuth = async (
       return;
     }
 
-    // Look up user in database
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    });
+    // Look up user in database (uses 30s TTL cache to avoid a round-trip per request)
+    const user = await getCachedUser(userId);
 
     if (!user) {
       res.status(401).json({ error: "User not found" });
