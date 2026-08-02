@@ -1,7 +1,7 @@
 import chalk from "chalk";
 
 type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'SUCCESS';
-type LogMessage = string | number | boolean | object | null | undefined;
+type LogMessage = string | number | boolean | object | null | undefined | unknown;
 type LogFunction = (title: string, msg?: LogMessage, ...args: unknown[]) => void;
 
 interface Logger {
