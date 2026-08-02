@@ -145,7 +145,7 @@ export const createAssignment = async (
       description: generated.description,
       instructions: generated.instructions,
       submissionType: generated.submissionType || "text",
-      maxWords: generated.maxWords,
+      maxWords: Number(generated.maxWords),
       dueDate,
       status: "pending",
       generatedUsing: "gpt-4o-mini",

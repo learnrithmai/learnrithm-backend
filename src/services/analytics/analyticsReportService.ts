@@ -80,7 +80,7 @@ function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = fal
  */
 function getReportTitle(frequency: ReportFrequency, { startDate, endDate }: DateRange, isManualTrigger: boolean = false): string {
   const realtimeTag = isManualTrigger ? ' (Real-Time)' : '';
-  
+
   switch (frequency) {
     case ReportFrequency.daily:
       return `Learnrithm AI Daily Summary${realtimeTag} - ${format(startDate, 'MMM dd, yyyy')}`;
@@ -99,13 +99,13 @@ function getReportTitle(frequency: ReportFrequency, { startDate, endDate }: Date
  * @param isManualTrigger - Whether this report is being manually triggered via API
  */
 export async function generateAnalyticsReport(
-  frequency: ReportFrequency, 
+  frequency: ReportFrequency,
   isManualTrigger: boolean = true
 ): Promise<void> {
   try {
     const dateRange = getDateRange(frequency, isManualTrigger);
     const { startDate, endDate } = dateRange;
-    
+
     logger.info(`Generating ${frequency} report for period: ${startDate.toISOString()} to ${endDate.toISOString()}`);
 
     // USER STATISTICS
@@ -132,7 +132,7 @@ export async function generateAnalyticsReport(
       if (user.country) {
         const currentCount = (userCountriesMap.get(user.country) || 0) + 1;
         userCountriesMap.set(user.country, currentCount);
-        
+
         if (currentCount > topUserCount) {
           topUserCount = currentCount;
           topUserCountry = user.country;
@@ -562,7 +562,7 @@ export async function generateAnalyticsReport(
         // Determine if the subscription is on trial based on product name
         const product = subscription.product;
         const isOnTrial = product?.toLowerCase().includes('trial');
-        
+
         // Convert raw product name to standardized plan type using the formattedPlan function
         // This uses the same function as the rest of the app for consistency
         const plan = formattedPlan(product, isOnTrial);
@@ -652,11 +652,11 @@ export async function generateAnalyticsReport(
     // Calculate performance metrics
     const totalQuizzes = quizResults.length;
     const averageAccuracy = totalQuizzes > 0
-      ? quizResults.reduce((sum, quiz) => sum + (quiz.accuracy || 0), 0) / totalQuizzes
+      ? quizResults.reduce((sum, quiz) => sum + Number(quiz.accuracy || 0), 0) / totalQuizzes
       : 0;
 
     const averageTimeSpent = totalQuizzes > 0
-      ? quizResults.reduce((sum, quiz) => sum + (quiz.timeSpent || 0), 0) / totalQuizzes
+      ? quizResults.reduce((sum, quiz) => sum + Number(quiz.timeSpent || 0), 0) / totalQuizzes
       : 0;
 
     // Calculate completion rate (quizzes completed vs started)
@@ -786,27 +786,27 @@ export async function generateAnalyticsReport(
 
     // Calculate gamification metrics
     const averageLevel = userProgressData.length > 0
-      ? userProgressData.reduce((sum, user) => sum + (user.currentLevel || 1), 0) / userProgressData.length
+      ? userProgressData.reduce((sum, user) => sum + Number(user.currentLevel || 1), 0) / userProgressData.length
       : 0;
 
     const averageStreak = userProgressData.length > 0
-      ? userProgressData.reduce((sum, user) => sum + (user.currentStreak || 0), 0) / userProgressData.length
+      ? userProgressData.reduce((sum, user) => sum + Number(user.currentStreak || 0), 0) / userProgressData.length
       : 0;
 
     const averageStudyTime = userProgressData.length > 0
-      ? userProgressData.reduce((sum, user) => sum + (user.totalStudyTime || 0), 0) / userProgressData.length
+      ? userProgressData.reduce((sum, user) => sum + Number(user.totalStudyTime || 0), 0) / userProgressData.length
       : 0;
 
-    const totalXP = userProgressData.reduce((sum, user) => sum + (user.currentXp || 0), 0);
-    const totalCoins = userProgressData.reduce((sum, user) => sum + (user.coins || 0), 0);
+    const totalXP = userProgressData.reduce((sum, user) => sum + Number(user.currentXp || 0), 0);
+    const totalCoins = userProgressData.reduce((sum, user) => sum + Number(user.coins || 0), 0);
 
     // Find top performers
     const topByLevel = userProgressData
-      .sort((a, b) => (b.currentLevel || 0) - (a.currentLevel || 0))
+      .sort((a, b) => Number(b.currentLevel || 0) - Number(a.currentLevel || 0))
       .slice(0, 3);
 
     const topByStreak = userProgressData
-      .sort((a, b) => (b.currentStreak || 0) - (a.currentStreak || 0))
+      .sort((a, b) => Number(b.currentStreak || 0) - Number(a.currentStreak || 0))
       .slice(0, 3);
 
     logger.info(`Learning Progress: ${completedCourses}/${totalCourseEnrollments} courses completed (${courseCompletionRate.toFixed(1)}%), ${averageProgress.toFixed(1)}% average progress`);
@@ -1268,7 +1268,7 @@ function generateEmailContent(
     const symbol = getCurrencySymbol(currency);
     return `${symbol}${amount.toFixed(2)}`;
   };
-  
+
   // Format countries data for display
   const formatCountriesData = (countriesData: Record<string, number>) => {
     return Object.entries(countriesData)
@@ -1280,7 +1280,7 @@ function generateEmailContent(
   // Format partners with referrals for display
   const formatPartnersWithReferrals = (partners: PartnerReferralData[]) => {
     if (partners.length === 0) return 'None';
-    
+
     return partners
       .map(p => `${p.name || 'Unnamed'} (${p.email}) - ${p.referralCount} referrals`)
       .join('<br>');
@@ -1397,8 +1397,8 @@ function generateEmailContent(
             </p>
             <p><strong>Total Revenue by Currency:</strong><br>
               ${Object.entries(data.revenueByCurrency).map(([currency, amount]) => {
-                return `${currency}: ${formatCurrency(amount as number, currency)}`;
-              }).join('<br>')}
+    return `${currency}: ${formatCurrency(amount as number, currency)}`;
+  }).join('<br>')}
             </p>
           </div>
           
@@ -1531,7 +1531,7 @@ async function sendAnalyticsEmail(
 ): Promise<void> {
   try {
     const title = getReportTitle(frequency, dateRange, isManualTrigger);
-    
+
     // Send email to each recipient
     for (const email of RECIPIENT_EMAILS) {
       await sendEmail({
@@ -1540,11 +1540,11 @@ async function sendAnalyticsEmail(
         html: emailContent
       });
     }
-    
+
     // Update report as sent - using console log until Prisma client is updated
     // In the actual implementation, we would update the report in the database
     logger.info(`Report ${reportId} marked as sent at ${new Date().toISOString()}`);
-    
+
     logger.info(`Successfully sent ${frequency} analytics report to ${RECIPIENT_EMAILS.join(', ')}`);
   } catch (error) {
     logger.error(`Failed to send analytics email: ${error instanceof Error ? error.message : 'Unknown error'}`);

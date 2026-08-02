@@ -6,6 +6,7 @@ import {
   isVirtualTopicId,
   extractCourseId
 } from '@/utils/virtualTopicId';
+import { updateTopicProgressNew } from '@/services/course/topicProgressService';
 
 export interface QuizRequest {
   quizType: 'topic' | 'comprehensive';
@@ -166,7 +167,12 @@ export async function fetchTopicsForQuiz(topicIds: string[]): Promise<Topic[]> {
     }
   });
 
-  return topics;
+  return topics.map((topic) => ({
+    id: topic.id,
+    title: topic.title,
+    content: topic.content,
+    topicOrder: topic.topicOrder !== null ? Number(topic.topicOrder) : undefined,
+  }));
 }
 
 /**
@@ -261,9 +267,6 @@ export async function updateQuizProgressWithVirtualId(
   }
 
   const { courseId, moduleIndex, lessonIndex } = parsed;
-
-  // Import dynamically to avoid circular dependency
-  const { updateTopicProgressNew } = await import('@/services/course/topicProgressService');
 
   // Update progress using enhanced tracking
   await updateTopicProgressNew({

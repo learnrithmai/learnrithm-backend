@@ -13,6 +13,7 @@ import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { isValidObjectId } from '@/utils/userUtils';
 import { dispatchPurchaseEvent } from '@/services/adTracking';
+import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import { sendAppsFlyerSubscription } from '@/services/adTracking/appsflyerService';
 import { notifyWelcomePro } from '@/services/oneSignalService';
 import {
@@ -128,8 +129,6 @@ async function sendPaywallRecoveryNotification(
   recoveryType: 'closed' | 'payment_cancelled'
 ): Promise<void> {
   try {
-    const { sendExpoNotificationToUsers } = await import('@/services/expoNotificationService');
-
     let title = '';
     let message = '';
 
