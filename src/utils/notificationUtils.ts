@@ -1,5 +1,5 @@
 import prisma from "@/config/db/prisma";
-import { NotificationType } from "@prisma/client";
+import { NotificationType } from "@/types/notification.types";
 
 export async function createNotificationModel(
     email: string, notifyType: NotificationType
