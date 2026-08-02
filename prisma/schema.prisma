@@ -34,24 +34,27 @@ type AuditLogDetails {
 }
 
 type CourseMetadata {
-  contentPreGenerated Boolean?
-  country             String?
-  courseName          String?
-  createdAt           String?
-  curriculum          String?
-  description         String?
-  difficulty          String?
-  educationLevel      String?
-  failedConcepts      CourseMetadataFailedConcepts?
-  focusAreas          String[]
-  generatedAt         String?
-  learningMaterials   String?
-  mainTopic           String?
-  materials           String?
-  school              String?
-  schoolName          String?
-  source              String?
-  type                String?
+  contentPreGenerated     Boolean?
+  country                String?
+  courseName             String?
+  createdAt              String?
+  curriculum             String?
+  description            String?
+  difficulty             String?
+  educationLevel         String?
+  failedConcepts         CourseMetadataFailedConcepts?
+  focusAreas             String[]
+  generatedAt            String?
+  learningMaterials      String?
+  mainTopic              String?
+  materials              String?
+  school                 String?
+  schoolName             String?
+  source                 String?
+  topicsGenerationFailed Boolean?
+  topicsCreated          Int?
+  topicsCreatedAt        String?
+  type                   String?
 }
 
 type CourseMetadataFailedConcepts {
@@ -1173,6 +1176,7 @@ model AssignmentGrade {
 model AssignmentSubmission {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   assignmentId   String   @unique @db.ObjectId
+  fileUrl        String?
   gradedAt       DateTime @db.Date
   status         String
   submissionType String
@@ -1209,8 +1213,7 @@ model AuditLog {
 model Certificate {
   id                String   @id @default(auto()) @map("_id") @db.ObjectId
   certificateUUID   String   @unique
-  /// Multiple data types found: String: 1.2%, String (ObjectId): 98.8% out of 83 sampled entries
-  courseId          Json
+  courseId          String
   courseName        String
   courseSubject     String
   emailSent         Boolean
@@ -1219,8 +1222,7 @@ model Certificate {
   svgCertificateUrl String?
   svgVerifyUrl      String?
   userEmail         String?
-  /// Multiple data types found: String: 1.2%, String (ObjectId): 98.8% out of 83 sampled entries
-  userId            Json
+  userId            String
   userName          String?
 }
 
@@ -1257,6 +1259,7 @@ model Conversation {
   title                 String
   updatedAt             DateTime  @db.Date
   userId                String
+  messages              Message[]
 }
 
 model Course {
@@ -1269,7 +1272,7 @@ model Course {
   createdAt          DateTime        @db.Date
   description        String?
   difficulty         String
-  isFinalTopic       Boolean
+  isFinalTopic       Boolean         @default(false)
   isPublic           Boolean?
   mainTopic          String
   metadata           CourseMetadata?
@@ -1323,11 +1326,12 @@ model LocalProduct {
 }
 
 model Message {
-  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
   content        String
-  conversationId String   @db.ObjectId
+  conversationId String       @db.ObjectId
   role           String
-  timestamp      DateTime @db.Date
+  timestamp      DateTime     @db.Date
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId])
   @@index([timestamp])
@@ -1342,8 +1346,7 @@ model Notifier {
   email      String
   notify     DateTime @db.Date
   notifyType String
-  /// Multiple data types found: String: 2.9%, String (ObjectId): 97.1% out of 1000 sampled entries
-  userId     Json
+  userId     String
 }
 
 model PaymentEvent {
@@ -1407,14 +1410,14 @@ model QuizAnalysis {
 model QuizCourseRecommendation {
   id                  String    @id @default(auto()) @map("_id") @db.ObjectId
   courseId            String?   @db.ObjectId
-  createdAt           DateTime  @db.Date
+  createdAt           DateTime  @default(now()) @db.Date
   errorMessage        String?
   generationCompleted DateTime? @db.Date
-  generationStarted   DateTime  @db.Date
+  generationStarted   DateTime  @default(now()) @db.Date
   quizResultId        String    @db.ObjectId
   quizTopic           String
   status              String
-  updatedAt           DateTime  @db.Date
+  updatedAt           DateTime  @default(now()) @updatedAt @db.Date
   userEmail           String
   userId              String    @db.ObjectId
 
@@ -1523,7 +1526,13 @@ model SharedQuizSession {
 }
 
 model Streak {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
+  id      String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId  String   @db.ObjectId
+  type    String
+  points  Int      @default(0)
+  date    DateTime @db.Date
+
+  @@index([userId, date])
 }
 
 model Streaker {
@@ -1617,21 +1626,55 @@ model TopicCount {
 }
 
 model TopicProgress {
-  id               String @id @default(auto()) @map("_id") @db.ObjectId
-  /// Field referred in an index, but found no data to define the type.
-  courseIdentifier Json?
-  /// Field referred in an index, but found no data to define the type.
-  userId           Json?
+  id                  String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId              String   @db.ObjectId
+  userEmail           String
+  courseIdentifier    String
+  lastCompletedTopic  String?
+  currentTopic        String?
+  currentTopicIndices String?
+  lastCompletedIndices String?
+  quizPending         Boolean  @default(false)
+  quizRequired        Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   @@unique([userId, courseIdentifier])
   @@index([userId])
   @@index([courseIdentifier])
 }
 
+type UserPreviousData {
+  completeUserData     UserPreviousDataCompleteUserData
+  dataRetainedUntil    String
+  deletionDate         String
+  deletionReason       String
+  legalRetentionReason String
+  originalEmail        String
+  originalName         String
+}
+
+type UserPreviousDataCompleteUserData {
+  birthDate       String
+  country         String
+  createdAt       String
+  email           String
+  facebook        Json?
+  howDidYouFindUs Json?
+  image           String
+  instagram       Json?
+  isVerified      Boolean
+  linkedin        Json?
+  method          String
+  name            String
+  phoneNumber     Json?
+  whoAreYou       Json?
+  x               Json?
+}
+
 model Transaction {
-  id    String @id @default(auto()) @map("_id") @db.ObjectId
-  /// Field referred in an index, but found no data to define the type.
-  email Json?  @unique
+  id    String  @id @default(auto()) @map("_id") @db.ObjectId
+  email String? @unique
 }
 
 model User {
@@ -1639,15 +1682,21 @@ model User {
   age                         BigInt?
   appleId                     String?
   archived                    Boolean?
+  archivedAt                  DateTime? @db.Date
+  archivedReason              String?
   birthDate                   DateTime? @db.Date
   country                     String?
   coursesGeneratedCount       BigInt?
   createdAt                   DateTime  @db.Date
+  currentStreak               BigInt?
+  longestStreak               BigInt?
+  lastStreakDate              DateTime? @db.Date
   email                       String    @unique
   expoPlatform                String?
   expoPushToken               String?
   expoTokenUpdatedAt          DateTime? @db.Date
   facebook                    String?
+  googleId                    String?
   howDidYouFindUs             String?
   image                       String?
   instagram                   String?
@@ -1656,21 +1705,31 @@ model User {
   isVerified                  Boolean
   language                    String?
   lastLogin                   DateTime  @db.Date
+  lastPaywallClosedAt         DateTime? @db.Date
+  lastPaywallInteraction      DateTime? @db.Date
   linkedin                    String?
   method                      String
   name                        String
   notificationsEnabled        Boolean?
   oneSignalEnabled            Boolean?
+  oneSignalPlayerId           String?
+  oneSignalPlayerIdSource     String?
   parentsEmail                String?
   password                    String?
+  paywallConversionStage      String?
   paywallDismissCount         BigInt?
   paywallImpressions          BigInt?
   phoneNumber                 String?
   plan                        String
+  previousData                UserPreviousData?
   privacyPolicy               Boolean?
   quizQuestionsGeneratedCount BigInt?
-  /// Could not determine type: the field only had null or empty values in the sample set.
-  revenuecatEntitlements      Json?
+  revenuecatEntitlements      String[]
+  revenuecatUserId            String?
+  subscriptionExpiresAt       DateTime? @db.Date
+  subscriptionPlan            String?
+  subscriptionPurchasedAt     DateTime? @db.Date
+  subscriptionStatus          String?
   whoAreYou                   String?
   x                           String?
 }
@@ -1680,7 +1739,16 @@ model UserActivity {
 }
 
 model UserCourse {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId        String    @db.ObjectId
+  courseId      String    @db.ObjectId
+  progress      Float     @default(0)
+  completedAt   DateTime? @db.Date
+  lastAccessed  DateTime? @db.Date
+  quizzesTaken  Int       @default(0)
+
+  @@unique([userId, courseId])
+  @@index([userId])
 }
 
 model UserLearningProfile {
@@ -1747,7 +1815,12 @@ model UserProgress {
 }
 
 model UserQuizScore {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
+  id     String @id @default(auto()) @map("_id") @db.ObjectId
+  userId String @db.ObjectId
+  score  Int    @default(0)
+  points Int    @default(0)
+
+  @@index([userId])
 }
 
 model UserReferredBy {
