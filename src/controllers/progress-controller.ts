@@ -33,7 +33,7 @@ export const getUserProgress = asyncWrapper(
       // Calculate quiz statistics
       const totalQuizzes = quizResults.length;
       const averageScore = totalQuizzes > 0
-        ? Math.round(quizResults.reduce((sum, result) => sum + result.score, 0) / totalQuizzes)
+        ? Math.round(quizResults.reduce((sum, result) => sum + Number(result.score), 0) / totalQuizzes)
         : 0;
 
       // Get courses generated - use userEmail instead of userId (userId is Json? type)

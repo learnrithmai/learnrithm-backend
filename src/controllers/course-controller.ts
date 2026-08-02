@@ -297,6 +297,7 @@ export const createCourse = async (req: Request, res: Response) => {
       metadata: data.metadata,
       completed: false, // Required field - new courses start as incomplete
       progress: 0, // Required field - new courses start at 0% progress
+      isFinalTopic: false, // Required field - new courses start as non-final topics; migration backfills ordering
       createdAt: new Date(), // Required field - set creation timestamp
       updatedAt: new Date(), // Required field - set update timestamp
     },
@@ -853,8 +854,8 @@ export const getCourseStats = async (req: Request, res: Response) => {
   ]);
 
   const totalQuizzes = quizResults.length;
-  const totalQuestions = quizResults.reduce((s, q) => s + (q.totalQuestions || 0), 0);
-  const correctAnswers = quizResults.reduce((s, q) => s + (q.score || 0), 0);
+  const totalQuestions = quizResults.reduce((s, q) => s + Number(q.totalQuestions || 0), 0);
+  const correctAnswers = quizResults.reduce((s, q) => s + Number(q.score || 0), 0);
   const averageScore = totalQuizzes > 0 && totalQuestions > 0 ? Math.round((correctAnswers / totalQuestions) * 100) : 0;
 
   res.json({

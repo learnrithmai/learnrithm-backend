@@ -98,7 +98,7 @@ export const generateQuiz = async (req: Request, res: Response) => {
           id: topic.id,
           title: topic.title,
           content: topic.theory,
-          topicOrder: topic.order
+          topicOrder: Number(topic.order)
         };
       }
 
@@ -133,7 +133,7 @@ export const generateQuiz = async (req: Request, res: Response) => {
         id: topic.id,
         title: topic.title,
         content: topic.theory,
-        topicOrder: topic.order
+        topicOrder: Number(topic.order)
       }));
 
       quizResult = await generateComprehensiveQuiz(topicsMapped);
