@@ -3,7 +3,7 @@ import { Request, Response, NextFunction } from 'express';
 import * as Sentry from '@sentry/node';
 
 // Local implementations for Sentry user context tracking
-const identifyUser = (user: { id?: string; email?: string; name?: string; [key: string]: any }) => {
+const identifyUser = (user: { id?: string; email?: string; name?: string;[key: string]: any }) => {
   Sentry.setUser({
     id: user.id,
     email: user.email,
@@ -51,7 +51,7 @@ export const sentryUserContextMiddleware = (req: Request, res: Response, next: N
 
       // Set request context
       setRequestContext({
-        requestId: req.id || res.getHeader('x-request-id')?.toString(),
+        requestId: (req as any).id || res.getHeader('x-request-id')?.toString(),
         userId: user.id || user._id || user.sub,
         userAgent: req.get('user-agent'),
         ip: req.ip,
@@ -193,7 +193,7 @@ export const sentryErrorTracker = (error: Error, req: Request, res: Response, ne
       },
       extra: {
         user_id: (req.user as any)?.id,
-        request_id: req.id,
+        request_id: (req as any).id,
         error_message: error?.message,
         stack_trace: error?.stack,
       },
@@ -257,7 +257,7 @@ export const sentryPerformanceTracker = (req: Request, res: Response, next: Next
     }
 
     // Call original end
-    return originalEnd.apply(this, args);
+    return originalEnd.apply(this, args as any);
   };
 
   next();

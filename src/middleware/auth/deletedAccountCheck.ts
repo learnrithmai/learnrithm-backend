@@ -75,7 +75,7 @@ export async function isAccountDeleted(email: string): Promise<boolean> {
       }
     });
 
-    return user && user.archived;
+    return Boolean(user && user.archived);
   } catch (error) {
     console.error('[Deleted Account Check] Error:', error);
     return false;
