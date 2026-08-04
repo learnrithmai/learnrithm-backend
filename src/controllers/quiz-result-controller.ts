@@ -191,7 +191,7 @@ export const saveQuizResult = async (
           strengthsAnalysis: body.analysis.strengthsAnalysis,
           recommendedResources: body.analysis.recommendedResources ?? {},
           modelUsed: body.analysis.modelUsed ?? null,
-        },
+        } as any,
       });
     }
 

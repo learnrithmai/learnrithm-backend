@@ -188,7 +188,7 @@ export const getNextStep = async (
       };
     }
 
-    const topicProgress = progress.topicProgress[mostRecentTopic];
+    const topicProgress = (progress.topicProgress as any)[mostRecentTopic];
 
     // Determine next step based on mastery and recent quiz performance
     const stepType = determineNextStepType(topicProgress.mastery, recentQuiz);
@@ -288,7 +288,7 @@ export const completeTopic = async (
     if (existingProgress) {
       // Update existing progress
       const currentTopicProgress =
-        existingProgress.topicProgress?.[validatedData.topic] || {
+        (existingProgress.topicProgress as any)?.[validatedData.topic] || {
           completedTopics: [],
           currentTopic: validatedData.topic,
           currentSubtopic: validatedData.subtopic,

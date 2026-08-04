@@ -150,7 +150,7 @@ export const createSession = async (req: Request, res: Response) => {
     data: {
       creatorId: user.id,
       creatorEmail: user.email,
-      creatorName: user.name || null,
+      creatorName: user.name || '',
       sessionCode,
       title: data.title,
       topic: data.topic,
@@ -164,7 +164,7 @@ export const createSession = async (req: Request, res: Response) => {
       isActive: true,
       participants: [],
       expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
-    },
+    } as any,
   });
 
   const baseUrl =

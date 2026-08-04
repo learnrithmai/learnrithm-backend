@@ -86,7 +86,7 @@ export const getCourseTopics = async (req: Request, res: Response) => {
         completedAt: true,
         createdAt: true,
         updatedAt: true,
-      },
+      } as any,
     });
 
     // Check if any topics were found
@@ -113,7 +113,7 @@ export const getCourseTopics = async (req: Request, res: Response) => {
                 topicsGenerationFailed: false,
                 topicsGenerationError: null,
                 topicsRegeneratedAt: new Date().toISOString(),
-              }
+              } as any
             }
           });
 
@@ -276,7 +276,7 @@ export const createTopicsInBackground = async (req: Request, res: Response) => {
           topicsCreationSuccess: result.success,
           topicsCreatedAt: new Date().toISOString(),
           lastTopicCreationError: result.failed > 0 ? result.errors.join('; ') : null,
-        }
+        } as any
       }
     });
 
