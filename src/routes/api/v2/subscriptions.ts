@@ -62,10 +62,10 @@ router.post('/verify', frontendSessionAuth, asyncWrapper(async (req: Request, re
     }
 
     // Get unified subscription status across all providers
-    const unifiedStatus = await getUnifiedSubscriptionStatus(dbUser, userSubscriptions);
+    const unifiedStatus = await getUnifiedSubscriptionStatus(dbUser as any, userSubscriptions);
 
     // Get detailed subscription information for debugging
-    const subscriptionDetails = await getSubscriptionDetails(dbUser, userSubscriptions);
+    const subscriptionDetails = await getSubscriptionDetails(dbUser as any, userSubscriptions);
 
     res.json({
       isPro: unifiedStatus.isPro,
@@ -117,7 +117,7 @@ router.get('/details', frontendSessionAuth, asyncWrapper(async (req: Request, re
       return res.status(404).json({ error: 'User not found' });
     }
 
-    const subscriptionDetails = await getSubscriptionDetails(dbUser, userSubscriptions);
+    const subscriptionDetails = await getSubscriptionDetails(dbUser as any, userSubscriptions);
 
     res.json({
       success: true,

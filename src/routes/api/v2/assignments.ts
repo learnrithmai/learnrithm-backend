@@ -4,7 +4,7 @@
  * RESTful API for assignment management
  */
 
-import { Router } from "express";
+import { Router, Request, Response } from "express";
 import {
   listAssignments,
   getAssignment,
@@ -18,19 +18,21 @@ const router = Router();
 // All routes require authentication (middleware already applied at route level)
 
 // List user's assignments
-router.get("/", listAssignments);
+router.get("/", listAssignments as any);
 
 // Get single assignment
-router.get("/:id", getAssignment);
+router.get("/:id", getAssignment as any);
 
 // Submit assignment
-router.post("/:id/submit", submitAssignment);
+router.post("/:id/submit", submitAssignment as any);
 
 // Get assignment results
-router.get("/:id/results", getAssignmentResults);
+router.get("/:id/results", (async (req: Request, res: Response) => {
+  await getAssignmentResults(req, res);
+}) as any);
 
 // Debug endpoint (development only)
-router.get("/debug/submissions", async (req, res) => {
+router.get("/debug/submissions", (async (req: Request, res: Response) => {
   const { user } = req as any;
   if (!user) {
     return res.status(401).json({ success: false, message: "Unauthorized" });
@@ -47,8 +49,8 @@ router.get("/debug/submissions", async (req, res) => {
     const submissionIds = submissions.map(s => s.id);
     const grades = submissionIds.length > 0
       ? await prisma.assignmentGrade.findMany({
-          where: { submissionId: { in: submissionIds } },
-        } as any)
+        where: { submissionId: { in: submissionIds } },
+      } as any)
       : [];
 
     // Map grades to submissions
@@ -98,6 +100,6 @@ router.get("/debug/submissions", async (req, res) => {
     console.error("Debug endpoint error:", error);
     res.status(500).json({ success: false, error: String(error) });
   }
-});
+}) as any);
 
 export default router;
