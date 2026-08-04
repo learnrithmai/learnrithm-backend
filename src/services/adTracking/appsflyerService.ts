@@ -144,7 +144,7 @@ export async function sendAppsFlyerSubscription(params: {
 }): Promise<AppsFlyerResponse> {
   const { userId, amount, currency, orderId, productName, userEmail, isTrial, isRenewal } = params;
 
-  let eventType = APPSFLYER_REVENUE_EVENTS.SUBSCRIBE;
+  let eventType: string = APPSFLYER_REVENUE_EVENTS.SUBSCRIBE;
 
   if (isTrial) {
     eventType = APPSFLYER_REVENUE_EVENTS.TRIAL_STARTED;
@@ -154,7 +154,7 @@ export async function sendAppsFlyerSubscription(params: {
 
   return sendAppsFlyerRevenue({
     userId,
-    eventType,
+    eventType: eventType as any,
     amount,
     currency,
     orderId,

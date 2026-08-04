@@ -152,8 +152,8 @@ class ReconciliationService {
             // Process each subscription
             for (const subscription of subscriptions) {
                 try {
-                    const polarSubscription = await this.fetchPolarSubscription(subscription.id);
-                    await this.updateSubscription(subscription.id, polarSubscription);
+                    const polarSubscription = await this.fetchPolarSubscription(String(subscription.id));
+                    await this.updateSubscription(String(subscription.id), polarSubscription);
                     successCount++;
 
                     // Add small delay to avoid rate limiting
