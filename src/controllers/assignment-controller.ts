@@ -52,15 +52,15 @@ export const listAssignments = async (req: Request, res: Response) => {
     const assignmentIds = assignments.map(a => a.id);
     const submissions = assignmentIds.length > 0
       ? await prisma.assignmentSubmission.findMany({
-          where: { assignmentId: { in: assignmentIds } },
-        } as any)
+        where: { assignmentId: { in: assignmentIds } },
+      } as any)
       : [];
 
     const gradeIds = submissions.map(s => s.id).filter(Boolean);
     const grades = gradeIds.length > 0
       ? await prisma.assignmentGrade.findMany({
-          where: { submissionId: { in: gradeIds } },
-        } as any)
+        where: { submissionId: { in: gradeIds } },
+      } as any)
       : [];
 
     // Map submissions and grades to assignments
@@ -219,7 +219,7 @@ export const submitAssignment = async (req: Request, res: Response) => {
         fileName: data.fileName,
         fileSize: data.fileSize,
         status: isLate ? 'late' : 'submitted'
-      }
+      } as any
     });
 
     // Trigger AI grading (fire-and-forget)
