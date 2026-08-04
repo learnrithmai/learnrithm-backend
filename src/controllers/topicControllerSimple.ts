@@ -18,7 +18,7 @@ const computeTopicsFromContent = (courseId: string, courseContent: any) => {
     return [];
   }
 
-  const topics = [];
+  const topics: any[] = [];
 
   courseContent.sections.forEach((module: any, moduleIndex: number) => {
     if (!module.subtopics || !Array.isArray(module.subtopics)) {
