@@ -137,9 +137,9 @@ export const createAssignment = async (
       userId,
       userEmail,
       courseId,
-      courseName,
-      courseSubject,
-      courseDifficulty,
+      courseName: courseName || '',
+      courseSubject: courseSubject || '',
+      courseDifficulty: courseDifficulty || '',
       subtopicName: subtopicName || null,
       title: generated.title,
       description: generated.description,
@@ -149,7 +149,7 @@ export const createAssignment = async (
       dueDate,
       status: "pending",
       generatedUsing: "gpt-4o-mini",
-    }
+    } as any
   });
 
   logger.info(`Assignment created: ${assignment.id} for course: ${courseName}`);

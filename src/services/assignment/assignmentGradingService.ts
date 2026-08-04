@@ -135,7 +135,7 @@ Return ONLY valid JSON with no additional text:
         gradedUsing: result.model,
         gradingDuration: durationMs,
         aiTokensUsed: Number(result.usage?.total_tokens ?? 0)
-      }
+      } as any
     });
 
     // Update submission status

@@ -77,7 +77,7 @@ export async function createTopicsForCourse(
 
     // Batch create all topics
     const createdTopics = await prisma.topic.createMany({
-      data: topicsToCreate,
+      data: topicsToCreate as any,
     });
 
     console.log(`[TopicCreation] Created ${createdTopics.count} topics for course ${courseId}`);
@@ -192,13 +192,13 @@ export async function safeCreateTopics(
               courseId,
               title: subtopic.title || `Lesson ${lessonIndex + 1}`,
               theory: subtopic.theory || '',
-              youtubeVideoId: subtopic.youtube || null,
-              image: subtopic.image || null,
+              youtubeVideoId: subtopic.youtube || '',
+              image: subtopic.image || '',
               moduleIndex,
               lessonIndex,
               order: moduleIndex * 100 + lessonIndex,
               lessonCompleted: subtopic.done || false,
-            }
+            } as any
           });
 
           topicsCreated++;
@@ -285,11 +285,8 @@ export async function completeTopic(topicId: string, userId: string) {
     where: { id: topicId },
     data: {
       lessonCompleted: true,
-      completedAt: new Date(),
     },
   });
-
-  // TODO: Record user progress separately when we have user progress tracking
 
   return updatedTopic;
 }
@@ -334,10 +331,11 @@ export async function getTopicsByModule(courseId: string) {
   const modules: Map<number, any[]> = new Map();
 
   topics.forEach((topic) => {
-    if (!modules.has(topic.moduleIndex)) {
-      modules.set(topic.moduleIndex, []);
+    const moduleIdx = Number(topic.moduleIndex);
+    if (!modules.has(moduleIdx)) {
+      modules.set(moduleIdx, []);
     }
-    modules.get(topic.moduleIndex)!.push(topic);
+    modules.get(moduleIdx)!.push(topic);
   });
 
   return Object.fromEntries(modules);
