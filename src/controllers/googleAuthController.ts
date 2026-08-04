@@ -43,7 +43,7 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
       });
 
       // Generate auth tokens
-      const tokens = await generateAuthTokens(user);
+      const tokens = await generateAuthTokens(user as any);
 
       res.status(200).json({
         success: 'Google Sign-In successful',
@@ -100,7 +100,7 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
       });
 
       // Generate auth tokens for the linked account
-      const tokens = await generateAuthTokens(updatedUser);
+      const tokens = await generateAuthTokens(updatedUser as any);
 
       res.status(200).json({
         success: 'Google account linked successfully',
@@ -163,7 +163,7 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
     });
 
     // Generate auth tokens
-    const tokens = await generateAuthTokens(newUser);
+    const tokens = await generateAuthTokens(newUser as any);
 
     res.status(201).json({
       success: 'Google Sign-In successful',
@@ -262,7 +262,7 @@ export async function linkGoogleAccount(req: Request, res: Response): Promise<vo
       where: { id: userId },
       data: {
         googleId: googleUser.googleId,
-        imgThumbnail: googleUser.picture || user.imgThumbnail,
+        image: googleUser.picture || user.image,
       },
     });
 
@@ -342,7 +342,7 @@ export async function unlinkGoogleAccount(req: Request, res: Response): Promise<
     }
 
     // Check if user has password backup
-    if (!user.password && user.method === 'google') {
+    if (!(user as any).password && user.method === 'google') {
       res.status(400).json({
         error: 'Cannot unlink Google account without password backup. Please set a password first.',
       });
@@ -354,7 +354,7 @@ export async function unlinkGoogleAccount(req: Request, res: Response): Promise<
       where: { id: userId },
       data: {
         googleId: null,
-        method: user.password ? 'normal' : user.method,
+        method: (user as any).password ? 'normal' : user.method,
       },
     });
 
@@ -501,6 +501,7 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
 
       // Non-blocking email services - sync contact to Brevo and ConvertKit in background
       setImmediate(async () => {
+        if (!user) return;
         try {
           log.info('📧 [Background] Syncing Google user to email providers...');
           await createOrUpdateContact({
@@ -519,7 +520,7 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
     }
 
     // Generate auth tokens
-    const tokens = await generateAuthTokens(user);
+    const tokens = await generateAuthTokens(user as any);
 
     res.status(200).json({
       success: 'Google Sign-In successful',
