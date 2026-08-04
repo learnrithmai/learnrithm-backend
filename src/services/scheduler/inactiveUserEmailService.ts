@@ -35,11 +35,11 @@ const EMAIL_HOURS = [8, 9, 10, 11, 12]; // Send between 8am-12pm (08:00-12:00)
  */
 export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]> => {
   const cutoffDate = subDays(new Date(), INACTIVITY_THRESHOLD_DAYS);
-  
+
   try {
     // Log the cutoff date for better debugging
     logger.info(`Searching for inactive users before: ${cutoffDate.toISOString()}`);
-    
+
     // Get the notifier IDs to exclude - users who already received a re-engagement email in the last 30 days
     const notifierIds = await prisma.notifier.findMany({
       where: {
@@ -50,10 +50,10 @@ export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]>
       },
       select: { userId: true }
     });
-    
+
     const excludeIds = notifierIds.map(n => n.userId);
     logger.info(`Found ${excludeIds.length} users who already received re-engagement emails in the last 30 days`);
-    
+
     // OPTIMIZATION: Only select the minimum fields required for re-engagement emails
     // This avoids schema validation issues with non-nullable fields that might have null values in the DB
     const inactiveUsers = await prisma.user.findMany({
@@ -66,7 +66,7 @@ export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]>
             }
           },
           {
-            lastLogin: null,
+            lastLogin: undefined,
             createdAt: {
               lt: cutoffDate
             }
@@ -75,7 +75,7 @@ export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]>
         // Only for verified users who haven't been archived
         isVerified: true,
         archived: false,
-        
+
         // Exclude users who have already received a reengagement email
         id: excludeIds.length > 0 ? { notIn: excludeIds } : undefined
       },
@@ -97,9 +97,9 @@ export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]>
       take: limit,
       skip: offset
     });
-    
+
     logger.info(`Found ${inactiveUsers.length} inactive users`);
-    
+
     // Create minimal User objects with only the fields we need
     // This is much more efficient than pulling the entire User object
     const enhancedUsers = inactiveUsers.map(partialUser => ({
@@ -111,7 +111,7 @@ export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]>
       isVerified: true,             // We already filtered for this
       archived: false               // We already filtered for this
     })) as unknown as User[];
-    
+
     return enhancedUsers;
   } catch (error) {
     logger.error(`Failed to fetch inactive users: ${error instanceof Error ? error.message : String(error)}`);
@@ -126,25 +126,25 @@ export const getInactiveUsers = async (limit = 100, offset = 0): Promise<User[]>
 export const processInactiveUserBatch = async (): Promise<number> => {
   try {
     const inactiveUsers = await getInactiveUsers(BATCH_SIZE);
-    
+
     if (inactiveUsers.length === 0) {
       logger.info("No inactive users found who need reengagement emails");
       return 0;
     }
-    
+
     logger.info(`Processing ${inactiveUsers.length} inactive users for reengagement emails`);
     let emailsSent = 0;
-    
+
     for (const user of inactiveUsers) {
       try {        // Users are already enhanced with required fields in getInactiveUsers        // Calculate days since last login or days since registration if never logged in
         const lastActivity = user.lastLogin || user.createdAt || new Date();
         const daysSinceActivity = Math.round(
           (new Date().getTime() - lastActivity.getTime()) / (1000 * 60 * 60 * 24)
         );
-        
+
         // Send reengagement email with daysSinceActivity
-        await sendReengagementEmail(user, daysSinceActivity);
-        
+        await sendReengagementEmail(user as any, daysSinceActivity);
+
         // Record that we sent this email
         await prisma.notifier.create({
           data: {
@@ -154,20 +154,20 @@ export const processInactiveUserBatch = async (): Promise<number> => {
             notify: new Date(),
           }
         });
-        
+
         emailsSent++;
-        
+
         // Add a small random delay between emails (50-200ms) to avoid overwhelming the email server
         await new Promise(resolve => setTimeout(resolve, 50 + Math.random() * 150));
-        
+
       } catch (error) {
         logger.error(`Error sending reengagement email to ${user.email}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    
+
     logger.info(`Successfully sent ${emailsSent} reengagement emails`);
     return emailsSent;
-    
+
   } catch (error) {
     logger.error(`Error processing inactive user batch: ${error instanceof Error ? error.message : String(error)}`);
     return 0;
@@ -182,11 +182,11 @@ export const processAllInactiveUsers = async (): Promise<number> => {
   let totalEmailsSent = 0;
   const batchSize = BATCH_SIZE;
   let continueProcessing = true;
-  
+
   while (continueProcessing) {
     const emailsSent = await processInactiveUserBatch();
     totalEmailsSent += emailsSent;
-    
+
     if (emailsSent < batchSize) {
       // If we processed fewer users than the batch size, we're done
       continueProcessing = false;
@@ -198,7 +198,7 @@ export const processAllInactiveUsers = async (): Promise<number> => {
       });
     }
   }
-  
+
   return totalEmailsSent;
 };
 

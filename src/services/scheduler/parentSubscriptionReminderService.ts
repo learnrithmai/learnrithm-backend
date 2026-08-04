@@ -82,7 +82,7 @@ export const sendParentSubscriptionReminders = async (): Promise<void> => {
         logger.info(`Processing user ${user.name} (${user.email}) - parent: ${user.parentsEmail}`);
 
         // Send the reminder email
-        await sendParentSubscriptionReminderEmail(user, user.parentsEmail);        // Create notification record
+        await sendParentSubscriptionReminderEmail(user as any, user.parentsEmail);        // Create notification record
         await prisma.notifier.create({
           data: {
             userId: user.id,
