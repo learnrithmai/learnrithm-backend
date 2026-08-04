@@ -110,7 +110,7 @@ export const registerUser = asyncWrapper(
       }
 
       const result = await prisma.$transaction(
-        async (tx: Prisma.TransactionClient) => {
+        async (tx) => {
 
           const userData = {
             email: normalizedEmail,
@@ -139,9 +139,9 @@ export const registerUser = asyncWrapper(
 
           // Handle referral code
           if (referralCode) {
-            const referrer = await tx.referralCode.findUnique({
+            const referrer = (await tx.referralCode.findUnique({
               where: { code: referralCode },
-            });
+            })) as { partnerId: string; partnerEmail: string } | null;
 
             if (referrer) {
               await tx.userReferred.create({
@@ -152,7 +152,6 @@ export const registerUser = asyncWrapper(
                   partnerEmail: referrer.partnerEmail,
                   refCodeUsed: referralCode,
                   referringType: "sign",
-                  referringSource,
                   date: new Date(),
                 },
               });
@@ -167,7 +166,7 @@ export const registerUser = asyncWrapper(
           maxWait: 10000, // Increase timeout to 10 seconds
           timeout: 15000, // Increase transaction timeout to 15 seconds
         }
-      );
+      ) as unknown as { createdUser: any; tokens: any };
 
       const { createdUser, tokens } = result;
 
@@ -482,7 +481,7 @@ export const login = asyncWrapper(
           name: user.name,
           email: user.email,
           image: user?.image ?? undefined,
-          plan: user?.plan ?? undefined,
+          plan: (user?.plan ?? undefined) as ClientUserCookieSchemaType["user"]["plan"],
         },
         tokens,
       };
@@ -621,7 +620,7 @@ export const login = asyncWrapper(
               name: user.name,
               email: user.email,
               image: user?.image ?? undefined,
-              plan: user?.plan ?? undefined,
+              plan: (user?.plan ?? undefined) as ClientUserCookieSchemaType["user"]["plan"],
             },
             tokens,
           };
@@ -797,7 +796,7 @@ export const forgotPassword = asyncWrapper(
 
       // Generate reset token and send email using the merged user model
       const resetPasswordToken = await generateResetPasswordToken(toUserInterface(user));
-      await sendResetPasswordEmail(user, resetPasswordToken);
+      await sendResetPasswordEmail(user as any, resetPasswordToken);
 
       res
         .status(200)
@@ -852,7 +851,7 @@ export const resetPassword = asyncWrapper(
       },
     });
 
-    await sendSuccessResetPasswordEmail(user);
+    await sendSuccessResetPasswordEmail(user as any);
     res
       .status(200)
       .json({ message: "Your password has been changed successfully" });
@@ -886,7 +885,7 @@ export const sendVerificationEmail = asyncWrapper(
 
       const verifyEmailToken = await generateVerifyEmailToken(toUserInterface(user));
 
-      await sendVerificationEmailUtil(user, verifyEmailToken);
+      await sendVerificationEmailUtil(user as any, verifyEmailToken);
 
       // Create/update notifier for verification email update
       await prisma.notifier.create({
