@@ -11,7 +11,7 @@ import log from "@/utils/chalkLogger";
 type User = {
   id: string;
   name?: string;
-  email?: string;
+  email: string;
   method?: string;
   lastLogin?: Date | string | null;
   image?: string | null;

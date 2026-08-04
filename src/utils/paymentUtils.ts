@@ -288,10 +288,10 @@ export async function getUnifiedSubscriptionStatus(
         expiresAt: latestSubscription.subscriptionRenewsAt
           ? new Date(latestSubscription.subscriptionRenewsAt)
           : null,
-        status: latestSubscription.status,
+        status: latestSubscription.status || '',
         details: {
           provider: "Web (Polar/Paystack)",
-          subscriptionId: latestSubscription.id,
+          subscriptionId: String(latestSubscription.id),
           product: latestSubscription.product,
           currentPeriodEnd: latestSubscription.subscriptionRenewsAt,
         },
@@ -391,12 +391,12 @@ export async function getSubscriptionDetails(
           new Date(b.subscriptionCreatedAt || 0).getTime() -
           new Date(a.subscriptionCreatedAt || 0).getTime()
       )[0];
-      latestWebSubscription = latest.id;
+      latestWebSubscription = String(latest.id);
     }
   }
 
   // Check legacy plan
-  const legacyActive = user.plan && user.plan !== "free";
+  const legacyActive = Boolean(user.plan && user.plan !== "free");
 
   return {
     isPro: unifiedStatus.isPro,
