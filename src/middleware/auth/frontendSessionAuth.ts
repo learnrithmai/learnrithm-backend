@@ -128,7 +128,7 @@ const frontendSessionAuth = async (
     }
 
     // Attach user to request
-    req.user = user;
+    req.user = user as any;
 
     if (process.env.NODE_ENV === "development") {
       logger.debug(
