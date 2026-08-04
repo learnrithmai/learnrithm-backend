@@ -245,7 +245,7 @@ async function getPartnerReferralData(dateRange: DateRange): Promise<PartnerRefe
         totalCashEarned: true,
         startDate: true
       }
-    }) as {
+    }) as unknown as {
       id: string;
       name: string | null;
       email: string;

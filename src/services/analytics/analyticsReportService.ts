@@ -565,7 +565,7 @@ export async function generateAnalyticsReport(
 
         // Convert raw product name to standardized plan type using the formattedPlan function
         // This uses the same function as the rest of the app for consistency
-        const plan = formattedPlan(product, isOnTrial);
+        const plan = formattedPlan(product || '', Boolean(isOnTrial));
         planDistribution.set(plan, (planDistribution.get(plan) || 0) + 1);
       } catch {
         // If we can't parse the plan type, use the raw product name as fallback
