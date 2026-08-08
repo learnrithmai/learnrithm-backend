@@ -12,7 +12,7 @@ export const createNotification = asyncWrapper(
     const { email, type } = req.body as createNotificationBody;
 
     try {
-      const result = await createNotificationModel(email, type);
+      const result = await createNotificationModel(email, type as any);
 
       if (result?.status === 200) {
         logger.success(

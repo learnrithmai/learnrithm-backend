@@ -24,6 +24,7 @@ import { rateLimiterMiddleware } from "./middleware/rateLimiter/rateLimiter";
 import cookieParser from "cookie-parser";
 import compression from "compression";
 import { attachMetadata } from "./middleware/attachMetadata";
+import { requestDedupMiddleware } from "./middleware/rateLimiter/requestDedup";
 import { jwtStrategy } from "./config/auth/passportjsConfig";
 import prisma from "./config/db/prisma";
 import { ENV } from "./validations/envSchema";
@@ -100,6 +101,12 @@ app.use(cookieParser());
 
 // Attach metadata (req time, IP, user agent) to request object
 app.use(attachMetadata);
+
+// Dedup GET requests: coalesces identical concurrent requests (React StrictMode,
+// overlapping component mounts) into a single upstream call.
+// NOTE: Safe before auth — it only reads req.user if populated; anonymous
+// coalescing uses req.ip as fallback key.
+app.use(requestDedupMiddleware);
 
 // Compress response bodies
 app.use(compression());
@@ -235,6 +242,6 @@ async function startServer() {
     logger.error("Failed to connect to database", error as string);
     process.exit(1);
   }
-	}
+}
 
 void startServer();

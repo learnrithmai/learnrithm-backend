@@ -24,5 +24,5 @@ export interface Token {
   email: string;
   userId: string;
   tokenExpires: Date;
-  tokenType: TokenType;
+  tokenType: string;
 }

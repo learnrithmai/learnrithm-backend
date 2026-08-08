@@ -250,8 +250,8 @@ async function handlePaymentSuccess(data: PaystackWebhookBody['data']): Promise<
           billingReason: 'subscription_cycle',
           amount: amount ? paystackService.convertFromKobo(amount) : 0,
           currency: 'NGN',
-          subscriptionStartAt: subscription.subscriptionStartAt,
-          subscriptionEndAt: subscription.subscriptionRenewsAt,
+          subscriptionStartAt: subscription.subscriptionStartAt || '',
+          subscriptionEndAt: subscription.subscriptionRenewsAt || '',
         },
       });
 
@@ -326,12 +326,12 @@ async function handlePaymentFailure(data: PaystackWebhookBody['data']): Promise<
             userId: metadata.userId as string,
             email: customer.email,
             status: 'failed',
-            product: (metadata.planType as string) || subscription.product,
+            product: (metadata.planType as string) || subscription.product || '',
             billingReason: 'subscription_cycle',
             amount: data.amount ? paystackService.convertFromKobo(data.amount) : 0,
             currency: 'NGN',
-            subscriptionStartAt: subscription.subscriptionStartAt,
-            subscriptionEndAt: subscription.subscriptionRenewsAt,
+            subscriptionStartAt: subscription.subscriptionStartAt || '',
+            subscriptionEndAt: subscription.subscriptionRenewsAt || '',
           },
         });
 
@@ -446,15 +446,15 @@ async function handleInvoiceCreate(data: PaystackWebhookBody['data']): Promise<v
       data: {
         id: `inv_${id || Date.now()}`,
         subscriptionId: subscription_code,
-        userId: dbSubscription.userId,
+        userId: dbSubscription.userId || '',
         email: customer.email,
         status: subscription?.status || 'pending',
-        product: (metadata?.planType as string) || dbSubscription.product,
+        product: (metadata?.planType as string) || dbSubscription.product || '',
         billingReason: billing_reason || 'subscription_cycle',
         amount: amount ? paystackService.convertFromKobo(amount) : 0,
         currency: currency || 'NGN',
-        subscriptionStartAt: dbSubscription.subscriptionStartAt,
-        subscriptionEndAt: dbSubscription.subscriptionRenewsAt,
+        subscriptionStartAt: dbSubscription.subscriptionStartAt || '',
+        subscriptionEndAt: dbSubscription.subscriptionRenewsAt || '',
       },
     });
 
@@ -491,7 +491,7 @@ async function handleInvoiceUpdate(data: PaystackWebhookBody['data']): Promise<v
 
     if (invoice) {
       await prisma.subscriptionInvoice.update({
-        where: { id: invoice.id },
+        where: { id: invoice.id as any },
         data: {
           status: subscription?.status || 'pending',
           amount: amount ? paystackService.convertFromKobo(amount) : invoice.amount,
@@ -587,16 +587,16 @@ async function processWebhookEvent(webhookData: PaystackWebhookBody): Promise<vo
       where: { eventId: event },
       update: {
         processed: false,
-        rawPayload: webhookData as unknown as Prisma.InputJsonValue,
+        rawPayload: webhookData as any,
         errorCount: 0,
         lastError: null,
       },
       create: {
         eventId: event,
         eventType: event,
-        rawPayload: webhookData as unknown as Prisma.InputJsonValue,
+        rawPayload: webhookData as any,
         processed: false,
-      },
+      } as any,
     });
 
     // Dispatch to handler

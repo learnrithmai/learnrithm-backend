@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
+import { createTopicsForCourse, safeCreateTopics } from "@/services/course/topicCreationService";
 
 /**
  * GET /api/v2/course/:identifier/topics
@@ -85,7 +86,7 @@ export const getCourseTopics = async (req: Request, res: Response) => {
         completedAt: true,
         createdAt: true,
         updatedAt: true,
-      },
+      } as any,
     });
 
     // Check if any topics were found
@@ -99,7 +100,6 @@ export const getCourseTopics = async (req: Request, res: Response) => {
         logger.info(`[CourseTopics] Attempting to regenerate topics for course ${course.id} from content`);
 
         try {
-          const { createTopicsForCourse } = await import('@/services/course/topicCreationService');
           const result = await createTopicsForCourse(course.id, course.content);
 
           logger.info(`[CourseTopics] Successfully regenerated ${result.count} topics for course ${course.id}`);
@@ -113,7 +113,7 @@ export const getCourseTopics = async (req: Request, res: Response) => {
                 topicsGenerationFailed: false,
                 topicsGenerationError: null,
                 topicsRegeneratedAt: new Date().toISOString(),
-              }
+              } as any
             }
           });
 
@@ -260,7 +260,6 @@ export const createTopicsInBackground = async (req: Request, res: Response) => {
     }
 
     // Use safe topic creation that doesn't fail course creation
-    const { safeCreateTopics } = await import('@/services/course/topicCreationService');
     const result = await safeCreateTopics(course.id, course.content);
 
     logger.info(`[BackgroundTopics] Completed for course ${courseId}: ${result.created}/${result.total} created, ${result.failed} failed`);
@@ -277,7 +276,7 @@ export const createTopicsInBackground = async (req: Request, res: Response) => {
           topicsCreationSuccess: result.success,
           topicsCreatedAt: new Date().toISOString(),
           lastTopicCreationError: result.failed > 0 ? result.errors.join('; ') : null,
-        }
+        } as any
       }
     });
 

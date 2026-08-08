@@ -252,96 +252,96 @@ class OpenAIService {
     return monitoredAICall('openai', 'chat_completion', () =>
       this.retryWithBackoff(
         async () => {
-        const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
-          model,
-          messages: messages as OpenAI.ChatCompletionMessageParam[],
-          max_completion_tokens: maxTokens,
-        };
-
-        if (responseFormat === "json") {
-          params.response_format = { type: "json_object" };
-        }
-
-        // Add customer_credentials for Respan gateway
-        if (openaiConfig.baseUrl && openaiConfig.baseUrl.includes("respan.ai")) {
-          (params as any).customer_credentials = {
-            openai: {
-              api_key: ENV.OPENAI_API_KEY,
-            },
+          const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
+            model,
+            messages: messages as OpenAI.ChatCompletionMessageParam[],
+            max_completion_tokens: maxTokens,
           };
-        }
 
-        const response = await this.openai.chat.completions.create(params, {
-          timeout: timeoutMs,
-        });
+          if (responseFormat === "json") {
+            params.response_format = { type: "json_object" };
+          }
 
-        // Log response structure for debugging
-        if (!response.choices || response.choices.length === 0) {
-          logger.error("OpenAI Response Error", {
-            model: response.model,
-            hasChoices: !!response.choices,
-            choicesLength: response.choices?.length || 0,
-            fullResponse: JSON.stringify(response, null, 2).substring(0, 500),
+          // Add customer_credentials for Respan gateway
+          if (openaiConfig.baseUrl && openaiConfig.baseUrl.includes("respan.ai")) {
+            (params as any).customer_credentials = {
+              openai: {
+                api_key: ENV.OPENAI_API_KEY,
+              },
+            };
+          }
+
+          const response = await this.openai.chat.completions.create(params, {
+            timeout: timeoutMs,
           });
-          throw new Error("OpenAI returned no choices in response");
-        }
 
-        const firstChoice = response.choices[0];
-        if (!firstChoice.message) {
-          logger.error("OpenAI Message Error", {
-            model: response.model,
-            hasMessage: !!firstChoice.message,
-            finishReason: firstChoice.finish_reason,
-            fullChoice: JSON.stringify(firstChoice, null, 2),
-          });
-          throw new Error("OpenAI returned no message in choice");
-        }
+          // Log response structure for debugging
+          if (!response.choices || response.choices.length === 0) {
+            logger.error("OpenAI Response Error", {
+              model: response.model,
+              hasChoices: !!response.choices,
+              choicesLength: response.choices?.length || 0,
+              fullResponse: JSON.stringify(response, null, 2).substring(0, 500),
+            });
+            throw new Error("OpenAI returned no choices in response");
+          }
 
-        // Handle truncated responses due to token limits
-        if (!firstChoice.message.content && firstChoice.finish_reason === "length") {
-          logger.warn("OpenAI Response Truncated", {
-            model: response.model,
-            finishReason: firstChoice.finish_reason,
-            message: "Response was truncated due to max_tokens limit, but no content was returned",
-          });
-          throw new Error("OpenAI response was truncated and returned no content - try reducing max_tokens or using a model with higher token limits");
-        }
+          const firstChoice = response.choices[0];
+          if (!firstChoice.message) {
+            logger.error("OpenAI Message Error", {
+              model: response.model,
+              hasMessage: !!firstChoice.message,
+              finishReason: firstChoice.finish_reason,
+              fullChoice: JSON.stringify(firstChoice, null, 2),
+            });
+            throw new Error("OpenAI returned no message in choice");
+          }
 
-        if (!firstChoice.message.content) {
-          logger.error("OpenAI Message Error", {
-            model: response.model,
-            hasMessage: !!firstChoice.message,
-            hasContent: !!firstChoice.message?.content,
-            messageContent: firstChoice.message?.content || "undefined",
-            finishReason: firstChoice.finish_reason,
-            fullChoice: JSON.stringify(firstChoice, null, 2),
-          });
-          throw new Error("OpenAI returned empty message content");
-        }
+          // Handle truncated responses due to token limits
+          if (!firstChoice.message.content && firstChoice.finish_reason === "length") {
+            logger.warn("OpenAI Response Truncated", {
+              model: response.model,
+              finishReason: firstChoice.finish_reason,
+              message: "Response was truncated due to max_tokens limit, but no content was returned",
+            });
+            throw new Error("OpenAI response was truncated and returned no content - try reducing max_tokens or using a model with higher token limits");
+          }
 
-        const usage = response.usage
-          ? {
+          if (!firstChoice.message.content) {
+            logger.error("OpenAI Message Error", {
+              model: response.model,
+              hasMessage: !!firstChoice.message,
+              hasContent: !!firstChoice.message?.content,
+              messageContent: firstChoice.message?.content || "undefined",
+              finishReason: firstChoice.finish_reason,
+              fullChoice: JSON.stringify(firstChoice, null, 2),
+            });
+            throw new Error("OpenAI returned empty message content");
+          }
+
+          const usage = response.usage
+            ? {
               prompt_tokens: response.usage.prompt_tokens,
               completion_tokens: response.usage.completion_tokens,
               total_tokens: response.usage.total_tokens,
             }
-          : undefined;
+            : undefined;
 
-        // Track token usage with Sentry
-        if (usage) {
-          trackTokenUsage('openai', 'chat_completion', usage);
-        }
+          // Track token usage with Sentry
+          if (usage) {
+            trackTokenUsage('openai', 'chat_completion', usage);
+          }
 
-        return {
-          content: firstChoice.message.content,
-          usage,
-          model: response.model,
-        };
-      },
-      retries,
-      500,
-    ),
-    { model, response_format: responseFormat }
+          return {
+            content: firstChoice.message.content,
+            usage,
+            model: response.model,
+          };
+        },
+        retries,
+        500,
+      ),
+      { model, response_format: responseFormat }
     );
   }
 
@@ -556,15 +556,18 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
       questionsPerBatch,
     });
 
-    const systemPrompt = "You are an expert quiz generator. Return valid JSON only. No markdown, no extra text. Array of questions with question, options, correctAnswer, explanation.";
+    const systemPrompt =
+      "You are an expert quiz generator. Return valid JSON only. No markdown, no extra text. Array of questions with question, options, correctAnswer, explanation.";
 
-    // Create batch promises for parallel execution
-    const batchPromises = Array.from({ length: numberOfBatches }, async (_, batchIndex) => {
+    // Build per-batch prompts, then delegate each to generateQuizBatch (which
+    // has its own built-in retry strategy). allSettled ensures one batch failure
+    // doesn't reject the entire parallel run.
+    const batchPromises = Array.from({ length: numberOfBatches }, (_, batchIndex) => {
       const batchStartQuestion = batchIndex * questionsPerBatch + 1;
       const batchEndQuestion = Math.min(batchStartQuestion + questionsPerBatch - 1, numberOfQuestions);
       const batchQuestionCount = batchEndQuestion - batchStartQuestion + 1;
 
-      const prompt = `Generate ${batchQuestionCount} multiple-choice questions about "${topic}".
+      const userPrompt = `Generate ${batchQuestionCount} multiple-choice questions about "${topic}".
 
 Parameters:
 - Difficulty: ${difficulty || "medium"}
@@ -574,59 +577,53 @@ ${subtopics?.length ? `- Focus: ${subtopics.join(", ")}` : ""}
 
 Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"correctAnswer":"A","explanation":"brief"}]}`;
 
-      try {
-        logger.info(`Batch ${batchIndex + 1}/${numberOfBatches}: Generating questions ${batchStartQuestion}-${batchEndQuestion}`);
-
-        const result = await this.chatCompletion(
-          [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: prompt },
-          ],
-          {
-            responseFormat: "json",
-            maxTokens: 4000, // 2 questions = ~2000 tokens max
-            timeoutMs: 30000, // Faster timeout for smaller batches
-          },
-        );
-
-        if (!result.content || result.content.trim() === "") {
-          throw new Error("Empty response");
-        }
-
-        logger.info(`Batch ${batchIndex + 1}/${numberOfBatches}: Success (${result.content.length} chars)`);
-        return result.content;
-      } catch (error) {
-        logger.error(`Batch ${batchIndex + 1}/${numberOfBatches}: Failed`, {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
-      }
+      return this.generateQuizBatch(batchIndex, numberOfBatches, systemPrompt, userPrompt);
     });
 
-    try {
-      // Execute all batches in parallel for maximum speed
-      const batchResults = await Promise.all(batchPromises);
+    // Execute all batches in parallel — allSettled so one failure doesn't reject all
+    const settledResults = await Promise.allSettled(batchPromises);
 
-      // Combine all batch results
-      let allQuestions: any[] = [];
-      for (let i = 0; i < batchResults.length; i++) {
-        try {
-          const parsed = JSON.parse(batchResults[i]);
-          if (parsed.questions && Array.isArray(parsed.questions)) {
-            allQuestions = allQuestions.concat(parsed.questions);
-          }
-        } catch (error) {
-          logger.error(`Failed to parse batch ${i + 1} JSON`, { error });
+    // Partition into fulfilled / rejected
+    const successfulContents: string[] = [];
+    const failedBatchIds: number[] = [];
+    for (let i = 0; i < settledResults.length; i++) {
+      const result = settledResults[i];
+      if (result.status === "fulfilled") {
+        successfulContents.push(result.value);
+      } else {
+        failedBatchIds.push(i + 1);
+      }
+    }
+
+    const successRatio = successfulContents.length / numberOfBatches;
+
+    logger.info("Parallel quiz batch summary", {
+      succeeded: successfulContents.length,
+      failed: failedBatchIds.length,
+      failedBatchIds,
+      successRatio: `${Math.round(successRatio * 100)}%`,
+      threshold: "60%",
+    });
+
+    // Combine questions from all successful batches
+    let allQuestions: any[] = [];
+    for (let i = 0; i < successfulContents.length; i++) {
+      try {
+        const parsed = JSON.parse(successfulContents[i]);
+        if (parsed.questions && Array.isArray(parsed.questions)) {
+          allQuestions = allQuestions.concat(parsed.questions);
         }
+      } catch (error) {
+        logger.error("Failed to parse successful batch JSON", { index: i, error });
       }
+    }
 
-      // Trim to exact number requested
-      allQuestions = allQuestions.slice(0, numberOfQuestions);
+    // Trim to exact number requested
+    allQuestions = allQuestions.slice(0, numberOfQuestions);
 
-      if (allQuestions.length === 0) {
-        throw new Error("No valid questions generated from any batch");
-      }
-
+    // Partial-success: return what we have if ≥60% of batches succeeded.
+    // Avoids the slow sequential fallback when only 1–2 batches failed.
+    if (successRatio >= 0.6 && allQuestions.length > 0) {
       // Add metadata to each question
       allQuestions = allQuestions.map((q) => ({
         ...q,
@@ -634,32 +631,90 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
         topic: q.topic || topic,
       }));
 
-      const combinedResult = {
-        questions: allQuestions,
-      };
-
+      const combinedResult = { questions: allQuestions };
       const finalContent = JSON.stringify(combinedResult, null, 2);
 
-      logger.info("All quiz batches completed successfully", {
+      logger.info("Partial quiz batch success (skipping sequential fallback)", {
         totalQuestions: allQuestions.length,
         requestedQuestions: numberOfQuestions,
         contentLength: finalContent.length,
+        failedBatchIds,
       });
 
       return {
         content: finalContent,
         model: openaiConfig.model,
       };
-    } catch (error) {
-      logger.error("Parallel quiz generation failed", {
-        topic,
-        numberOfQuestions,
-        error: error instanceof Error ? error.message : String(error),
+    }
+
+    // Below 60% success or zero parseable questions — fall back to sequential
+    logger.warn("Quiz batch success below 60% threshold, falling back to sequential", {
+      succeeded: successfulContents.length,
+      failed: failedBatchIds.length,
+      successRatio: `${Math.round(successRatio * 100)}%`,
+      topic,
+      numberOfQuestions,
+    });
+
+    return this.generateQuizSequential(params);
+  }
+
+  /**
+   * Generate a single quiz batch with built-in retry defense.
+   *
+   * - First attempt: default model (gpt-5-nano) with generous 6000-token budget.
+   * - On failure (e.g. truncation): retries once with doubled maxTokens (12000)
+   *   AND fallback model gpt-4o-mini, which is more resilient to truncation.
+   *
+   * @returns the raw JSON content string from the LLM.
+   * @throws if both the primary attempt and the retry fail.
+   */
+  private async generateQuizBatch(
+    batchIndex: number,
+    numberOfBatches: number,
+    systemPrompt: string,
+    userPrompt: string,
+  ): Promise<string> {
+    const batchLabel = `Batch ${batchIndex + 1}/${numberOfBatches}`;
+    const messages = [
+      { role: "system" as const, content: systemPrompt },
+      { role: "user" as const, content: userPrompt },
+    ];
+
+    try {
+      logger.info(`${batchLabel}: Generating (maxTokens 6000)`);
+
+      const result = await this.chatCompletion(messages, {
+        responseFormat: "json",
+        maxTokens: 6000, // raised from 4000 — extra headroom for gpt-5-nano 2-question batches
+        timeoutMs: 30000, // faster timeout for smaller batches
       });
 
-      // Fallback: Try sequential generation if parallel fails
-      logger.info("Falling back to sequential generation");
-      return this.generateQuizSequential(params);
+      if (!result.content || result.content.trim() === "") {
+        throw new Error("Empty response");
+      }
+
+      logger.info(`${batchLabel}: Success (${result.content.length} chars)`);
+      return result.content;
+    } catch (primaryError) {
+      // Single retry: doubled token budget + fallback model
+      logger.warn(`${batchLabel}: Primary attempt failed, retrying with fallback model gpt-4o-mini (maxTokens 12000)`, {
+        error: primaryError instanceof Error ? primaryError.message : String(primaryError),
+      });
+
+      const retryResult = await this.chatCompletion(messages, {
+        model: "gpt-4o-mini",
+        maxTokens: 12000, // doubled budget on retry
+        timeoutMs: 45000, // longer timeout for fallback model
+        responseFormat: "json",
+      });
+
+      if (!retryResult.content || retryResult.content.trim() === "") {
+        throw new Error(`Empty response on retry for ${batchLabel}`);
+      }
+
+      logger.info(`${batchLabel}: Retry success via fallback model (${retryResult.content.length} chars)`);
+      return retryResult.content;
     }
   }
 
@@ -740,7 +795,7 @@ Performance: ${score}/${totalQuestions} (${percentage}%)
 Correct: ${correctAnswers.length} | Incorrect: ${incorrectAnswers.length}
 
 Questions analyzed: ${answeredQuestions.map((q, i) =>
-      `Q${i+1}: ${q.isCorrect ? '✓' : '✗'} User: "${q.userAnswer}" Correct: "${q.correctAnswer}"`
+      `Q${i + 1}: ${q.isCorrect ? '✓' : '✗'} User: "${q.userAnswer}" Correct: "${q.correctAnswer}"`
     ).join('\n')}
 
 Provide JSON analysis: {"summary":"...","strengths":["..."],"weaknesses":["..."],"recommendations":["..."],"suggestedTopics":["..."],"overallFeedback":"..."}`;
@@ -774,11 +829,11 @@ Provide JSON analysis: {"summary":"...","strengths":["..."],"weaknesses":["..."]
     const prompt = `Analyze these ${failedQuestions.length} failed quiz questions from a "${quizTopic}" assessment.
 
 ${failedQuestions
-  .map(
-    (q, i) =>
-      `Q${i + 1}: "${q.question}" â€” User answered: "${q.userAnswer}" â€” Correct: "${q.correctAnswer}"${q.explanation ? ` â€” Explanation: "${q.explanation}"` : ""}`,
-  )
-  .join("\n")}
+        .map(
+          (q, i) =>
+            `Q${i + 1}: "${q.question}" â€” User answered: "${q.userAnswer}" â€” Correct: "${q.correctAnswer}"${q.explanation ? ` â€” Explanation: "${q.explanation}"` : ""}`,
+        )
+        .join("\n")}
 
 Identify core concepts tested, group similar questions, and create a learning path.
 

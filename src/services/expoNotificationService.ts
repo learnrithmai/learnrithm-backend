@@ -1,4 +1,5 @@
 import axios from 'axios';
+import prisma from '../config/db/prisma';
 
 /**
  * Validate Expo token format
@@ -19,7 +20,7 @@ export async function sendExpoNotification(
   title: string,
   message: string,
   data?: any
-): Promise<{success: boolean; error?: string; code?: string; receiptId?: string; retryable?: boolean}> {
+): Promise<{ success: boolean; error?: string; code?: string; receiptId?: string; retryable?: boolean }> {
   // Validate token format before sending
   if (!validateExpoToken(expoToken)) {
     return {
@@ -72,8 +73,7 @@ export async function sendExpoNotificationToUsers(
   title: string,
   message: string,
   data?: any
-): Promise<{success: boolean; sent: number; failed: number}> {
-  const prisma = (await import('@/config/db/prisma')).default;
+): Promise<{ success: boolean; sent: number; failed: number }> {
 
   const results = await Promise.allSettled(
     userIds.map(async (userId) => {
@@ -101,8 +101,7 @@ export async function sendExpoNotificationToUsers(
  */
 export async function sendExpoProUpgradeNotification(
   userId: string
-): Promise<{success: boolean; error?: string}> {
-  const prisma = (await import('@/config/db/prisma')).default;
+): Promise<{ success: boolean; error?: string }> {
 
   try {
     const user = await prisma.user.findUnique({
@@ -164,8 +163,7 @@ export async function sendExpoProUpgradeNotification(
 export async function sendExpoSubscriptionCancellationNotification(
   userId: string,
   expirationDate?: Date
-): Promise<{success: boolean; error?: string}> {
-  const prisma = (await import('@/config/db/prisma')).default;
+): Promise<{ success: boolean; error?: string }> {
 
   try {
     const user = await prisma.user.findUnique({
@@ -225,8 +223,7 @@ export async function sendExpoSubscriptionCancellationNotification(
  */
 export async function sendExpoSubscriptionExpirationNotification(
   userId: string
-): Promise<{success: boolean; error?: string}> {
-  const prisma = (await import('@/config/db/prisma')).default;
+): Promise<{ success: boolean; error?: string }> {
 
   try {
     const user = await prisma.user.findUnique({
@@ -282,8 +279,7 @@ export async function sendExpoSubscriptionExpirationNotification(
  */
 export async function sendExpoBillingIssueNotification(
   userId: string
-): Promise<{success: boolean; error?: string}> {
-  const prisma = (await import('@/config/db/prisma')).default;
+): Promise<{ success: boolean; error?: string }> {
 
   try {
     const user = await prisma.user.findUnique({

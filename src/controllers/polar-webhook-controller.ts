@@ -160,7 +160,7 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
                                 totalCashEarned: {
                                     increment: referralAmount
                                 },
-                                totalReferredUsers: referrer.totalReferredUsers + 1,
+                                totalReferredUsers: Number(referrer.totalReferredUsers) + 1,
                             },
                         });
 
@@ -304,7 +304,7 @@ async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void
                     await prisma.partner.update({
                         where: { id: referrer.id },
                         data: {
-                            totalReferredUsers: referrer.totalReferredUsers + 1,
+                            totalReferredUsers: Number(referrer.totalReferredUsers) + 1,
                         },
                     });
 

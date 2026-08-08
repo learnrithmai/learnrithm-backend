@@ -5,6 +5,7 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { profile } from "@/validations/userSchema";
 import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
 import { compare } from "bcryptjs";
+import { sendEmail } from "@/utils/emailUtils";
 
 /**
  * Get a single user by ID.
@@ -28,9 +29,9 @@ export const getUser = asyncWrapper(
         where: { userId: user.id },
       });
 
-      const subscriptions = await getUserSubscriptions(AllSubscriptions);
+      const subscriptions = await getUserSubscriptions(AllSubscriptions as any);
 
-      const currentSubscription = await getCurrentSubscription(AllSubscriptions)
+      const currentSubscription = await getCurrentSubscription(AllSubscriptions as any)
 
       const userProfile: profile = {
         userId: user.id,
@@ -51,7 +52,7 @@ export const getUser = asyncWrapper(
           x: user.x ?? undefined,
           howDidYouFindUs: user.howDidYouFindUs || "unknown",
           whoAreYou: user.whoAreYou || "unknown",
-          age: user.age || 0,
+          age: Number(user.age || 0),
           parentsEmail: user.parentsEmail || undefined,
         },
         subscriptions,
@@ -448,7 +449,7 @@ export const DeleteUserInfo = asyncWrapper(
               archived: true,
               archivedAt: new Date(),
               archivedReason: reason,
-              previousData: deletionRecord,
+              previousData: deletionRecord as any,
               password: null,
               isVerified: false,
               birthDate: user.birthDate ?? null, // Preserve existing birthDate or set to null
@@ -578,7 +579,6 @@ export const exportUserData = asyncWrapper(
             id: true,
             title: true,
             description: true,
-            topicType: true,
             difficulty: true,
             progress: true,
             completed: true,
@@ -641,8 +641,6 @@ export const exportUserData = asyncWrapper(
         },
       };
 
-      // Import email utilities
-      const { sendEmail } = await import('@/utils/emailUtils');
       const { format } = await import('date-fns');
 
       // Create email content with user data
@@ -688,7 +686,7 @@ export const exportUserData = asyncWrapper(
               ${userCourses.map(course => `
                 <tr>
                   <td style="padding: 10px;">${course.title || 'Untitled'}</td>
-                  <td style="padding: 10px;">${course.topicType || 'General'}</td>
+                  <td style="padding: 10px;">${(course as any).topicType || 'General'}</td>
                   <td style="padding: 10px;">${course.progress || 0}%</td>
                   <td style="padding: 10px;">${course.completed ? 'Completed' : 'In Progress'}</td>
                 </tr>
