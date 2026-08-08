@@ -1,0 +1,48 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learnrithm-backend",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-01-10",
+
+  // Non-secret, plaintext config surfaced on the Worker `env` and forwarded into
+  // the container by cloudflare/container.ts. (envSchema makes ALLOWED_ORIGINS
+  // required.) Edit these for your domains. Put actual secrets in
+  // `wrangler secret put <NAME>` instead — never here.
+  "vars": {
+    "ALLOWED_ORIGINS": "https://app.learnrithm.com,https://backend.learnrithm.com",
+    "CLIENT_URL": "https://app.learnrithm.com"
+  },
+
+  "containers": [
+    {
+      "class_name": "BackendContainer",
+      "image": "./Dockerfile",
+      "instance_type": "standard-1",
+      // Single instance on purpose: the Express app runs in-process node-cron
+      // schedulers (emails, reminders, reconciliation). One instance = each job
+      // runs once. Raising this would duplicate scheduled work across replicas.
+      "max_instances": 1
+    }
+  ],
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "BACKEND", "class_name": "BackendContainer" }
+    ]
+  },
+
+  "migrations": [
+    {
+      "tag": "v1",
+      // Containers are backed by Durable Objects with SQLite storage, so the
+      // first deploy must declare the class via new_sqlite_classes.
+      "new_sqlite_classes": ["BackendContainer"]
+    }
+  ],
+
+  "triggers": {
+    // Keep-warm: pings the singleton every 5 min via worker.ts `scheduled()`
+    // so it never sleeps and node-cron jobs run on schedule.
+    "crons": ["*/5 * * * *"]
+  }
+}
