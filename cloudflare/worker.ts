@@ -1,13 +1,12 @@
-import { BackendContainer } from "./container";
+import { BackendContainer, buildContainerEnv } from "./container";
 
 // Re-export so wrangler registers the Container (Durable Object) class.
 export { BackendContainer };
 
-// Minimal local types — avoids depending on exact container type names while
-// `@cloudflare/containers` is in beta. `wrangler types` can replace these later.
 interface ContainerInstance {
   startAndWaitForPorts(options?: {
     cancellationOptions?: { portReadyTimeoutMS?: number };
+    startOptions?: { envVars?: Record<string, string> };
   }): Promise<void>;
   fetch(request: Request): Promise<Response>;
 }
@@ -18,25 +17,27 @@ interface Env {
   BACKEND: ContainerNamespace;
 }
 
+// Shared start call: wait for port 8080 (60s, since server.ts awaits the Mongo
+// connect before listening) and forward vars+secrets into the container process.
+function startContainer(env: Env, container: ContainerInstance) {
+  return container.startAndWaitForPorts({
+    cancellationOptions: { portReadyTimeoutMS: 60000 },
+    startOptions: { envVars: buildContainerEnv(env as unknown as Record<string, unknown>) },
+  });
+}
+
 export default {
   /** Proxy every inbound request to the single backend container instance. */
   async fetch(request: Request, env: Env): Promise<Response> {
     const container = env.BACKEND.getByName("singleton");
-    // Wait for port 8080 before forwarding. Idempotent once running. The 60s
-    // port timeout matters: server.ts awaits prisma.$connect() before
-    // app.listen(), so the port only opens once MongoDB is reachable
-    // (allowlist Atlas Network Access for Cloudflare, or this will time out).
-    await container.startAndWaitForPorts({
-      cancellationOptions: { portReadyTimeoutMS: 60000 },
-    });
+    await startContainer(env, container);
     return container.fetch(request);
   },
 
   /**
    * Cron Trigger (every 5 minutes — see wrangler.jsonc triggers.crons). Keeps the
    * singleton container warm so the in-process node-cron schedulers in server.ts
-   * fire on time. Without this, the container sleeps after `sleepAfter` of
-   * inactivity and daily jobs (emails, reconciliation, reminders) are skipped.
+   * fire on time, and forwards env on the first start.
    */
   async scheduled(
     _controller: ScheduledController,
@@ -46,9 +47,7 @@ export default {
     ctx.waitUntil(
       (async () => {
         const container = env.BACKEND.getByName("singleton");
-        await container.startAndWaitForPorts({
-          cancellationOptions: { portReadyTimeoutMS: 60000 },
-        });
+        await startContainer(env, container);
         // No-Origin probe: allowed past enhancedOriginEnforcement.
         await container.fetch(new Request("https://keep-warm.internal/api/v2/health"));
       })()
