@@ -13,7 +13,8 @@ FROM node:22-slim AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+# npm install (not ci) reconciles the lockfile, tolerating stale entries in it.
+RUN npm install --no-audit --no-fund
 
 # .dockerignore keeps node_modules / dist / .env* / .git out of the context.
 COPY . .
@@ -27,7 +28,7 @@ ENV NODE_ENV=production \
     PORT=8080
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 
 # The Prisma client (engine + generated models) is produced by `prisma generate`
 # in the builder stage and lives under node_modules/.prisma. Bring it into the
