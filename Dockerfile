@@ -9,7 +9,7 @@
 # Install ALL deps (devDeps include the prisma CLI + tsup), then build.
 # `npm run build` runs `prisma generate` (-> node_modules/.prisma/client) and
 # `tsup src` (-> dist/).
-FROM node:20-slim AS builder
+FROM node:22-slim AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -21,7 +21,7 @@ RUN npm run build
 
 # ---------- Runtime stage (lean) ----------
 # Production deps only; carry over the generated Prisma client from the builder.
-FROM node:20-slim AS runner
+FROM node:22-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=8080
