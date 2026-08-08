@@ -3,6 +3,7 @@
   "name": "learnrithm-backend",
   "main": "cloudflare/worker.ts",
   "compatibility_date": "2026-01-10",
+  "account_id": "bb503410c147388778b988618d8a01bc",
 
   // Non-secret, plaintext config surfaced on the Worker `env` and forwarded into
   // the container by cloudflare/container.ts. (envSchema makes ALLOWED_ORIGINS
