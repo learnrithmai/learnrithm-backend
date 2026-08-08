@@ -1,0 +1,29 @@
+# Keep the Docker build context small and stop local artifacts from shadowing
+# the clean `npm ci` inside the image.
+node_modules
+dist
+.git
+.gitignore
+.github
+.worktrees
+
+# Never bake secrets into the image
+.env
+.env.*
+!.env.example
+
+# Build tooling / metadata not needed at runtime
+Dockerfile
+.dockerignore
+docker-compose*.yml
+wrangler.jsonc
+wrangler.toml
+README.md
+tests
+coverage
+*.log
+npm-debug.log*
+.idea
+.vscode
+.claude
+script.js
