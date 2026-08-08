@@ -29,9 +29,20 @@ function startContainer(env: Env, container: ContainerInstance) {
 export default {
   /** Proxy every inbound request to the single backend container instance. */
   async fetch(request: Request, env: Env): Promise<Response> {
-    const container = env.BACKEND.getByName("singleton");
-    await startContainer(env, container);
-    return container.fetch(request);
+    try {
+      const container = env.BACKEND.getByName("singleton");
+      await startContainer(env, container);
+      return container.fetch(request);
+    } catch (err) {
+      // Surface the start/proxy failure in the response + tail so boot crashes
+      // (container stdout isn't streamed to wrangler tail) are diagnosable.
+      const detail = err instanceof Error ? err.stack || err.message : String(err);
+      console.error("[backend-container] start/proxy failed:", detail);
+      return new Response(
+        "Container start/proxy failed:\n" + detail,
+        { status: 502, headers: { "content-type": "text/plain" } }
+      );
+    }
   },
 
   /**
