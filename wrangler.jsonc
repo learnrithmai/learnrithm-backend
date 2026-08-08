@@ -13,9 +13,17 @@
   // the container by cloudflare/container.ts. (envSchema makes ALLOWED_ORIGINS
   // required.) Edit these for your domains. Put actual secrets in
   // `wrangler secret put <NAME>` instead — never here.
+  // Custom domain (managed by wrangler, declarative). Still also reachable at the
+  // *.workers.dev URL while workers_dev is left enabled.
+  "routes": [
+    { "pattern": "backend.learnrithm.com", "custom_domain": true }
+  ],
+
   "vars": {
     "ALLOWED_ORIGINS": "https://app.learnrithm.com,https://backend.learnrithm.com",
-    "CLIENT_URL": "https://app.learnrithm.com"
+    "CLIENT_URL": "https://app.learnrithm.com",
+    "SERVER_URL": "https://backend.learnrithm.com",
+    "SERVER_API_URL": "https://backend.learnrithm.com/api/v2"
   },
 
   "containers": [
