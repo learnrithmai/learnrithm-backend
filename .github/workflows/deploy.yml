@@ -1,0 +1,37 @@
+name: Deploy to Cloudflare Containers
+
+# Builds the container image on GitHub's runners (Docker preinstalled), then
+# `wrangler deploy` ships the Worker + container to Cloudflare. Nothing runs on
+# a developer machine — this is the only place Docker is required.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck Worker / Container code
+        run: npm run cf:typecheck
+
+      - name: Deploy
+        run: npx wrangler deploy
+        env:
+          # Create this in the Cloudflare dashboard (My Profile -> API Tokens ->
+          # "Edit Cloudflare Workers" template) and add it as a GitHub Actions
+          # secret named CLOUDFLARE_API_TOKEN. Account id is pinned in wrangler.jsonc.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
