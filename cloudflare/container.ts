@@ -1,16 +1,14 @@
 import { Container } from "@cloudflare/containers";
-import { env } from "cloudflare:workers";
 
 /**
- * Every name listed here is read from the Worker env and forwarded into the
- * container's Express process. Set each secret with `wrangler secret put <NAME>`;
- * put non-secret config (ALLOWED_ORIGINS, CLIENT_URL, ...) in the wrangler.jsonc
- * `vars` block. Unset names are dropped so the app's envSchema defaults/optionals
- * still apply. This is the union of envSchema keys (src/validations/envSchema.ts)
- * and values read directly via process.env (SENTRY_DSN, REDIS_URL, RevenueCat,
- * analytics pixels, ...). Keep Worker secret/vars names matching these strings.
+ * Names forwarded from the Worker env into the container's Express process.
+ * Set each secret with `wrangler secret put <NAME>`; put non-secret config
+ * (ALLOWED_ORIGINS, CLIENT_URL, ...) in the wrangler.jsonc `vars` block. Unset
+ * names are dropped so the app's envSchema defaults/optionals still apply. Union
+ * of envSchema keys (src/validations/envSchema.ts) and values read directly via
+ * process.env (SENTRY_DSN, REDIS_URL, RevenueCat, analytics pixels, ...).
  */
-const FORWARD_ENV: readonly string[] = [
+export const FORWARD_ENV: readonly string[] = [
   // Database
   "DATABASE_URL", "DB_NAME", "DB_USER", "DB_HOST", "DB_PORT",
   // OpenAI / AI
@@ -53,19 +51,21 @@ const FORWARD_ENV: readonly string[] = [
 ];
 
 /**
- * Build the env block passed to the Express process. NODE_ENV/PORT are static;
- * everything in FORWARD_ENV is forwarded from Worker vars/secrets. Computed per
- * instance from the module-scoped `env` (populated in request context when the
- * Container Durable Object is constructed).
+ * Build the env block for the Express process from a Worker env object. NODE_ENV/
+ * PORT are static; everything in FORWARD_ENV is forwarded if set. Takes the env
+ * explicitly (the Worker handler `env`) rather than the module-scoped
+ * `cloudflare:workers` env — the handler env is reliably populated for every
+ * start, which matters because the module-scoped env is not guaranteed during a
+ * Container's property-initializer at cold start.
  */
-function buildContainerEnv(): Record<string, string> {
-  const workerEnv = env as unknown as Record<string, string | undefined>;
+export function buildContainerEnv(envArg: Record<string, unknown>): Record<string, string> {
+  const src = envArg as Record<string, string | undefined>;
   const out: Record<string, string> = {
     NODE_ENV: "production",
     PORT: "8080",
   };
   for (const name of FORWARD_ENV) {
-    const value = workerEnv[name];
+    const value = src[name];
     if (value !== undefined && value !== "") out[name] = value;
   }
   return out;
@@ -77,41 +77,26 @@ function buildContainerEnv(): Record<string, string> {
  * The Worker in `cloudflare/worker.ts` fronts all HTTP traffic and proxies it
  * here. We run a SINGLE instance (wrangler.jsonc: max_instances 1, addressed as
  * "singleton") on purpose — the backend boots ~8 in-process node-cron schedulers
- * in server.ts (inactive-user emails, subscription follow-ups, parent reminders,
- * assignment reminders, streak reminders, analytics, partner, reconcile). One
- * instance = each scheduled job runs exactly once; multiple replicas would
- * duplicate every email/job.
+ * in server.ts. One instance = each scheduled job runs exactly once; multiple
+ * replicas would duplicate every email/job.
  *
  * SECRETS: Cloudflare does NOT auto-pass Worker secrets into the container
- * process (see developers.cloudflare.com/containers/examples/env-vars-and-secrets).
- * The `envVars` property below forwards them from Worker vars/secrets via
- * buildContainerEnv().
+ * process. The Worker forwards them per-start via
+ * `startAndWaitForPorts({ startOptions: { envVars: buildContainerEnv(env) } })`.
  */
 export class BackendContainer extends Container {
   /** Port the Express app listens on (server.ts: process.env.PORT || 8080). */
   defaultPort = 8080;
 
-  /**
-   * Public health route the platform probes to detect readiness. /api/v2/health
-   * is a public route (no auth) and requests with no Origin header are allowed
-   * past `enhancedOriginEnforcement` (src/config/security/originFiltering.ts).
-   */
+  /** Public health route the platform probes. No Origin -> allowed past origin enforcement. */
   pingEndpoint = "/api/v2/health";
 
-  /**
-   * Inactivity timeout (platform default is "10m"). The 5-minute Cron Trigger in
-   * worker.ts pings this container, resetting the timer, so it effectively stays
-   * always-on and the in-process node-cron jobs fire on schedule.
-   */
+  /** Inactivity timeout (platform default 10m). Keep-warm cron resets it. */
   sleepAfter = "30m";
 
-  /** MongoDB, OpenAI, Polar, ZeptoMail, Sentry, etc. all need outbound access. */
+  /** Outbound access for MongoDB, OpenAI, Polar, ZeptoMail, Sentry, etc. */
   enableInternet = true;
 
-  /**
-   * Env passed to the Express process, computed from Worker vars/secrets. Must be
-   * a property (the base class declares it as one), so it's an initializer rather
-   * than a getter.
-   */
-  envVars = buildContainerEnv();
+  /** Static fallback only; real env is forwarded per-start by the Worker. */
+  envVars = { NODE_ENV: "production", PORT: "8080" } as Record<string, string>;
 }
