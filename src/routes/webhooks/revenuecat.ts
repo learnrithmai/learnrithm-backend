@@ -13,6 +13,7 @@ import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { isValidObjectId } from '@/utils/userUtils';
 import { dispatchPurchaseEvent } from '@/services/adTracking';
+import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import { sendAppsFlyerSubscription } from '@/services/adTracking/appsflyerService';
 import { notifyWelcomePro } from '@/services/oneSignalService';
 import {
@@ -76,7 +77,7 @@ async function trackPaywallEvent(
         eventType: eventType,
         eventData: eventData as any,
         timestamp: new Date(),
-      }
+      } as any
     });
 
     // Update user's paywall interaction stats based on event type
@@ -128,8 +129,6 @@ async function sendPaywallRecoveryNotification(
   recoveryType: 'closed' | 'payment_cancelled'
 ): Promise<void> {
   try {
-    const { sendExpoNotificationToUsers } = await import('@/services/expoNotificationService');
-
     let title = '';
     let message = '';
 
@@ -287,7 +286,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
     ];
 
     // Only add ObjectId condition if the candidateId matches MongoDB ObjectId format (24 hex chars)
-    if (isValidObjectId(candidateId)) {
+    if (candidateId && isValidObjectId(candidateId)) {
       orConditions.push({ id: candidateId as string });
     }
 
@@ -593,7 +592,7 @@ function buildRevenueCatEventId(event: RevenueCatEvent): string {
  * event is safely persisted. Processing then runs to completion and records the
  * outcome; failures are captured to Sentry instead of being silently dropped.
  */
-router.post('/', verifyRevenueCatWebhook, async (req: Request, res: Response) => {
+router.post('/', verifyRevenueCatWebhook as any, async (req: Request, res: Response) => {
   const { api_version, event } = req.body as RevenueCatWebhookBody;
 
   if (!event) {

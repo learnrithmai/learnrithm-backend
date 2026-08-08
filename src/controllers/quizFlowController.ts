@@ -188,7 +188,7 @@ export const getNextStep = async (
       };
     }
 
-    const topicProgress = progress.topicProgress[mostRecentTopic];
+    const topicProgress = (progress.topicProgress as any)[mostRecentTopic];
 
     // Determine next step based on mastery and recent quiz performance
     const stepType = determineNextStepType(topicProgress.mastery, recentQuiz);
@@ -288,7 +288,7 @@ export const completeTopic = async (
     if (existingProgress) {
       // Update existing progress
       const currentTopicProgress =
-        existingProgress.topicProgress?.[validatedData.topic] || {
+        (existingProgress.topicProgress as any)?.[validatedData.topic] || {
           completedTopics: [],
           currentTopic: validatedData.topic,
           currentSubtopic: validatedData.subtopic,
@@ -308,15 +308,15 @@ export const completeTopic = async (
       );
 
       const newTotalQuestionsAnswered =
-        (existingProgress.totalQuestionsAnswered || 0) + validatedData.totalQuestions;
+        Number(existingProgress.totalQuestionsAnswered || 0) + validatedData.totalQuestions;
       const newTotalCorrect =
-        (existingProgress.totalCorrectAnswers || 0) + validatedData.quizScore;
+        Number(existingProgress.totalCorrectAnswers || 0) + validatedData.quizScore;
       const newOverallAccuracy =
         newTotalQuestionsAnswered > 0
           ? (newTotalCorrect / newTotalQuestionsAnswered) * 100
           : validatedData.accuracy;
 
-      const newXp = (existingProgress.currentXp || 0) + xpEarned;
+      const newXp = Number(existingProgress.currentXp || 0) + xpEarned;
       const currentLevel = existingProgress.currentLevel || 1;
       const currentThreshold = existingProgress.nextLevelThreshold || 100;
 
@@ -327,8 +327,8 @@ export const completeTopic = async (
       // Check for level up
       if (newXp >= currentThreshold) {
         leveledUp = true;
-        newLevel = currentLevel + 1;
-        newThreshold = Math.round(currentThreshold * 1.5);
+        newLevel = Number(currentLevel) + 1;
+        newThreshold = Math.round(Number(currentThreshold) * 1.5);
       }
 
       const updatedProgress = await prisma.userProgress.update({
@@ -346,7 +346,7 @@ export const completeTopic = async (
               mastery: newMastery,
               quizResults: [...currentTopicProgress.quizResults, `quiz-${Date.now()}`],
               timeSpent:
-                (currentTopicProgress.timeSpent || 0) + (validatedData.timeSpent || 0),
+                Number(currentTopicProgress.timeSpent || 0) + (validatedData.timeSpent || 0),
             },
           },
           totalQuestionsAnswered: newTotalQuestionsAnswered,
@@ -361,7 +361,7 @@ export const completeTopic = async (
         progress: updatedProgress,
         xpEarned,
         leveledUp,
-        newLevel: leveledUp ? newLevel : undefined,
+        newLevel: leveledUp ? Number(newLevel) : undefined,
         nextStep: nextSubtopic,
       };
     } else {

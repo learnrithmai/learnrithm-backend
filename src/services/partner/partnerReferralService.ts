@@ -143,12 +143,12 @@ function generateInsights(referredPartners: ReferredPartner[]) {
   });
 
   const powerDays = Object.entries(dayOfWeekCounts)
-    .sort(([,a], [,b]) => b - a)
+    .sort(([, a], [, b]) => b - a)
     .slice(0, 2)
     .map(([day]) => day);
 
   const topPerformingDay = Object.entries(dayOfWeekCounts)
-    .sort(([,a], [,b]) => b - a)[0]?.[0];
+    .sort(([, a], [, b]) => b - a)[0]?.[0];
 
   return {
     bestPerformingPartner: {
@@ -165,7 +165,7 @@ const prisma = new PrismaClient();
 
 function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = false): DateRange {
   const now = new Date();
-  
+
   switch (frequency) {
     case ReportFrequency.daily:
       return {
@@ -245,7 +245,7 @@ async function getPartnerReferralData(dateRange: DateRange): Promise<PartnerRefe
         totalCashEarned: true,
         startDate: true
       }
-    }) as {
+    }) as unknown as {
       id: string;
       name: string | null;
       email: string;
@@ -292,8 +292,8 @@ async function getPartnerReferralData(dateRange: DateRange): Promise<PartnerRefe
 
     const previousTotals = {
       partners: previousPartners.length,
-      users: previousPartners.reduce((sum, p) => sum + (p.totalReferredUsers || 0), 0),
-      revenue: previousPartners.reduce((sum, p) => sum + (p.totalCashEarned || 0), 0)
+      users: previousPartners.reduce((sum, p) => sum + Number(p.totalReferredUsers || 0), 0),
+      revenue: previousPartners.reduce((sum, p) => sum + Number(p.totalCashEarned || 0), 0)
     };
 
     const currentTotals = {
@@ -344,7 +344,7 @@ function generateEmailContent(
 ): string {
   const period = formatDateRange(frequency, dateRange.startDate, dateRange.endDate);
   const hasReferrals = data.totalReferredPartners > 0;
-  
+
   const emailContent = `
     <div style="font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto;">
       <h2>📊 Influencer Performance Report - ${frequency.charAt(0).toUpperCase() + frequency.slice(1)} Summary</h2>

@@ -10,11 +10,11 @@ import log from "@/utils/chalkLogger";
 // Define a type with the minimal fields we need to work with the token functions
 type User = {
   id: string;
-  name: string;
+  name?: string;
   email: string;
-  method: string;
-  lastLogin: Date | null;
-  image: string | null;
+  method?: string;
+  lastLogin?: Date | string | null;
+  image?: string | null;
   whoAreYou?: string | null;
   age?: number | null;
   birthDate?: Date | null;
@@ -33,8 +33,8 @@ type User = {
   institution?: string | null;
   plan?: string | null;
   privacyPolicy?: boolean;
-  createdAt?: Date | null;
-  archived?: boolean;
+  createdAt?: Date | string | null;
+  archived?: boolean | null;
 };
 
 // Type guard to check if data is of type User

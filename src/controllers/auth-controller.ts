@@ -3,7 +3,11 @@ import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { isPasswordMatch } from "@/utils/authUtils";
 import log from "@/utils/chalkLogger";
-import { Prisma, AuthType } from "@prisma/client";
+import { randomUUID } from "crypto";
+import { Prisma } from "@prisma/client";
+
+/** Authentication method — User.method is a String in schema */
+type AuthType = "normal" | "google" | "apple";
 import {
   sendRegisterEmail,
   sendResetPasswordEmail,
@@ -106,7 +110,7 @@ export const registerUser = asyncWrapper(
       }
 
       const result = await prisma.$transaction(
-        async (tx: Prisma.TransactionClient) => {
+        async (tx) => {
 
           const userData = {
             email: normalizedEmail,
@@ -135,9 +139,9 @@ export const registerUser = asyncWrapper(
 
           // Handle referral code
           if (referralCode) {
-            const referrer = await tx.referralCode.findUnique({
+            const referrer = (await tx.referralCode.findUnique({
               where: { code: referralCode },
-            });
+            })) as { partnerId: string; partnerEmail: string } | null;
 
             if (referrer) {
               await tx.userReferred.create({
@@ -148,7 +152,6 @@ export const registerUser = asyncWrapper(
                   partnerEmail: referrer.partnerEmail,
                   refCodeUsed: referralCode,
                   referringType: "sign",
-                  referringSource,
                   date: new Date(),
                 },
               });
@@ -163,7 +166,7 @@ export const registerUser = asyncWrapper(
           maxWait: 10000, // Increase timeout to 10 seconds
           timeout: 15000, // Increase transaction timeout to 15 seconds
         }
-      );
+      ) as unknown as { createdUser: any; tokens: any };
 
       const { createdUser, tokens } = result;
 
@@ -478,7 +481,7 @@ export const login = asyncWrapper(
           name: user.name,
           email: user.email,
           image: user?.image ?? undefined,
-          plan: user?.plan ?? undefined,
+          plan: (user?.plan ?? undefined) as ClientUserCookieSchemaType["user"]["plan"],
         },
         tokens,
       };
@@ -487,37 +490,85 @@ export const login = asyncWrapper(
         userData: clientUser,
       });
     } catch (error: unknown) {
-      console.error("Error in login:", error);
+      // Generate a correlation id so any 500 reported to the client can be traced
+      // back to the matching backend log line. Reuse any id attached by upstream
+      // middleware when present.
+      const correlationId = (req.headers['x-correlation-id'] as string) || randomUUID();
 
-      // Check if this error relates to null howDidYouFindUs
-      if (error instanceof Error &&
-        error.message.includes('howDidYouFindUs') &&
-        error.message.includes('null')) {
+      // Extract a stable, substringable message regardless of the thrown shape.
+      const errMsg = error instanceof Error ? error.message : String(error);
 
-        // Fix the user record with the null howDidYouFindUs value
+      logger.error(
+        {
+          correlationId,
+          err: error,
+          email: normalizedIdentifier,
+          method,
+          stage: 'login',
+        },
+        'login failed',
+      );
+
+      // Recovery path: legacy users may have a null `howDidYouFindUs`, which some
+      // downstream code rejects. Fix the record inline (once) and continue with the
+      // happy path — do NOT recurse into login() (the original code did, risking
+      // infinite recursion if the underlying cause persisted).
+      if (errMsg.includes('howDidYouFindUs') && errMsg.includes('null')) {
         try {
           await prisma.user.update({
             where: { email: normalizedIdentifier },
             data: {
-              howDidYouFindUs: "Not specified",
-              // Also update lastLogin while fixing the record
-              lastLogin: new Date()
-            }
+              howDidYouFindUs: 'Not specified',
+              lastLogin: new Date(),
+            },
           });
-          // Try the login again
-          return login(req, res, () => { });
-        } catch (updateError: unknown) {
-          console.error("Error fixing user record:", updateError);
+          // Re-fetch the now-cleaned user and complete the login inline.
+          const recoveredUser = await prisma.user.findFirst({
+            where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
+          });
+          if (!recoveredUser) {
+            res.status(404).json({
+              error: 'User with that email not found',
+              correlationId,
+            });
+            return;
+          }
+          const tokens = await generateAuthTokens(toUserInterface(recoveredUser));
+          res.send({
+            success: `Login successful: ${recoveredUser.name}!`,
+            userData: {
+              user: {
+                id: recoveredUser.id,
+                name: recoveredUser.name,
+                email: recoveredUser.email,
+                image: recoveredUser.image ?? undefined,
+                plan: recoveredUser.plan ?? undefined,
+              },
+              tokens,
+            } as ClientUserCookieSchemaType,
+          });
+          return;
+        } catch (recoveryError: unknown) {
+          logger.error(
+            {
+              correlationId,
+              err: recoveryError,
+              email: normalizedIdentifier,
+              stage: 'login.howDidYouFindUs-recovery',
+            },
+            'failed to repair user record',
+          );
           res.status(500).json({
-            error: "An error occurred during login. Please try again later."
+            error: 'An error occurred during login. Please try again later.',
+            correlationId,
           });
+          return;
         }
-      } else if (error instanceof Error &&
-        error.message.includes('lastLogin')) {
-        // If there's an issue updating lastLogin, log it but still allow login
-        console.error("Error updating lastLogin, but continuing with login process:", error);
+      }
 
-        // Proceed with login without the lastLogin update
+      // Recovery path: if only the lastLogin write failed, proceed with login
+      // without updating lastLogin.
+      if (errMsg.includes('lastLogin')) {
         try {
           const user = await prisma.user.findFirst({
             where: {
@@ -554,7 +605,10 @@ export const login = asyncWrapper(
             },
           });
           if (!user) {
-            res.status(404).json({ error: "User with that email not found" });
+            res.status(404).json({
+              error: 'User with that email not found',
+              correlationId,
+            });
             return;
           }
 
@@ -566,7 +620,7 @@ export const login = asyncWrapper(
               name: user.name,
               email: user.email,
               image: user?.image ?? undefined,
-              plan: user?.plan ?? undefined,
+              plan: (user?.plan ?? undefined) as ClientUserCookieSchemaType["user"]["plan"],
             },
             tokens,
           };
@@ -576,18 +630,28 @@ export const login = asyncWrapper(
           });
           return;
         } catch (secondError: unknown) {
-          console.error("Error in fallback login process:", secondError);
+          logger.error(
+            {
+              correlationId,
+              err: secondError,
+              email: normalizedIdentifier,
+              stage: 'login.lastLogin-fallback',
+            },
+            'fallback login failed',
+          );
           res.status(500).json({
-            error: "An error occurred during login. Please try again later."
+            error: 'An error occurred during login. Please try again later.',
+            correlationId,
           });
           return;
         }
-      } else {
-        // For other errors, return a generic message
-        res.status(500).json({
-          error: "An error occurred during login. Please try again later."
-        });
       }
+
+      // For any other error, surface a traceable 500.
+      res.status(500).json({
+        error: 'An error occurred during login. Please try again later.',
+        correlationId,
+      });
     }
   }
 );
@@ -732,7 +796,7 @@ export const forgotPassword = asyncWrapper(
 
       // Generate reset token and send email using the merged user model
       const resetPasswordToken = await generateResetPasswordToken(toUserInterface(user));
-      await sendResetPasswordEmail(user, resetPasswordToken);
+      await sendResetPasswordEmail(user as any, resetPasswordToken);
 
       res
         .status(200)
@@ -787,7 +851,7 @@ export const resetPassword = asyncWrapper(
       },
     });
 
-    await sendSuccessResetPasswordEmail(user);
+    await sendSuccessResetPasswordEmail(user as any);
     res
       .status(200)
       .json({ message: "Your password has been changed successfully" });
@@ -821,7 +885,7 @@ export const sendVerificationEmail = asyncWrapper(
 
       const verifyEmailToken = await generateVerifyEmailToken(toUserInterface(user));
 
-      await sendVerificationEmailUtil(user, verifyEmailToken);
+      await sendVerificationEmailUtil(user as any, verifyEmailToken);
 
       // Create/update notifier for verification email update
       await prisma.notifier.create({

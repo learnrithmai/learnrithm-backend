@@ -112,7 +112,7 @@ router.get('/sentry/transaction', async (req: Request, res: Response) => {
         // Simulate some work
         await new Promise(resolve => setTimeout(resolve, 100));
 
-        span?.setStatus('ok');
+        span?.setStatus({ code: 1, message: 'ok' });
         span?.setAttribute('test_endpoint', true);
       }
     );
@@ -164,8 +164,8 @@ router.get('/sentry/database', async (req: Request, res: Response) => {
       },
       async (span) => {
         try {
-          await prisma.$queryRaw`SELECT 1 as health_check`;
-          span?.setStatus('ok');
+          await (prisma as any).$queryRaw`SELECT 1 as health_check`;
+          span?.setStatus({ code: 1, message: 'ok' });
 
           res.json({
             status: 'ok',
@@ -174,7 +174,7 @@ router.get('/sentry/database', async (req: Request, res: Response) => {
             timestamp: new Date().toISOString(),
           });
         } catch (dbError) {
-          span?.setStatus('internal_error');
+          span?.setStatus({ code: 2, message: 'internal_error' });
 
           // Capture database error
           Sentry.captureException(dbError, {

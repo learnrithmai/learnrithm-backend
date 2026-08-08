@@ -132,7 +132,7 @@ export const getCourseTopicsHandler = asyncWrapper(async (req: Request, res: Res
       topics,
       count: topics.length,
       source,
-      courseId
+      courseId: identifier
     });
   } catch (error) {
     logger.error('[Topic] Error fetching course topics:', error);

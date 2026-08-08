@@ -134,8 +134,8 @@ Return ONLY valid JSON with no additional text:
         recommendedResources: gradingResult.recommendedResources,
         gradedUsing: result.model,
         gradingDuration: durationMs,
-        aiTokensUsed: result.usage?.total_tokens
-      }
+        aiTokensUsed: Number(result.usage?.total_tokens ?? 0)
+      } as any
     });
 
     // Update submission status

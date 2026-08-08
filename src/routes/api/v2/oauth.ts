@@ -145,7 +145,7 @@ router.get("/apple/health", asyncWrapper(appleOAuthHealthCheck));
  *                 existingEmail:
  *                   type: string
  */
-router.post("/apple/callback", asyncWrapper((req: any, res: any, next: any) => {
+router.post("/apple/callback", asyncWrapper(async (req: any, res: any, next: any) => {
   log.info('🍎 Apple OAuth callback request received:', {
     method: req.method,
     path: req.path,

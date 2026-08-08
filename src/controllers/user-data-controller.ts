@@ -78,8 +78,8 @@ export const getMe = async (req: Request, res: Response) => {
     // Handle lastLogin - it might be a string from MongoDB or a Date object
     lastLogin: dbUser.lastLogin
       ? (typeof dbUser.lastLogin === 'string'
-          ? new Date(dbUser.lastLogin).toISOString()
-          : dbUser.lastLogin.toISOString())
+        ? new Date(dbUser.lastLogin).toISOString()
+        : dbUser.lastLogin.toISOString())
       : null,
     image: dbUser.image || null,
 
@@ -89,8 +89,8 @@ export const getMe = async (req: Request, res: Response) => {
     subscriptionPlan: unifiedStatus.plan,
     subscriptionExpiresAt: unifiedStatus.expiresAt
       ? (typeof unifiedStatus.expiresAt === 'string'
-          ? unifiedStatus.expiresAt
-          : unifiedStatus.expiresAt.toISOString())
+        ? unifiedStatus.expiresAt
+        : unifiedStatus.expiresAt.toISOString())
       : null,
     subscriptionSource: unifiedStatus.source,
 
@@ -107,8 +107,8 @@ export const getMe = async (req: Request, res: Response) => {
     revenuecatEntitlements: u.revenuecatEntitlements || [],
     subscriptionPurchasedAt: u.subscriptionPurchasedAt
       ? (typeof u.subscriptionPurchasedAt === 'string'
-          ? u.subscriptionPurchasedAt
-          : u.subscriptionPurchasedAt.toISOString())
+        ? u.subscriptionPurchasedAt
+        : u.subscriptionPurchasedAt.toISOString())
       : null,
 
     // Detailed breakdown by provider (for debugging)
@@ -428,7 +428,7 @@ export const activatePowerUp = async (req: Request, res: Response) => {
           usesRemaining: powerUp.duration,
           expiresAt: new Date(now.getTime() + powerUp.cooldown),
         }),
-      },
+      } as any,
     }),
     prisma.userProgress.update({
       where: { userId: user.id },

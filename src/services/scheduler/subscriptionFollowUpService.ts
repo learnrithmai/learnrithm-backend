@@ -26,11 +26,11 @@ const EMAIL_HOURS = [10, 14, 18]; // Send at 10am, 2pm, and 6pm
  */
 export const getNonSubscribedUsers = async (limit = 50, offset = 0) => {
   const cutoffDate = subDays(new Date(), FOLLOW_UP_DAYS);
-  
+
   try {
     // Log the cutoff date for better debugging
     logger.info(`Finding users registered before: ${cutoffDate.toISOString()} who haven't subscribed to Pro yet`);
-    
+
     // Get users who have received a follow-up email in the last 30 days
     const notifierIds = await prisma.notifier.findMany({
       where: {
@@ -41,10 +41,10 @@ export const getNonSubscribedUsers = async (limit = 50, offset = 0) => {
       },
       select: { userId: true }
     });
-    
+
     const excludeIds = notifierIds.map(n => n.userId);
     logger.info(`Found ${excludeIds.length} users who already received subscription follow-up emails in the last 30 days`);
-      // Find users who:
+    // Find users who:
     // 1. Created accounts before the cutoff date (2 days ago)
     // 2. Have a "free" plan
     // 3. Haven't received a follow-up email in the last 30 days
@@ -78,7 +78,7 @@ export const getNonSubscribedUsers = async (limit = 50, offset = 0) => {
       take: limit,
       skip: offset
     });
-    
+
     logger.info(`Found ${nonSubscribedUsers.length} users who haven't subscribed to Pro after ${FOLLOW_UP_DAYS} days`);
     return nonSubscribedUsers;
   } catch (error) {
@@ -94,25 +94,25 @@ export const getNonSubscribedUsers = async (limit = 50, offset = 0) => {
 export const processNonSubscribedUsersBatch = async (): Promise<number> => {
   try {
     const users = await getNonSubscribedUsers(BATCH_SIZE);
-    
+
     if (users.length === 0) {
       logger.info("No users found who need subscription follow-up emails");
       return 0;
     }
-    
+
     logger.info(`Processing ${users.length} non-subscribed users for follow-up emails`);
     let emailsSent = 0;
-    
+
     for (const user of users) {
       try {        // Calculate days since registration
-        const createdAt = user.createdAt || new Date();
+        const createdAt = user.createdAt ? new Date(user.createdAt) : new Date();
         const daysSinceRegistration = Math.round(
           (new Date().getTime() - createdAt.getTime()) / (1000 * 60 * 60 * 24)
         );
-        
+
         // Send personalized follow-up email with daysSinceRegistration
-        await sendSubscriptionFollowUpEmail(user, daysSinceRegistration);
-        
+        await sendSubscriptionFollowUpEmail(user as any, daysSinceRegistration);
+
         // Record that we sent this email
         await prisma.notifier.create({
           data: {
@@ -122,20 +122,20 @@ export const processNonSubscribedUsersBatch = async (): Promise<number> => {
             notify: new Date(),
           }
         });
-        
+
         emailsSent++;
-        
+
         // Add a small random delay between emails (50-200ms) to avoid overwhelming the email server
         await new Promise(resolve => setTimeout(resolve, 50 + Math.random() * 150));
-        
+
       } catch (error) {
         logger.error(`Error sending subscription follow-up email to ${user.email}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    
+
     logger.info(`Successfully sent ${emailsSent} subscription follow-up emails`);
     return emailsSent;
-    
+
   } catch (error) {
     logger.error(`Error processing non-subscribed user batch: ${error instanceof Error ? error.message : String(error)}`);
     return 0;
@@ -150,11 +150,11 @@ export const processAllNonSubscribedUsers = async (): Promise<number> => {
   let totalEmailsSent = 0;
   const batchSize = BATCH_SIZE;
   let continueProcessing = true;
-  
+
   while (continueProcessing) {
     const emailsSent = await processNonSubscribedUsersBatch();
     totalEmailsSent += emailsSent;
-    
+
     if (emailsSent < batchSize) {
       // If we processed fewer users than the batch size, we're done
       continueProcessing = false;
@@ -166,7 +166,7 @@ export const processAllNonSubscribedUsers = async (): Promise<number> => {
       });
     }
   }
-  
+
   return totalEmailsSent;
 };
 
@@ -177,14 +177,14 @@ export const scheduleSubscriptionFollowUpEmails = (): void => {
   // Run at specific hours each day with random minutes to make it less predictable
   EMAIL_HOURS.forEach(hour => {
     const randomMinute = Math.floor(Math.random() * 60); // Random minute between 0-59
-    
+
     // cron format: minute hour day month day-of-week
     schedule(`${randomMinute} ${hour} * * *`, async () => {
       logger.info(`Running scheduled subscription follow-up email job at ${hour}:${randomMinute}`);
       const emailsSent = await processNonSubscribedUsersBatch();
       logger.info(`Completed scheduled job. Sent ${emailsSent} subscription follow-up emails`);
     });
-    
+
     logger.info(`Scheduled subscription follow-up email job to run at ${hour}:${randomMinute} daily`);
   });
 };

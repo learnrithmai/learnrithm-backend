@@ -191,7 +191,7 @@ export const saveQuizResult = async (
           strengthsAnalysis: body.analysis.strengthsAnalysis,
           recommendedResources: body.analysis.recommendedResources ?? {},
           modelUsed: body.analysis.modelUsed ?? null,
-        },
+        } as any,
       });
     }
 
@@ -310,9 +310,9 @@ export const createQuizResult = async (
       subtopics: body.subtopics,
       questions: body.questions,
       score: body.score,
-      totalQuestions: body.totalQuestions,
+      totalQuestions: Number(body.totalQuestions),
       accuracy,
-      timeSpent: body.timeSpent ?? null,
+      timeSpent: Number(body.timeSpent ?? 0),
       completed: body.completed,
       failedQuestionIds,
       createdAt: new Date(),
@@ -354,7 +354,8 @@ export const generatePersonalizedCourse = async (
     return;
   }
 
-  // Create recommendation record
+  // Create recommendation record (explicit timestamps — schema also has @default(now()), but never rely on that alone on MongoDB)
+  const now = new Date();
   const recommendation = await prisma.quizCourseRecommendation.create({
     data: {
       quizResultId: body.quizResultId || "000000000000000000000000",
@@ -362,6 +363,9 @@ export const generatePersonalizedCourse = async (
       userId: user.id,
       userEmail: user.email,
       status: "generating",
+      createdAt: now,
+      updatedAt: now,
+      generationStarted: now,
     },
   });
 
@@ -411,7 +415,7 @@ export const generatePersonalizedCourse = async (
             errorMessage: String(err).slice(0, 500),
           },
         })
-        .catch(() => {});
+        .catch(() => { });
     });
 
   res.status(202).json({
@@ -452,7 +456,8 @@ export const generateProgressiveCourse = async (
     return;
   }
 
-  // Create recommendation record
+  // Create recommendation record (explicit timestamps — schema also has @default(now()), but never rely on that alone on MongoDB)
+  const now = new Date();
   const recommendation = await prisma.quizCourseRecommendation.create({
     data: {
       quizResultId: "000000000000000000000000", // No result yet — mid-quiz
@@ -460,6 +465,9 @@ export const generateProgressiveCourse = async (
       userId: user.id,
       userEmail: user.email,
       status: "generating",
+      createdAt: now,
+      updatedAt: now,
+      generationStarted: now,
     },
   });
 
@@ -506,7 +514,7 @@ export const generateProgressiveCourse = async (
             errorMessage: String(err).slice(0, 500),
           },
         })
-        .catch(() => {});
+        .catch(() => { });
     });
 
   res.json({ success: true, message: "Progressive course generation started" });
@@ -642,6 +650,7 @@ async function triggerCourseGeneration(
   });
   if (existing) return;
 
+  const now = new Date();
   const recommendation = await prisma.quizCourseRecommendation.create({
     data: {
       quizResultId,
@@ -649,6 +658,9 @@ async function triggerCourseGeneration(
       userId: user.id,
       userEmail: user.email,
       status: "generating",
+      createdAt: now,
+      updatedAt: now,
+      generationStarted: now,
     },
   });
 
@@ -691,6 +703,6 @@ async function triggerCourseGeneration(
             errorMessage: String(err).slice(0, 500),
           },
         })
-        .catch(() => {});
+        .catch(() => { });
     });
 }
