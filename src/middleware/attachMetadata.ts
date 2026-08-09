@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from "express";
+import { getClientIp } from "../utils/clientIp";
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -39,7 +40,7 @@ export const attachMetadata = (
 ) => {
   req.metadata = {
     time: Date.now(),
-    ip: req.ip,
+    ip: getClientIp(req),
     userAgent: req.headers["user-agent"],
   };
 

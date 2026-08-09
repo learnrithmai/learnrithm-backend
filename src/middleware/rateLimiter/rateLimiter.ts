@@ -1,6 +1,7 @@
 import { RateLimiterMemory, RateLimiterRes } from "rate-limiter-flexible";
 import { Request, Response, NextFunction } from "express";
 import logger from "../../utils/chalkLogger";
+import { getClientIp } from "../../utils/clientIp";
 
 // Increase points for production environment
 const points = process.env.NODE_ENV === "production" ? 30 : 60; // More lenient in development for course generation
@@ -20,8 +21,21 @@ export const rateLimiterMiddleware = async (
     return next();
   }
 
+  const clientIp = getClientIp(req);
+  // TEMP(verify): echo resolved IP + raw headers so we can confirm cf-connecting-ip
+  // reaches the container. Remove once verified.
+  res.setHeader(
+    "x-debug-ip",
+    JSON.stringify({
+      resolved: clientIp,
+      cf: req.headers["cf-connecting-ip"] ?? null,
+      xff: req.headers["x-forwarded-for"] ?? null,
+      reqIp: req.ip ?? null,
+    }),
+  );
+
   try {
-    const rateLimiterRes = await rateLimiter.consume(req.ip || "unknown");
+    const rateLimiterRes = await rateLimiter.consume(clientIp);
     res.setHeader("Retry-After", rateLimiterRes.msBeforeNext / 1000);
     res.setHeader("X-RateLimit-Limit", points);
     res.setHeader("X-RateLimit-Remaining", rateLimiterRes.remainingPoints);
@@ -44,7 +58,7 @@ export const rateLimiterMiddleware = async (
         new Date(Date.now() + rateLimiterRes.msBeforeNext).toISOString(),
       );
       res.status(429).send("Too Many Requests");
-      logger.warning("Rate Limit Exceeded", `IP ${req.ip} exceeded limit. Retry after ${Math.round(rateLimiterRes.msBeforeNext / 1000)}s`);
+      logger.warning("Rate Limit Exceeded", `IP ${clientIp} exceeded limit. Retry after ${Math.round(rateLimiterRes.msBeforeNext / 1000)}s`);
       // Do NOT call next() here - it will cause the request to continue processing
       // after we've already sent a response
     }
