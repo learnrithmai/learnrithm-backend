@@ -22,17 +22,6 @@ export const rateLimiterMiddleware = async (
   }
 
   const clientIp = getClientIp(req);
-  // TEMP(verify): echo resolved IP + raw headers so we can confirm cf-connecting-ip
-  // reaches the container. Remove once verified.
-  res.setHeader(
-    "x-debug-ip",
-    JSON.stringify({
-      resolved: clientIp,
-      cf: req.headers["cf-connecting-ip"] ?? null,
-      xff: req.headers["x-forwarded-for"] ?? null,
-      reqIp: req.ip ?? null,
-    }),
-  );
 
   try {
     const rateLimiterRes = await rateLimiter.consume(clientIp);
