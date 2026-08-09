@@ -1,6 +1,7 @@
 import { RateLimiterMemory, RateLimiterRes } from "rate-limiter-flexible";
 import { Request, Response, NextFunction } from "express";
 import logger from "../../utils/chalkLogger";
+import { getClientIp } from "../../utils/clientIp";
 
 /**
  * Light, IP-based rate limiter for the PUBLIC onboarding sample endpoint.
@@ -28,7 +29,7 @@ export const onboardingSampleRateLimiter = async (
   next: NextFunction,
 ): Promise<void> => {
   try {
-    const rateLimiterRes = await onboardingRateLimiter.consume(req.ip || "unknown");
+    const rateLimiterRes = await onboardingRateLimiter.consume(getClientIp(req));
     res.setHeader("Retry-After", Math.round(rateLimiterRes.msBeforeNext / 1000));
     res.setHeader("X-RateLimit-Limit", "10");
     res.setHeader("X-RateLimit-Remaining", rateLimiterRes.remainingPoints);
