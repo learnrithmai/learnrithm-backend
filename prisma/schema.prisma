@@ -1836,7 +1836,7 @@ model WebhookEvent {
   lastError   String?
   processed   Boolean
   processedAt DateTime?              @db.Date
-  rawPayload  WebhookEventRawPayload
+  rawPayload  Json
 
   @@index([eventType])
   @@index([processed])
