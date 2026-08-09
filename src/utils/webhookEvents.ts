@@ -7,19 +7,17 @@
  *   - B-5 (Polar referral idempotency): guard the non-idempotent payout path so
  *     a retried event can't double-pay.
  *
- * Uses the existing `WebhookEvent` model (no schema change). `rawPayload` is a
- * Prisma composite type whose generated CREATE input is deeply strict; we store
- * arbitrary provider payloads by treating the field as plain JSON (MongoDB is
- * schemaless and Prisma does not field-validate composite types at write time).
+ * Uses the `WebhookEvent` model. `rawPayload` is a `Json` field, so arbitrary
+ * provider payloads (RevenueCat, Polar, Paystack) are stored verbatim with no
+ * Prisma field-validation. (It was previously a composite type, which rejected
+ * any provider payload missing required fields like Paystack's `domain`.)
  */
 
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { Prisma } from '@prisma/client';
 
-/** Build a rawPayload envelope. Cast to Prisma's composite create-input via `any`
- *  because the field is plain JSON at the Mongo level (the strict generated type
- *  models Polar/Paystack shapes only). */
+/** Build a rawPayload envelope stored verbatim in the `Json` rawPayload field. */
 function buildRawPayload(eventType: string, payload: unknown): any {
   return { event: eventType, data: payload ?? {} };
 }
