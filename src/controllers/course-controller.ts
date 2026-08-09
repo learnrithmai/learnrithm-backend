@@ -1019,9 +1019,14 @@ export const submitFeedback = async (req: Request, res: Response) => {
       source,
       comment,
       sourceId,
-      rating: rating || 3,
+      // Schema field is BigInt — must pass a BigInt, not a Number (tsup doesn't
+      // type-check, so a Number compiles and throws PrismaClientValidationError at runtime).
+      rating: BigInt(rating || 3),
       userId: user.id,
       email: user.email,
+      // createdAt is required in the schema with no @default; set it explicitly
+      // (matches the pattern in auth/chat controllers).
+      createdAt: new Date(),
     } as any,
   });
 
