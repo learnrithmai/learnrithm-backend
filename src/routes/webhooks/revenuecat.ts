@@ -251,7 +251,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
     app_user_id,
     original_app_user_id,
     aliases = [],
-    entitlement_ids = [],
+    entitlement_ids: rawEntitlementIds = [],
     product_id,
     expiration_at_ms,
     purchased_at_ms,
@@ -259,6 +259,13 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
     cancel_reason,
     expiration_reason,
   } = event;
+
+  // RevenueCat sends `entitlement_ids: null` (not undefined) for some events
+  // (e.g. INITIAL_PURCHASE). Destructure defaults only cover undefined, so a null
+  // value would crash the `.includes()`/`.length` calls below. Normalize to [].
+  const entitlement_ids: string[] = Array.isArray(rawEntitlementIds)
+    ? rawEntitlementIds
+    : [];
 
   // Skip sandbox events in production to avoid polluting data.
   // Remove this check if you want to process sandbox events too.
