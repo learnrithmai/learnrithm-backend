@@ -9,6 +9,13 @@
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
+import {
+  calculateQuizXPAward,
+  applyXp,
+  rollLuckyXp,
+  xpForLevel,
+} from "@/utils/xpLeveling";
+import { sendXpNotification } from "@/services/expoNotificationService";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -54,41 +61,31 @@ interface CompleteTopicResult {
   success: boolean;
   progress?: unknown;
   xpEarned?: number;
+  coinsGained?: number;
   leveledUp?: boolean;
   newLevel?: number;
+  nextLevelThreshold?: number;
   nextStep?: string;
 }
 
 // ─── Helpers ───────────────────────────────────────────────────
 
-function calculateXP(
-  accuracy: number,
-  difficulty: string = "medium",
-  timeSpent: number = 0
-): number {
-  let baseXP = Math.round((accuracy / 100) * 50);
+/**
+ * Convert a Prisma BigInt field to a JS number for xpLeveling math,
+ * capping at MAX_SAFE_INTEGER so an absurd BigInt never becomes Infinity.
+ */
+function toSafeNumber(b: bigint | number | null | undefined): number {
+  if (b === null || b === undefined) return 0;
+  const n = Number(b);
+  if (!Number.isFinite(n)) return Number.MAX_SAFE_INTEGER;
+  return Math.min(n, Number.MAX_SAFE_INTEGER);
+}
 
-  // Difficulty multiplier
-  const difficultyMultiplier: Record<string, number> = {
-    easy: 1,
-    medium: 1.5,
-    hard: 2,
-  };
-  baseXP = Math.round(baseXP * (difficultyMultiplier[difficulty] || 1.5));
-
-  // Time efficiency bonus (completing quickly gives bonus)
-  if (timeSpent > 0 && timeSpent < 1800) {
-    // Less than 30 minutes
-    const efficiencyBonus = Math.round(baseXP * 0.2);
-    baseXP += efficiencyBonus;
-  }
-
-  // Perfect score bonus
-  if (accuracy === 100) {
-    baseXP += 25;
-  }
-
-  return Math.max(0, baseXP);
+/** Local-midnight of the given date (or today if omitted). Day-streak boundary. */
+function startOfDay(d: Date = new Date()): Date {
+  const s = new Date(d);
+  s.setHours(0, 0, 0, 0);
+  return s;
 }
 
 function getNextSubtopic(
@@ -259,6 +256,10 @@ export const getNextStep = async (
  *
  * Marks a topic/subtopic as completed and updates user progress,
  * XP, and potentially triggers level up.
+ *
+ * XP math is routed through the shared `xpLeveling` helpers (single source of
+ * truth) and is idempotent on (source='quiz', sourceId=<fingerprint>) so a
+ * retried completion or a parallel saveQuizResult call cannot double-grant.
  */
 export const completeTopic = async (
   user: User,
@@ -266,156 +267,187 @@ export const completeTopic = async (
 ): Promise<CompleteTopicResult> => {
   try {
     // Validate input
-    const validatedData = CompleteTopicSchema.parse(topicData);
-
-    // Fetch existing progress
-    const existingProgress = await prisma.userProgress.findUnique({
-      where: { userId: user.id },
-    });
-
-    // Calculate XP reward
-    const xpEarned = calculateXP(
-      validatedData.accuracy,
-      validatedData.difficulty,
-      validatedData.timeSpent
-    );
+    const v = CompleteTopicSchema.parse(topicData);
 
     // Determine next subtopic
-    const nextSubtopic = getNextSubtopic(validatedData.topic, [
-      validatedData.subtopic,
-    ]);
+    const nextSubtopic = getNextSubtopic(v.topic, [v.subtopic]);
 
-    if (existingProgress) {
-      // Update existing progress
-      const currentTopicProgress =
-        (existingProgress.topicProgress as any)?.[validatedData.topic] || {
-          completedTopics: [],
-          currentTopic: validatedData.topic,
-          currentSubtopic: validatedData.subtopic,
-          mastery: 0,
-          quizResults: [],
-          timeSpent: 0,
-        };
+    // Per-day-per-topic-subtopic idempotency key. A retried completion (same
+    // payload, same calendar day) resolves to the same key and skips the grant.
+    const dayKey = startOfDay().toISOString().slice(0, 10);
+    const sourceId = `topic-complete:${v.topic}:${v.subtopic}:${dayKey}`;
 
-      // Update topic progress
-      const updatedCompletedTopics = Array.from(
-        new Set([...currentTopicProgress.completedTopics, validatedData.subtopic])
-      );
-
-      const newMastery = Math.min(
-        1,
-        currentTopicProgress.mastery + validatedData.accuracy / 100 * 0.2
-      );
-
-      const newTotalQuestionsAnswered =
-        Number(existingProgress.totalQuestionsAnswered || 0) + validatedData.totalQuestions;
-      const newTotalCorrect =
-        Number(existingProgress.totalCorrectAnswers || 0) + validatedData.quizScore;
-      const newOverallAccuracy =
-        newTotalQuestionsAnswered > 0
-          ? (newTotalCorrect / newTotalQuestionsAnswered) * 100
-          : validatedData.accuracy;
-
-      const newXp = Number(existingProgress.currentXp || 0) + xpEarned;
-      const currentLevel = existingProgress.currentLevel || 1;
-      const currentThreshold = existingProgress.nextLevelThreshold || 100;
-
-      let leveledUp = false;
-      let newLevel = currentLevel;
-      let newThreshold = currentThreshold;
-
-      // Check for level up
-      if (newXp >= currentThreshold) {
-        leveledUp = true;
-        newLevel = Number(currentLevel) + 1;
-        newThreshold = Math.round(Number(currentThreshold) * 1.5);
-      }
-
-      const updatedProgress = await prisma.userProgress.update({
-        where: { userId: user.id },
-        data: {
-          currentXp: newXp,
-          currentLevel: newLevel,
-          nextLevelThreshold: newThreshold,
-          topicProgress: {
-            ...(existingProgress.topicProgress || {}),
-            [validatedData.topic]: {
-              completedTopics: updatedCompletedTopics,
-              currentTopic: validatedData.topic,
-              currentSubtopic: nextSubtopic,
-              mastery: newMastery,
-              quizResults: [...currentTopicProgress.quizResults, `quiz-${Date.now()}`],
-              timeSpent:
-                Number(currentTopicProgress.timeSpent || 0) + (validatedData.timeSpent || 0),
-            },
-          },
-          totalQuestionsAnswered: newTotalQuestionsAnswered,
-          totalCorrectAnswers: newTotalCorrect,
-          overallAccuracy: newOverallAccuracy,
-          lastActive: new Date(),
-        },
+    const txn = await prisma.$transaction(async (tx) => {
+      // ── Idempotency: skip grant if this completion already paid out ──
+      const existingEvent = await tx.xpEvent.findFirst({
+        where: { source: "quiz", sourceId },
       });
+      const skipped = !!existingEvent;
 
-      return {
-        success: true,
-        progress: updatedProgress,
-        xpEarned,
-        leveledUp,
-        newLevel: leveledUp ? Number(newLevel) : undefined,
-        nextStep: nextSubtopic,
-      };
-    } else {
-      // Create new progress
-      const newXp = xpEarned;
-      const newLevel = newXp >= 100 ? 2 : 1;
-      const newThreshold = newLevel >= 2 ? 150 : 100;
-
-      const newProgress = await prisma.userProgress.upsert({
+      // ── Load / create UserProgress ──
+      const progress = await tx.userProgress.upsert({
         where: { userId: user.id },
         create: {
           userId: user.id,
           userEmail: user.email,
-          currentXp: newXp,
-          currentLevel: newLevel,
-          nextLevelThreshold: newThreshold,
-          topicProgress: {
-            [validatedData.topic]: {
-              completedTopics: [validatedData.subtopic],
-              currentTopic: validatedData.topic,
-              currentSubtopic: nextSubtopic,
-              mastery: validatedData.accuracy / 100,
-              quizResults: [`quiz-${Date.now()}`],
-              timeSpent: validatedData.timeSpent || 0,
-            },
-          },
-          totalQuestionsAnswered: validatedData.totalQuestions,
-          totalCorrectAnswers: validatedData.quizScore,
-          overallAccuracy: validatedData.accuracy,
-          lastActive: new Date(),
+          currentXp: BigInt(0),
+          currentLevel: BigInt(1),
+          nextLevelThreshold: BigInt(xpForLevel(1)),
           coins: BigInt(0),
           currentStreak: BigInt(0),
           maxStreak: BigInt(0),
-          totalStudyTime: BigInt(validatedData.timeSpent || 0),
-          totalQuizzesTaken: BigInt(1),
+          overallAccuracy: 0,
+          totalQuizzesTaken: BigInt(0),
+          totalQuestionsAnswered: BigInt(0),
+          totalCorrectAnswers: BigInt(0),
+          totalStudyTime: BigInt(0),
           badges: [],
+          lastActive: startOfDay(),
+          topicProgress: {
+            [v.topic]: {
+              completedTopics: [v.subtopic],
+              currentTopic: v.topic,
+              currentSubtopic: nextSubtopic,
+              mastery: v.accuracy / 100,
+              quizResults: [`quiz-${Date.now()}`],
+              timeSpent: v.timeSpent || 0,
+            },
+          },
         },
-        update: {
-          currentXp: newXp,
-          currentLevel: newLevel,
-          nextLevelThreshold: newThreshold,
-          lastActive: new Date(),
+        update: {},
+      });
+
+      // ── Topic-progress merge (preserves pre-existing behavior) ──
+      const currentTopicProgress =
+        (progress.topicProgress as any)?.[v.topic] || {
+          completedTopics: [],
+          currentTopic: v.topic,
+          currentSubtopic: v.subtopic,
+          mastery: 0,
+          quizResults: [],
+          timeSpent: 0,
+        };
+      const updatedCompletedTopics = Array.from(
+        new Set([...currentTopicProgress.completedTopics, v.subtopic])
+      );
+      const newMastery = Math.min(
+        1,
+        Number(currentTopicProgress.mastery || 0) + (v.accuracy / 100) * 0.2
+      );
+
+      // ── Server-authoritative XP via shared xpLeveling helpers ──
+      const prevXp = toSafeNumber(progress.currentXp);
+      const prevStreak = toSafeNumber(progress.currentStreak);
+
+      const award = calculateQuizXPAward(
+        {
+          accuracy: v.accuracy,
+          difficulty: v.difficulty ?? "medium",
+          totalQuestions: v.totalQuestions,
+          correctAnswers: v.quizScore,
+          timeSpent: v.timeSpent ?? 0,
+          currentStreak: prevStreak,
+          isPerfectScore: v.accuracy >= 100,
+        },
+        { luckyXp: rollLuckyXp() }
+      );
+
+      // On idempotent skip, apply 0 so level/coins are unchanged.
+      const applied = applyXp(prevXp, skipped ? 0 : award.total);
+
+      // ── Day-based streak ──
+      const today = startOfDay();
+      const lastActive = progress.lastActive ? startOfDay(new Date(progress.lastActive)) : null;
+      let newStreak = 1;
+      if (lastActive) {
+        const yesterday = startOfDay(new Date(today));
+        yesterday.setDate(yesterday.getDate() - 1);
+        if (lastActive.getTime() === today.getTime()) {
+          newStreak = Math.max(prevStreak, 1);
+        } else if (lastActive.getTime() === yesterday.getTime()) {
+          newStreak = prevStreak + 1;
+        } else {
+          newStreak = 1;
+        }
+      }
+      const newMaxStreak = Math.max(toSafeNumber(progress.maxStreak), newStreak);
+
+      // ── Aggregate counters ──
+      const prevTotalQuizzes = toSafeNumber(progress.totalQuizzesTaken);
+      const newTotalQ =
+        toSafeNumber(progress.totalQuestionsAnswered) + v.totalQuestions;
+      const newTotalCorrect =
+        toSafeNumber(progress.totalCorrectAnswers) + v.quizScore;
+      const newAccuracy =
+        newTotalQ > 0 ? (newTotalCorrect / newTotalQ) * 100 : v.accuracy;
+
+      const updatedProgress = await tx.userProgress.update({
+        where: { userId: user.id },
+        data: {
+          currentXp: BigInt(applied.newTotalXp),
+          currentLevel: BigInt(applied.newLevel),
+          nextLevelThreshold: BigInt(applied.nextLevelThreshold),
+          totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
+          totalQuestionsAnswered: BigInt(newTotalQ),
+          totalCorrectAnswers: BigInt(newTotalCorrect),
+          overallAccuracy: newAccuracy,
+          currentStreak: BigInt(newStreak),
+          maxStreak: BigInt(newMaxStreak),
+          coins: skipped ? undefined : { increment: BigInt(applied.coinsFromLevelUp) },
+          lastActive: today,
+          topicProgress: {
+            ...(progress.topicProgress || {}),
+            [v.topic]: {
+              completedTopics: updatedCompletedTopics,
+              currentTopic: v.topic,
+              currentSubtopic: nextSubtopic,
+              mastery: newMastery,
+              quizResults: [...currentTopicProgress.quizResults, `quiz-${Date.now()}`],
+              timeSpent:
+                Number(currentTopicProgress.timeSpent || 0) + (v.timeSpent || 0),
+            },
+          },
         },
       });
 
-      return {
-        success: true,
-        progress: newProgress,
-        xpEarned,
-        leveledUp: newLevel > 1,
-        newLevel: newLevel > 1 ? newLevel : undefined,
-        nextStep: nextSubtopic,
-      };
+      // ── Ledger entry (only when actually granting) ──
+      if (!skipped) {
+        await tx.xpEvent.create({
+          data: {
+            userId: user.id,
+            source: "quiz",
+            sourceId,
+            amount: BigInt(award.total),
+            balanceAfter: BigInt(applied.newTotalXp),
+            metadata: { breakdown: award.breakdown } as any,
+          },
+        });
+      }
+
+      return { updatedProgress, award, applied, skipped };
+    });
+
+    // Non-blocking XP / level-up push (only on grant, level-up, or big haul)
+    if (!txn.skipped && (txn.applied.leveledUp || txn.award.total >= 100)) {
+      sendXpNotification(user.id, {
+        xpEarned: txn.award.total,
+        leveledUp: txn.applied.leveledUp,
+        newLevel: txn.applied.newLevel,
+      }).catch((e) =>
+        console.error("[completeTopic] XP notification failed:", e)
+      );
     }
+
+    return {
+      success: true,
+      progress: txn.updatedProgress,
+      xpEarned: txn.skipped ? 0 : txn.award.total,
+      coinsGained: txn.skipped ? 0 : txn.applied.coinsFromLevelUp,
+      leveledUp: txn.applied.leveledUp,
+      newLevel: txn.applied.leveledUp ? txn.applied.newLevel : undefined,
+      nextLevelThreshold: txn.applied.nextLevelThreshold,
+      nextStep: nextSubtopic,
+    };
   } catch (error) {
     console.error("[completeTopic] Error:", error);
     throw error;

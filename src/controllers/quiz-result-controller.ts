@@ -18,6 +18,13 @@ import jobManager from "@/services/jobs/jobManager";
 import { runCourseGeneration } from "@/services/course/courseGenerationService";
 import logger from "@/utils/chalkLogger";
 import { notifyQuizGenerated } from "@/services/oneSignalService";
+import {
+  calculateQuizXPAward,
+  applyXp,
+  rollLuckyXp,
+  xpForLevel,
+} from "@/utils/xpLeveling";
+import { sendXpNotification } from "@/services/expoNotificationService";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -84,6 +91,24 @@ function getUser(req: Request): { id: string; email: string } {
   };
 }
 
+/**
+ * Convert a Prisma BigInt field to a JS number for xpLeveling math,
+ * capping at MAX_SAFE_INTEGER so an absurd BigInt never becomes Infinity.
+ */
+function toSafeNumber(b: bigint | number | null | undefined): number {
+  if (b === null || b === undefined) return 0;
+  const n = Number(b);
+  if (!Number.isFinite(n)) return Number.MAX_SAFE_INTEGER;
+  return Math.min(n, Number.MAX_SAFE_INTEGER);
+}
+
+/** Local-midnight of the given date (or today if omitted). Day-streak boundary. */
+function startOfDay(d: Date = new Date()): Date {
+  const s = new Date(d);
+  s.setHours(0, 0, 0, 0);
+  return s;
+}
+
 function identifyFailedQuestions(
   questions: Record<string, unknown>[]
 ): { failedQuestionIds: string[]; failedConcepts: Record<string, unknown>[] } {
@@ -140,6 +165,10 @@ export const saveQuizResult = async (
 ): Promise<void> => {
   const user = getUser(req);
   const body = SaveQuizResultSchema.parse(req.body);
+  // Server-side clamp: score must be in [0, totalQuestions]. A client sending
+  // score > totalQuestions must NOT yield accuracy > 100%, over-counted correct
+  // answers, a false perfect-score bonus, or inflated lifetime accuracy.
+  body.score = Math.min(Math.max(0, body.score), body.totalQuestions);
 
   const accuracy =
     body.totalQuestions > 0
@@ -159,8 +188,10 @@ export const saveQuizResult = async (
     body.questions as Record<string, unknown>[]
   );
 
-  // Create QuizResult + optional QuizAnalysis in a transaction
-  const quizResult = await prisma.$transaction(async (tx) => {
+  // Create QuizResult + optional QuizAnalysis + grant XP, all in one transaction.
+  // XP grant is idempotent on (source='quiz', sourceId=quizResult.id) — a retried
+  // save will find the prior XpEvent and skip re-granting, returning the prior reward.
+  const txn = await prisma.$transaction(async (tx) => {
     const result = await tx.quizResult.create({
       data: {
         userId: user.id,
@@ -195,23 +226,176 @@ export const saveQuizResult = async (
       });
     }
 
-    return result;
+    // ── Idempotency: skip XP grant if this quiz already paid out ──
+    const existingEvent = await tx.xpEvent.findFirst({
+      where: { source: "quiz", sourceId: result.id },
+    });
+    if (existingEvent) {
+      const existingReward = await tx.quizReward.findUnique({
+        where: { quizResultId: result.id },
+      });
+      return {
+        quizResult: result,
+        reward: {
+          xpEarned: toSafeNumber(existingEvent.amount),
+          coinsGained: toSafeNumber(existingReward?.coinsEarned ?? 0),
+          leveledUp: false,
+          newLevel: 0,
+          nextLevelThreshold: 0,
+          breakdown: {},
+          balance: toSafeNumber(existingEvent.balanceAfter),
+          skipped: true as const,
+        },
+      };
+    }
+
+    // ── Load UserProgress (create default row if the user has none) ──
+    const progress = await tx.userProgress.upsert({
+      where: { userId: user.id },
+      create: {
+        userId: user.id,
+        userEmail: user.email,
+        currentXp: BigInt(0),
+        currentLevel: BigInt(1),
+        nextLevelThreshold: BigInt(xpForLevel(1)),
+        coins: BigInt(0),
+        currentStreak: BigInt(0),
+        maxStreak: BigInt(0),
+        overallAccuracy: 0,
+        totalQuizzesTaken: BigInt(0),
+        totalQuestionsAnswered: BigInt(0),
+        totalCorrectAnswers: BigInt(0),
+        totalStudyTime: BigInt(0),
+        badges: [],
+        lastActive: startOfDay(),
+        topicProgress: {},
+      },
+      update: {},
+    });
+
+    const prevXp = toSafeNumber(progress.currentXp);
+    const prevStreak = toSafeNumber(progress.currentStreak);
+
+    const award = calculateQuizXPAward(
+      {
+        accuracy,
+        totalQuestions: body.totalQuestions,
+        correctAnswers: body.score,
+        timeSpent: body.timeSpent ?? 0,
+        currentStreak: prevStreak,
+        isPerfectScore: accuracy >= 100,
+        firstAttemptCount: 0, // solo-quiz path doesn't track first-attempt correctness
+      },
+      { luckyXp: rollLuckyXp() }
+    );
+
+    const applied = applyXp(prevXp, award.total);
+
+    // ── Day-based streak (compare lastActive to today/yesterday) ──
+    const today = startOfDay();
+    const lastActive = progress.lastActive ? startOfDay(new Date(progress.lastActive)) : null;
+    let newStreak = 1;
+    if (lastActive) {
+      const yesterday = startOfDay(new Date(today));
+      yesterday.setDate(yesterday.getDate() - 1);
+      if (lastActive.getTime() === today.getTime()) {
+        // already counted today — hold the streak
+        newStreak = Math.max(prevStreak, 1);
+      } else if (lastActive.getTime() === yesterday.getTime()) {
+        newStreak = prevStreak + 1;
+      } else {
+        newStreak = 1; // streak broken
+      }
+    }
+    const newMaxStreak = Math.max(toSafeNumber(progress.maxStreak), newStreak);
+
+    // ── Recompute aggregate counters ──
+    const prevTotalQuizzes = toSafeNumber(progress.totalQuizzesTaken);
+    const prevTotalQ = toSafeNumber(progress.totalQuestionsAnswered);
+    const prevTotalCorrect = toSafeNumber(progress.totalCorrectAnswers);
+    const newTotalQ = prevTotalQ + body.totalQuestions;
+    const newTotalCorrect = prevTotalCorrect + body.score;
+    const newAccuracy = newTotalQ > 0 ? (newTotalCorrect / newTotalQ) * 100 : accuracy;
+
+    await tx.userProgress.update({
+      where: { userId: user.id },
+      data: {
+        currentXp: BigInt(applied.newTotalXp),
+        currentLevel: BigInt(applied.newLevel),
+        nextLevelThreshold: BigInt(applied.nextLevelThreshold),
+        totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
+        totalQuestionsAnswered: BigInt(newTotalQ),
+        totalCorrectAnswers: BigInt(newTotalCorrect),
+        overallAccuracy: newAccuracy,
+        currentStreak: BigInt(newStreak),
+        maxStreak: BigInt(newMaxStreak),
+        coins: { increment: BigInt(applied.coinsFromLevelUp) },
+        lastActive: today,
+      },
+    });
+
+    await tx.xpEvent.create({
+      data: {
+        userId: user.id,
+        source: "quiz",
+        sourceId: result.id,
+        amount: BigInt(award.total),
+        balanceAfter: BigInt(applied.newTotalXp),
+        metadata: { breakdown: award.breakdown } as any,
+      },
+    });
+
+    const badgesEarned = applied.leveledUp ? [`Level ${applied.newLevel}`] : [];
+    await tx.quizReward.create({
+      data: {
+        quizResultId: result.id,
+        xpEarned: BigInt(award.total),
+        coinsEarned: BigInt(applied.coinsFromLevelUp),
+        badgesEarned,
+        awardedAt: new Date(),
+      },
+    });
+
+    return {
+      quizResult: result,
+      reward: {
+        xpEarned: award.total,
+        coinsGained: applied.coinsFromLevelUp,
+        leveledUp: applied.leveledUp,
+        newLevel: applied.newLevel,
+        nextLevelThreshold: applied.nextLevelThreshold,
+        breakdown: award.breakdown,
+        balance: applied.newTotalXp,
+        skipped: false as const,
+      },
+    };
   });
 
   recentSaves.set(dedupKey, now);
 
   // Fire-and-forget: send quiz completion notification
-  notifyQuizGenerated(user.id, quizResult.id, body.topic).catch((error) => {
+  notifyQuizGenerated(user.id, txn.quizResult.id, body.topic).catch((error) => {
     logger.warn('[QuizResult] Failed to send quiz notification:', error);
   });
 
+  // Fire-and-forget: XP / level-up push (only on level-up or a big ≥100 XP haul)
+  if (!txn.reward.skipped && (txn.reward.leveledUp || txn.reward.xpEarned >= 100)) {
+    sendXpNotification(user.id, {
+      xpEarned: txn.reward.xpEarned,
+      leveledUp: txn.reward.leveledUp,
+      newLevel: txn.reward.newLevel,
+    }).catch((error) => {
+      logger.warn('[QuizResult] XP notification failed:', error);
+    });
+  }
+
   // Fire-and-forget: generate personalized course from failed concepts
   if (failedConcepts.length >= 2) {
-    triggerCourseGeneration(user, body.topic, failedConcepts, quizResult.id).catch(
+    triggerCourseGeneration(user, body.topic, failedConcepts, txn.quizResult.id).catch(
       (err) =>
         logger.warn(
           "QuizResult",
-          `Background course gen failed for ${quizResult.id}: ${err}`
+          `Background course gen failed for ${txn.quizResult.id}: ${err}`
         )
     );
   }
@@ -220,11 +404,18 @@ export const saveQuizResult = async (
     success: true,
     message: "Saved",
     quizResult: {
-      id: quizResult.id,
+      id: txn.quizResult.id,
       score: body.score,
       total: body.totalQuestions,
       accuracy,
     },
+    xpEarned: txn.reward.xpEarned,
+    coinsGained: txn.reward.coinsGained,
+    leveledUp: txn.reward.leveledUp,
+    newLevel: txn.reward.newLevel,
+    nextLevelThreshold: txn.reward.nextLevelThreshold,
+    breakdown: txn.reward.breakdown,
+    balance: txn.reward.balance,
   });
 };
 

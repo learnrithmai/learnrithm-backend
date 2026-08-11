@@ -26,6 +26,7 @@ import progressRouter from "./progress";
 import onesignalRouter from "./onesignal";
 import quizFlowRouter from "./quizFlow";
 import topicRouter from "./topic";
+import leaderboardRouter from "./leaderboard";
 
 const router = Router();
 
@@ -48,6 +49,7 @@ router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhook
 
 //* ---------- Protected routes ------------
 router.use("/user", user);
+router.use("/leaderboard", leaderboardRouter);
 router.use("/streak", streakRouter);
 router.use("/progress", progressRouter);
 router.use("/onesignal", frontendSessionAuth, onesignalRouter);

@@ -15,6 +15,11 @@ import {
   updateImage,
   getQuizDashboard,
 } from "@/controllers/user-data-controller";
+import {
+  getDailyTasks,
+  completeDailyTask,
+  spendCoins,
+} from "@/controllers/daily-task-controller";
 import { getQuizResults } from "@/controllers/quizResultsController";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
@@ -48,9 +53,6 @@ router.get("/usage", frontendSessionAuth, asyncWrapper(async (req: any, res: any
     res.status(500).json({ error: 'Failed to fetch usage statistics' });
   }
 }));
-
-// Get single user
-router.get("/:email", validate(getUserSchema), getUser);
 
 // Get user country and plan for real time processing
 router.get("/get-country-plan/:email", validate(getUserSchema), getUserPlanCountry);
@@ -92,6 +94,24 @@ router.get("/power-ups", frontendSessionAuth, asyncWrapper(getPowerUps));
 router.post("/power-ups", frontendSessionAuth, asyncWrapper(activatePowerUp));
 router.put("/power-ups", frontendSessionAuth, asyncWrapper(usePowerUp));
 router.post("/content-limits", frontendSessionAuth, asyncWrapper(getContentLimits));
+
+// ─── Daily tasks + coin economy ────────────────────────────────────────────
+// GET  /daily-tasks                  → today's task list w/ completion status
+// POST /daily-tasks/:taskType/complete → idempotent XP grant for one task
+// POST /spend-coins                  → debit coins, append negative XpEvent
+router.get("/daily-tasks", frontendSessionAuth, asyncWrapper(getDailyTasks));
+router.post(
+  "/daily-tasks/:taskType/complete",
+  frontendSessionAuth,
+  asyncWrapper(completeDailyTask),
+);
+router.post("/spend-coins", frontendSessionAuth, asyncWrapper(spendCoins));
+
+// Bare :email param route — MUST come after every literal GET route (/progress,
+// /daily-tasks, /power-ups, /recent-quizzes, /quiz-data, /me, ...) so it doesn't
+// shadow them. (Previously registered near the top, which broke those endpoints.)
+// Get single user
+router.get("/:email", validate(getUserSchema), getUser);
 
 export default router;
 
