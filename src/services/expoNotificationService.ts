@@ -275,6 +275,52 @@ export async function sendExpoSubscriptionExpirationNotification(
 }
 
 /**
+ * Send XP / level-up push notification via Expo.
+ *
+ * Fires server-side after a quiz grants XP. Caller MUST invoke this
+ * non-blocking (`.catch(log)`) — push delivery never gates the API response.
+ *
+ * Data payload uses `type: 'xp_earned' | 'level_up'` so the client can route
+ * to the appropriate UI (confetti for level-up, toast for plain XP).
+ */
+export async function sendXpNotification(
+  userId: string,
+  payload: { xpEarned: number; leveledUp: boolean; newLevel: number }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { expoPushToken: true },
+    });
+
+    if (!user?.expoPushToken) {
+      return { success: false, error: 'No Expo token found for user' };
+    }
+    if (!validateExpoToken(user.expoPushToken)) {
+      return { success: false, error: 'Invalid Expo token format' };
+    }
+
+    const isLevelUp = payload.leveledUp;
+    const title = isLevelUp
+      ? `🏆 Level ${payload.newLevel} reached!`
+      : `+${payload.xpEarned} XP earned!`;
+    const message = isLevelUp
+      ? `You leveled up to Level ${payload.newLevel}! Keep the streak going 🔥`
+      : `Nice work — you earned ${payload.xpEarned} XP. Keep it up!`;
+
+    const result = await sendExpoNotification(user.expoPushToken, title, message, {
+      type: isLevelUp ? 'level_up' : 'xp_earned',
+      xpEarned: payload.xpEarned,
+      newLevel: payload.newLevel,
+    });
+
+    return result;
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+/**
  * Send billing issue notification via Expo (Gen Z style)
  */
 export async function sendExpoBillingIssueNotification(

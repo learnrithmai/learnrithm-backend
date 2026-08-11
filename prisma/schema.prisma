@@ -1810,7 +1810,7 @@ model UserProgress {
   maxStreak              BigInt
   nextLevelThreshold     BigInt
   overallAccuracy        Float
-  topicProgress          UserProgressTopicProgress
+  topicProgress          Json
   totalCorrectAnswers    BigInt
   totalQuestionsAnswered BigInt
   totalQuizzesTaken      BigInt
@@ -2081,4 +2081,38 @@ model user_level_progress {
   @@unique([userId, courseGroupId])
   @@index([userId])
   @@index([courseGroupId])
+}
+
+/// Append-only XP ledger — every XP grant/spend. Supports audit, "how I earned
+/// it" history, and idempotency (dedup on {source, sourceId}).
+model XpEvent {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String   @db.ObjectId
+  source       String // "quiz" | "lesson" | "assignment" | "certificate" | "streak" | "daily" | "lucky" | "migration" | "prestige"
+  sourceId     String? // e.g. quizResultId — used for idempotency
+  amount       BigInt // signed: +award / -spend
+  balanceAfter BigInt
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([source])
+  @@index([source, sourceId])
+}
+
+/// Per-user, per-day daily-task completion (login XP, take-a-quiz XP, etc.).
+model UserDailyTask {
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String    @db.ObjectId
+  date        DateTime  @db.Date
+  taskType    String // "daily_login" | "complete_quiz" | "get_80_percent" | "complete_lesson" | "maintain_streak"
+  completed   Boolean   @default(false)
+  xpAwarded   BigInt    @default(0)
+  metadata    Json?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([userId, date, taskType])
+  @@index([userId, date])
 }

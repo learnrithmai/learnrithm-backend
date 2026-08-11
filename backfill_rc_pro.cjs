@@ -1,22 +1,12 @@
-// Backfill Pro for users who subscribed via RevenueCat but are stuck on free.
-// Root cause (now fixed in src/routes/webhooks/revenuecat.ts): INITIAL_PURCHASE
-// arrived with entitlement_ids:[] so the webhook wrote isPro=false on real
-// purchases. This script checks each affected user's LIVE entitlement via the
-// RevenueCat REST API and corrects isPro.
+// Backfill Pro for users who paid (plan = charged_*/trial/named) but are stuck on free.
+// Looks each up in RevenueCat by their app user id (= user.id, what the app's
+// identifyUser uses) and grants Pro where RC confirms an active `pro` entitlement.
 //
-// Phases:
-//   Phase 1 (no key needed): list candidate users (revenuecatUserId set, isPro=false).
-//   Phase 2 (needs secret key): call RC REST, check entitlements.pro.isActive, correct isPro.
+// DRY-RUN by default. --apply to write.
+// Needs REVENUECAT_SECRET_API_KEY = the sk_ secret key (NOT the public appl_/goog_).
 //
-// DRY-RUN by default (no writes). Add --apply to actually update MongoDB.
-//
-// Usage:
-//   node backfill_rc_pro.cjs                                      # phase 1 only
-//   REVENUECAT_SECRET_API_KEY=sk_... node backfill_rc_pro.cjs     # dry-run w/ RC check
-//   REVENUECAT_SECRET_API_KEY=sk_... node backfill_rc_pro.cjs --apply   # grant
-//
-// NOTE: REVENUECAT_SECRET_API_KEY must be the SECRET key (sk_...), NOT the
-// public appl_/goog_ SDK key — the public key will get HTTP 401 from the REST API.
+//   REVENUECAT_SECRET_API_KEY=sk_... node backfill_rc_pro.cjs            # dry-run
+//   REVENUECAT_SECRET_API_KEY=sk_... node backfill_rc_pro.cjs --apply    # grant
 
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
@@ -24,91 +14,62 @@ const RC_SECRET = process.env.REVENUECAT_SECRET_API_KEY;
 const APPLY = process.argv.includes('--apply');
 
 (async () => {
-  // Phase 1 — candidates: RevenueCat-associated users currently marked free.
+  // Candidates: paid plan marker but not Pro. (revenuecatUserId is usually null
+  // because the webhook barely ever fired — so we key off `plan` instead.)
   const candidates = await prisma.user.findMany({
-    where: { revenuecatUserId: { not: null }, isPro: false },
+    where: { isPro: false, NOT: [{ plan: null }, { plan: 'free' }] },
     select: {
-      id: true, email: true, isPro: true, revenuecatUserId: true,
-      revenuecatEntitlements: true, subscriptionExpiresAt: true,
-      subscriptionPlan: true, plan: true,
+      id: true, email: true, plan: true, isPro: true,
+      revenuecatUserId: true, subscriptionExpiresAt: true,
     },
   });
 
-  console.log(`Phase 1 — candidate users (revenuecatUserId set, isPro=false): ${candidates.length}`);
-  if (candidates.length === 0) {
-    console.log('Nothing to backfill. ✅');
-    await prisma.$disconnect();
-    return;
-  }
-  console.log('Sample:', JSON.stringify(
-    candidates.slice(0, 5).map(u => ({ id: u.id, email: u.email, rcUser: u.revenuecatUserId, plan: u.plan })),
-    null, 0,
-  ));
+  console.log(`Phase 1 — paid-plan users stuck on free: ${candidates.length}`);
+  if (candidates.length === 0) { console.log('Nothing to backfill. ✅'); await prisma.$disconnect(); return; }
+  console.log('Sample:', JSON.stringify(candidates.slice(0, 5).map(u => ({ id: u.id, email: u.email, plan: u.plan })), null, 0));
 
   if (!RC_SECRET) {
-    console.log('\nPhase 2 SKIPPED — set REVENUECAT_SECRET_API_KEY (the sk_ secret key) to check live entitlements and grant.');
-    console.log('Run: REVENUECAT_SECRET_API_KEY=sk_... node backfill_rc_pro.cjs [--apply]');
+    console.log('\nSet REVENUECAT_SECRET_API_KEY (sk_ secret) to check live entitlements.');
     await prisma.$disconnect();
     return;
   }
 
-  // Phase 2 — check live RC entitlement and correct.
-  console.log(`\nPhase 2 — checking live RevenueCat entitlements (${APPLY ? 'APPLY (writing)' : 'DRY-RUN (no writes)'})...`);
-  let wouldGrant = 0, stillInactive = 0, errors = 0;
+  console.log(`\nPhase 2 — checking RevenueCat by user.id (${APPLY ? 'APPLY' : 'DRY-RUN'})...`);
+  let grant = 0, inactive = 0, notFound = 0, errors = 0;
+  const grantList = [], reviewList = [];
 
   for (const u of candidates) {
     try {
-      const rcUserId = u.revenuecatUserId || u.id;
-      const res = await fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(rcUserId)}`, {
-        headers: {
-          Authorization: 'Basic ' + Buffer.from(RC_SECRET + ':').toString('base64'),
-          'Content-Type': 'application/json',
-        },
+      const res = await fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(u.id)}`, {
+        headers: { Authorization: 'Basic ' + Buffer.from(RC_SECRET + ':').toString('base64'), 'Content-Type': 'application/json' },
       });
-      if (!res.ok) {
-        if (res.status === 401) {
-          console.error('❌ RC 401 Unauthorized — REVENUECAT_SECRET_API_KEY is wrong. You likely used the public appl_ key; you need the sk_ SECRET key.');
-          errors++;
-          break;
-        }
-        console.warn(`  ${u.email}: RC HTTP ${res.status}`);
-        errors++;
-        continue;
-      }
+      if (res.status === 401) { console.error('❌ RC 401 — secret key wrong (need sk_, not appl_).'); errors++; break; }
+      if (res.status === 404) { notFound++; reviewList.push({ email: u.email, plan: u.plan, reason: 'not in RC (web/legacy?)' }); continue; }
+      if (!res.ok) { errors++; console.warn(`  ${u.email}: RC ${res.status}`); continue; }
       const data = await res.json();
       const pro = data?.subscriber?.entitlements?.pro;
       if (pro?.isActive === true) {
-        wouldGrant++;
+        grant++;
         const expiry = pro.expirationDate ? new Date(pro.expirationDate) : null;
-        const plan = pro.productIdentifier || 'pro';
-        console.log(`  ${APPLY ? '✅ GRANT' : '👉 would grant'} Pro → ${u.email} (expires ${expiry?.toISOString() || 'never'}, product ${plan})`);
+        const plan = pro.productIdentifier || u.plan || 'pro';
+        grantList.push({ email: u.email, plan, expiry: expiry?.toISOString() || 'never' });
         if (APPLY) {
-          await prisma.user.update({
-            where: { id: u.id },
-            data: {
-              isPro: true,
-              subscriptionStatus: 'active',
-              subscriptionPlan: plan,
-              subscriptionExpiresAt: expiry,
-              plan: 'pro',
-            },
-          });
+          await prisma.user.update({ where: { id: u.id }, data: { isPro: true, subscriptionStatus: 'active', subscriptionPlan: plan, subscriptionExpiresAt: expiry, plan: 'pro', revenuecatUserId: u.id } });
         }
       } else {
-        stillInactive++;
+        inactive++;
+        reviewList.push({ email: u.email, plan: u.plan, reason: pro ? 'RC entitlement not active' : 'no pro entitlement' });
       }
-    } catch (e) {
-      errors++;
-      console.warn(`  ${u.email}: error ${e.message}`);
-    }
+    } catch (e) { errors++; console.warn(`  ${u.email}: ${e.message}`); }
   }
 
-  console.log(`\nSummary: ${wouldGrant} ${APPLY ? 'granted' : 'would-be-granted'} Pro | ${stillInactive} confirmed inactive | ${errors} errors`);
-  if (!APPLY && wouldGrant > 0) {
-    console.log('\n(dry-run only — re-run with --apply to write these changes.)');
-  }
+  console.log(`\n— ${APPLY ? 'GRANTED' : 'WOULD GRANT'} Pro (RC active): ${grant} —`);
+  grantList.slice(0, 15).forEach(g => console.log(`  ${APPLY ? '✅' : '👉'} ${g.email} (plan ${g.plan}, expires ${g.expiry})`));
+  if (grantList.length > 15) console.log(`  ...and ${grantList.length - 15} more`);
+  console.log(`\n— Needs review (not in RC / not active): ${notFound + inactive} —`);
+  reviewList.slice(0, 10).forEach(r => console.log(`  ⚠️ ${r.email} (${r.plan}) — ${r.reason}`));
+  if (reviewList.length > 10) console.log(`  ...and ${reviewList.length - 10} more`);
+  console.log(`\nSummary: ${grant} ${APPLY ? 'granted' : 'to grant'} | ${notFound} not-in-RC | ${inactive} RC-inactive | ${errors} errors`);
+  if (!APPLY && grant > 0) console.log('(dry-run — re-run with --apply to write.)');
   await prisma.$disconnect();
-})().catch((e) => {
-  console.error('FAILED:', e?.message || e);
-  process.exit(1);
-});
+})().catch((e) => { console.error('FAILED:', e?.message || e); process.exit(1); });

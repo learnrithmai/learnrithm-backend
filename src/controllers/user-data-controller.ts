@@ -10,6 +10,8 @@
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { getUnifiedSubscriptionStatus, getSubscriptionDetails } from "@/utils/paymentUtils";
+import { levelFromXp } from "@/utils/xpLeveling";
+import { grantDailyLoginBonus } from "@/controllers/daily-task-controller";
 
 /** GET /user/me — subscription/plan info for the authenticated user */
 export const getMe = async (req: Request, res: Response) => {
@@ -247,43 +249,75 @@ const AVAILABLE_POWER_UPS: Record<string, PowerUpDef> = {
 
 // ─── Update Level ───────────────────────────────────────────
 
-/** POST /user/update-level — update user level and XP */
+/**
+ * POST /user/update-level — reconcile persisted level/threshold from XP.
+ *
+ * DEPRECATION: level is now server-derived from total XP via `levelFromXp`.
+ * The client body (`newLevel`, `remainingXp`) is IGNORED — XP grants (daily
+ * tasks, quizzes, etc.) are the only way to move level. This endpoint simply
+ * re-reads `currentXp`, recomputes `level` + `nextLevelThreshold`, persists
+ * them so denormalized columns stay in sync, and returns the derived state.
+ * Call after any client-side action that may have changed XP out-of-band.
+ */
 export const updateLevel = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
-  const { newLevel, remainingXp = 0 } = req.body;
+  // Body params (newLevel/remainingXp) are accepted for backward compat but
+  // intentionally not trusted — level is derived from XP.
 
-  if (!newLevel || typeof newLevel !== "number" || newLevel < 1) {
-    return res.status(400).json({ success: false, message: "Invalid level provided" });
-  }
-
-  // Get current badges for milestone check
-  const currentUser = await prisma.userProgress.findUnique({
+  const progress = await prisma.userProgress.findUnique({
     where: { userId: user.id },
-    select: { badges: true },
+    // Select scalars only — projecting the composite `topicProgress` field
+    // triggers a MongoDB "FieldPath must not end with '.'" $project error.
+    select: {
+      id: true, currentXp: true, currentLevel: true, nextLevelThreshold: true,
+      coins: true, currentStreak: true, maxStreak: true, badges: true,
+    },
   });
-  const currentBadges = currentUser?.badges || [];
-  const milestoneBadge = newLevel % 5 === 0 ? `Level ${newLevel} Milestone` : null;
-
-  interface UpdateData {
-    currentLevel: number;
-    currentXp: number;
-    nextLevelThreshold: number;
-    badges?: string[];
+  if (!progress) {
+    return res
+      .status(404)
+      .json({ success: false, message: "UserProgress not found" });
   }
 
-  const updateData: UpdateData = {
-    currentLevel: newLevel,
-    currentXp: remainingXp,
-    nextLevelThreshold: Math.round(100 * Math.pow(1.2, newLevel - 1)),
-  };
+  const totalXp = Number(progress.currentXp);
+  const info = levelFromXp(totalXp);
 
+  // Milestone badge (every 5 levels) — only added if not already present.
+  const currentBadges: string[] = (progress.badges as string[]) || [];
+  const milestoneBadge =
+    info.level % 5 === 0 ? `Level ${info.level} Milestone` : null;
+
+  const updateData: {
+    currentLevel: bigint;
+    nextLevelThreshold: bigint;
+    badges?: string[];
+  } = {
+    currentLevel: BigInt(info.level),
+    nextLevelThreshold: BigInt(info.nextLevelThreshold),
+    // currentXp is the source of truth — NOT overwritten from the client.
+  };
   if (milestoneBadge && !currentBadges.includes(milestoneBadge)) {
     updateData.badges = [...currentBadges, milestoneBadge];
   }
 
-  // Note: The original Frontend code had the DB update commented out.
-  // Keeping it that way to preserve the same behavior.
-  res.json({ success: true, data: { level: newLevel, xp: remainingXp } });
+  await prisma.userProgress.update({
+    where: { userId: user.id },
+    data: updateData,
+  });
+
+  res.json({
+    success: true,
+    data: {
+      level: info.level,
+      currentXp: totalXp,
+      nextLevelThreshold: info.nextLevelThreshold,
+      xpIntoLevel: info.xpIntoLevel,
+      xpToNextLevel: info.xpToNextLevel,
+      progressPct: info.progressPct,
+      badges: updateData.badges ?? currentBadges,
+      deprecated: "Level is derived from XP; client-supplied newLevel is ignored.",
+    },
+  });
 };
 
 // ─── Recent Quizzes ─────────────────────────────────────────
@@ -324,6 +358,11 @@ export const getRecentQuizzes = async (req: Request, res: Response) => {
 /** GET /user/progress — fetch user progress (level, XP, badges, etc.) */
 export const getProgress = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
+
+  // Auto-grant `daily_login` XP — idempotent via the @@unique upsert, so the
+  // first progress fetch of the UTC day grants login XP exactly once. Errors
+  // are swallowed (best-effort) so progress fetch never breaks on bonus failure.
+  await grantDailyLoginBonus(user.id);
 
   const userProgress = await prisma.userProgress.findUnique({
     where: { userId: user.id },
