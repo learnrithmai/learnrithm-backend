@@ -337,11 +337,20 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         }
       }
 
-      // User has an active subscription — grant pro access
+      // User has an active subscription — grant pro access.
+      // NOTE: RevenueCat commonly sends `entitlement_ids: null` / `[]` on
+      // INITIAL_PURCHASE (the entitlement is not yet granted at event time —
+      // confirmed by RC docs/community). The previous guard
+      // `hasProEntitlement || entitlement_ids.length > 0` therefore evaluated
+      // to false and explicitly wrote isPro=false on a real purchase, leaving
+      // new subscribers stuck on FREE. These event types only fire for
+      // authenticated, successful purchases, and Pro is the only paid tier, so
+      // we grant isPro=true unconditionally here. EXPIRATION and refund
+      // CANCELLATION below correctly revoke access.
       await prisma.user.update({
         where: { id: user.id },
         data: {
-          isPro: hasProEntitlement || entitlement_ids.length > 0,
+          isPro: true,
           subscriptionStatus: 'active',
           subscriptionPlan: product_id || null,
           subscriptionExpiresAt: expiration_at_ms ? new Date(expiration_at_ms) : null,
