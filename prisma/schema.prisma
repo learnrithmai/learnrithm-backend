@@ -1556,6 +1556,13 @@ model Subscription {
   subscriptionStartAt   String?
   trialEndsAt           String?
   userId                String?
+
+  // Indexes for fast subscription lookups. /subscriptions/verify filters by
+  // (userId, email) and sorts by subscriptionCreatedAt; without these every call
+  // is a full collection scan that hangs the endpoint under load (root cause of
+  // the blank-screen-on-reopen bug).
+  @@index([userId, email, subscriptionCreatedAt])
+  @@index([userId, status])
 }
 
 model SubscriptionInvoice {
