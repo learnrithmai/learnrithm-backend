@@ -19,6 +19,8 @@ import {
   getDailyTasks,
   completeDailyTask,
   spendCoins,
+  purchaseStreakFreeze,
+  restoreStreak,
 } from "@/controllers/daily-task-controller";
 import { getQuizResults } from "@/controllers/quizResultsController";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
@@ -106,6 +108,16 @@ router.post(
   asyncWrapper(completeDailyTask),
 );
 router.post("/spend-coins", frontendSessionAuth, asyncWrapper(spendCoins));
+
+// ─── Streak economy (freeze + restore) ────────────────────────────────────
+// POST /streak-freeze/purchase → buy 1 streak freeze for 100 coins (cap 2)
+// POST /streak/restore         → restore last broken streak for 200 coins (48h)
+router.post(
+  "/streak-freeze/purchase",
+  frontendSessionAuth,
+  asyncWrapper(purchaseStreakFreeze),
+);
+router.post("/streak/restore", frontendSessionAuth, asyncWrapper(restoreStreak));
 
 // Bare :email param route — MUST come after every literal GET route (/progress,
 // /daily-tasks, /power-ups, /recent-quizzes, /quiz-data, /me, ...) so it doesn't

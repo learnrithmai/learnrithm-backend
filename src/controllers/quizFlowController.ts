@@ -15,7 +15,12 @@ import {
   rollLuckyXp,
   xpForLevel,
 } from "@/utils/xpLeveling";
-import { sendXpNotification } from "@/services/expoNotificationService";
+import { advanceDayStreak } from "@/utils/streakEngine";
+import {
+  sendXpNotification,
+  sendStreakExtendedNotification,
+} from "@/services/expoNotificationService";
+import { applyDailyTask } from "@/controllers/daily-task-controller";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -277,6 +282,12 @@ export const completeTopic = async (
     const dayKey = startOfDay().toISOString().slice(0, 10);
     const sourceId = `topic-complete:${v.topic}:${v.subtopic}:${dayKey}`;
 
+    const userRow = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { timezone: true },
+    });
+    const timezone = userRow?.timezone ?? null;
+
     const txn = await prisma.$transaction(async (tx) => {
       // ── Idempotency: skip grant if this completion already paid out ──
       const existingEvent = await tx.xpEvent.findFirst({
@@ -355,22 +366,17 @@ export const completeTopic = async (
       // On idempotent skip, apply 0 so level/coins are unchanged.
       const applied = applyXp(prevXp, skipped ? 0 : award.total);
 
-      // ── Day-based streak ──
-      const today = startOfDay();
-      const lastActive = progress.lastActive ? startOfDay(new Date(progress.lastActive)) : null;
-      let newStreak = 1;
-      if (lastActive) {
-        const yesterday = startOfDay(new Date(today));
-        yesterday.setDate(yesterday.getDate() - 1);
-        if (lastActive.getTime() === today.getTime()) {
-          newStreak = Math.max(prevStreak, 1);
-        } else if (lastActive.getTime() === yesterday.getTime()) {
-          newStreak = prevStreak + 1;
-        } else {
-          newStreak = 1;
-        }
-      }
-      const newMaxStreak = Math.max(toSafeNumber(progress.maxStreak), newStreak);
+      // ── Day-based streak via shared streakEngine (timezone-aware) ──
+      // Replaces the inline today/yesterday comparison so the streak honors the
+      // user's LOCAL midnight (User.timezone), consumes Streak Freezes, and
+      // records a break for paid restore.
+      const streakAdvance = advanceDayStreak({
+        prevStreak,
+        prevMaxStreak: toSafeNumber(progress.maxStreak),
+        lastActive: progress.lastActive ?? null,
+        timezone,
+        freezeCount: progress.streakFreezeCount ?? 0,
+      });
 
       // ── Aggregate counters ──
       const prevTotalQuizzes = toSafeNumber(progress.totalQuizzesTaken);
@@ -391,12 +397,21 @@ export const completeTopic = async (
           totalQuestionsAnswered: BigInt(newTotalQ),
           totalCorrectAnswers: BigInt(newTotalCorrect),
           overallAccuracy: newAccuracy,
-          currentStreak: BigInt(newStreak),
-          maxStreak: BigInt(newMaxStreak),
+          currentStreak: BigInt(streakAdvance.newStreak),
+          maxStreak: BigInt(streakAdvance.newMaxStreak),
           coins: skipped ? undefined : { increment: BigInt(applied.coinsFromLevelUp) },
-          lastActive: today,
+          lastActive: streakAdvance.newLastActive,
+          ...(streakAdvance.freezesConsumed > 0
+            ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
+            : {}),
+          ...(streakAdvance.broke
+            ? {
+                lastBrokenStreak: BigInt(streakAdvance.previousStreak),
+                streakBrokenAt: new Date(),
+              }
+            : {}),
           topicProgress: {
-            ...(progress.topicProgress || {}),
+            ...((progress.topicProgress as Record<string, any> | null) || {}),
             [v.topic]: {
               completedTopics: updatedCompletedTopics,
               currentTopic: v.topic,
@@ -424,7 +439,7 @@ export const completeTopic = async (
         });
       }
 
-      return { updatedProgress, award, applied, skipped };
+      return { updatedProgress, award, applied, skipped, streakAdvance };
     });
 
     // Non-blocking XP / level-up push (only on grant, level-up, or big haul)
@@ -437,6 +452,29 @@ export const completeTopic = async (
         console.error("[completeTopic] XP notification failed:", e)
       );
     }
+
+    // Non-blocking streak-extended / milestone push
+    if (!txn.skipped && txn.streakAdvance.extended) {
+      sendStreakExtendedNotification(user.id, {
+        newStreak: txn.streakAdvance.newStreak,
+        previousStreak: txn.streakAdvance.previousStreak,
+        isMilestone: txn.streakAdvance.isMilestone,
+      }).catch((e) =>
+        console.error("[completeTopic] streak notification failed:", e)
+      );
+    }
+
+    // Best-effort: auto-complete the `complete_lesson` daily task server-side
+    // (anti-cheat — clients can no longer tap to complete; the task completes
+    // when the topic/lesson is actually finished). Idempotent (once/day),
+    // wrapped in try/catch so a task error never fails the topic completion.
+    (async () => {
+      try {
+        await applyDailyTask(user.id, "complete_lesson");
+      } catch (err) {
+        console.error("[completeTopic] complete_lesson daily task failed:", err);
+      }
+    })();
 
     return {
       success: true,

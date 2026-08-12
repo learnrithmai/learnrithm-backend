@@ -134,9 +134,12 @@ const LUCKY_CHANCE = 0.15;
 const LUCKY_MIN = 20;
 const LUCKY_MAX = 50;
 
-/** Daily-streak multiplier: 1 + min(streak,30)·0.02, capped at 1.6. */
+/** Daily-streak multiplier: 1 + min(streak,30)·0.02, capped at 1.6.
+ *  Negative streaks are clamped to 0 so a corrupt payload can never produce a
+ *  sub-unit multiplier (which would unfairly dock XP). */
 export function streakMultiplier(currentStreak = 0): number {
-  return Math.min(STREAK_MULT_CAP, 1 + Math.min(currentStreak, 30) * 0.02);
+  const safeStreak = Math.max(0, Math.min(currentStreak, 30));
+  return Math.min(STREAK_MULT_CAP, 1 + safeStreak * 0.02);
 }
 
 /** Variable-ratio "Lucky XP" — ~15% of rolls grant a surprise +20–50 bonus. */
@@ -162,24 +165,35 @@ export function calculateQuizXPAward(
     firstAttemptCount = 0,
   } = input;
 
-  const correct = correctAnswers * 10;
+  // ── Defensive clamping: callers (quiz-result-controller, quizFlowController)
+  // pass through values that originate from the request body / DB. A malformed
+  // payload (negative counts, NaN accuracy, score > total) must never produce
+  // nonsensical XP. We clamp every input to its valid range so the rubric is
+  // robust against bad data without needing caller-side validation.
+  const safeTotal = Math.max(0, Math.floor(totalQuestions || 0));
+  const safeCorrect = Math.max(0, Math.min(Math.floor(correctAnswers || 0), safeTotal));
+  const safeAccuracy = Math.max(0, Math.min(Number.isFinite(accuracy) ? accuracy : 0, 100));
+  const safeTime = Math.max(0, Math.floor(timeSpent || 0));
+  const safeFirstAttempt = Math.max(0, Math.min(Math.floor(firstAttemptCount || 0), safeCorrect));
+
+  const correct = safeCorrect * 10;
   const mult = DIFFICULTY_MULT[difficulty] ?? 1.3;
   const difficultyBonus = Math.round(correct * (mult - 1));
-  const accuracyTier = ACCURACY_TIERS.find((t) => accuracy >= t.min)?.bonus ?? 0;
-  const completion = totalQuestions > 0 ? COMPLETION_XP : 0;
-  const perfect = isPerfectScore || accuracy >= 100 ? PERFECT_BONUS : 0;
-  const firstAttempt = firstAttemptCount * FIRST_ATTEMPT_XP;
+  const accuracyTier = ACCURACY_TIERS.find((t) => safeAccuracy >= t.min)?.bonus ?? 0;
+  const completion = safeTotal > 0 ? COMPLETION_XP : 0;
+  const perfect = isPerfectScore || safeAccuracy >= 100 ? PERFECT_BONUS : 0;
+  const firstAttempt = safeFirstAttempt * FIRST_ATTEMPT_XP;
 
   let speed = 0;
-  if (totalQuestions > 0 && timeSpent > 0) {
-    const secPerQ = timeSpent / totalQuestions;
+  if (safeTotal > 0 && safeTime > 0) {
+    const secPerQ = safeTime / safeTotal;
     if (secPerQ < SPEED_TARGET_SEC_PER_Q) {
-      speed = Math.min(SPEED_MAX, Math.round((SPEED_TARGET_SEC_PER_Q - secPerQ) * totalQuestions * 0.5));
+      speed = Math.min(SPEED_MAX, Math.round((SPEED_TARGET_SEC_PER_Q - secPerQ) * safeTotal * 0.5));
     }
   }
 
   const spacedReview = isReview ? Math.round((correct + difficultyBonus) * 0.5) : 0;
-  const lucky = opts?.luckyXp ?? 0;
+  const lucky = Math.max(0, opts?.luckyXp ?? 0);
 
   const baseTotal = correct + difficultyBonus + accuracyTier + completion + perfect + firstAttempt + speed + spacedReview;
   const multStreak = streakMultiplier(currentStreak);

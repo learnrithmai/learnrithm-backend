@@ -18,7 +18,7 @@ router.post(
         return res.status(401).json({ error: 'Unauthorized' });
       }
 
-      const { expoToken, platform } = req.body;
+      const { expoToken, platform, timezone } = req.body;
 
       if (!expoToken || !platform) {
         return res.status(400).json({
@@ -28,14 +28,18 @@ router.post(
 
       console.log('[Notifications] Registering Expo token:', { userId, platform });
 
-      // Store in database
+      // Store in database. Also capture the client's IANA timezone so the
+      // streak engine can resolve the user's local day (streak boundary).
       await prisma.user.update({
         where: { id: userId },
         data: {
           expoPushToken: expoToken,
           expoPlatform: platform,
           expoTokenUpdatedAt: new Date(),
-          notificationsEnabled: true
+          notificationsEnabled: true,
+          ...(typeof timezone === 'string' && timezone
+            ? { timezone }
+            : {})
         }
       });
 

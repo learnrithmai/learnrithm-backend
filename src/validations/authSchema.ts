@@ -84,6 +84,9 @@ export const loginSchema = {
     image: z.string().optional(),
     dontRememberMe: z.boolean().default(false),
     method: z.enum(['normal', 'google', 'facebook', 'apple', 'instagram', 'twitter']),
+    // Client IANA timezone (e.g. "America/New_York") — used by the streak
+    // engine to resolve the user's local day boundary. Optional.
+    timezone: z.string().optional(),
   }),
 };
 

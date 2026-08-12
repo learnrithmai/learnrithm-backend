@@ -385,7 +385,7 @@ export const registerUser = asyncWrapper(
 
 export const login = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
-    const { email, password, image, method } = req.body as LoginBody;
+    const { email, password, image, method, timezone } = req.body as LoginBody;
     const normalizedIdentifier = email.toLowerCase();
     try {
       // First, check if this email has been soft-deleted
@@ -465,11 +465,16 @@ export const login = asyncWrapper(
           await prisma.user.update({ where: { email }, data: { image } });
         }
       }
-      // Update the lastLogin timestamp to the current date and time
+      // Update the lastLogin timestamp to the current date and time.
+      // Also persist the client's IANA timezone (if provided) so the streak
+      // engine can resolve the user's local-day boundary.
       const currentLoginTime = new Date();
       const updatedUser = await prisma.user.update({
         where: { id: user.id },
-        data: { lastLogin: currentLoginTime }
+        data: {
+          lastLogin: currentLoginTime,
+          ...(typeof timezone === "string" && timezone ? { timezone } : {}),
+        },
       });
 
       // Generate authentication tokens

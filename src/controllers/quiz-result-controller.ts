@@ -24,7 +24,12 @@ import {
   rollLuckyXp,
   xpForLevel,
 } from "@/utils/xpLeveling";
-import { sendXpNotification } from "@/services/expoNotificationService";
+import { advanceDayStreak } from "@/utils/streakEngine";
+import {
+  sendXpNotification,
+  sendStreakExtendedNotification,
+} from "@/services/expoNotificationService";
+import { applyDailyTask } from "@/controllers/daily-task-controller";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -191,6 +196,12 @@ export const saveQuizResult = async (
   // Create QuizResult + optional QuizAnalysis + grant XP, all in one transaction.
   // XP grant is idempotent on (source='quiz', sourceId=quizResult.id) — a retried
   // save will find the prior XpEvent and skip re-granting, returning the prior reward.
+  const userRow = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { timezone: true },
+  });
+  const timezone = userRow?.timezone ?? null;
+
   const txn = await prisma.$transaction(async (tx) => {
     const result = await tx.quizResult.create({
       data: {
@@ -246,6 +257,7 @@ export const saveQuizResult = async (
           balance: toSafeNumber(existingEvent.balanceAfter),
           skipped: true as const,
         },
+        streakAdvance: null,
       };
     }
 
@@ -291,23 +303,17 @@ export const saveQuizResult = async (
 
     const applied = applyXp(prevXp, award.total);
 
-    // ── Day-based streak (compare lastActive to today/yesterday) ──
-    const today = startOfDay();
-    const lastActive = progress.lastActive ? startOfDay(new Date(progress.lastActive)) : null;
-    let newStreak = 1;
-    if (lastActive) {
-      const yesterday = startOfDay(new Date(today));
-      yesterday.setDate(yesterday.getDate() - 1);
-      if (lastActive.getTime() === today.getTime()) {
-        // already counted today — hold the streak
-        newStreak = Math.max(prevStreak, 1);
-      } else if (lastActive.getTime() === yesterday.getTime()) {
-        newStreak = prevStreak + 1;
-      } else {
-        newStreak = 1; // streak broken
-      }
-    }
-    const newMaxStreak = Math.max(toSafeNumber(progress.maxStreak), newStreak);
+    // ── Day-based streak via the shared streakEngine (timezone-aware) ──
+    // Replaces the inline today/yesterday comparison so the streak honors the
+    // user's LOCAL midnight (User.timezone), consumes Streak Freezes, and
+    // records a break (lastBrokenStreak/streakBrokenAt) for paid restore.
+    const streakAdvance = advanceDayStreak({
+      prevStreak,
+      prevMaxStreak: toSafeNumber(progress.maxStreak),
+      lastActive: progress.lastActive ?? null,
+      timezone,
+      freezeCount: progress.streakFreezeCount ?? 0,
+    });
 
     // ── Recompute aggregate counters ──
     const prevTotalQuizzes = toSafeNumber(progress.totalQuizzesTaken);
@@ -327,10 +333,19 @@ export const saveQuizResult = async (
         totalQuestionsAnswered: BigInt(newTotalQ),
         totalCorrectAnswers: BigInt(newTotalCorrect),
         overallAccuracy: newAccuracy,
-        currentStreak: BigInt(newStreak),
-        maxStreak: BigInt(newMaxStreak),
+        currentStreak: BigInt(streakAdvance.newStreak),
+        maxStreak: BigInt(streakAdvance.newMaxStreak),
         coins: { increment: BigInt(applied.coinsFromLevelUp) },
-        lastActive: today,
+        lastActive: streakAdvance.newLastActive,
+        ...(streakAdvance.freezesConsumed > 0
+          ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
+          : {}),
+        ...(streakAdvance.broke
+          ? {
+              lastBrokenStreak: BigInt(streakAdvance.previousStreak),
+              streakBrokenAt: new Date(),
+            }
+          : {}),
       },
     });
 
@@ -368,6 +383,7 @@ export const saveQuizResult = async (
         balance: applied.newTotalXp,
         skipped: false as const,
       },
+      streakAdvance,
     };
   });
 
@@ -389,6 +405,17 @@ export const saveQuizResult = async (
     });
   }
 
+  // Fire-and-forget: streak-extended / milestone push
+  if (!txn.reward.skipped && txn.streakAdvance?.extended) {
+    sendStreakExtendedNotification(user.id, {
+      newStreak: txn.streakAdvance.newStreak,
+      previousStreak: txn.streakAdvance.previousStreak,
+      isMilestone: txn.streakAdvance.isMilestone,
+    }).catch((error) => {
+      logger.warn('[QuizResult] Streak notification failed:', error);
+    });
+  }
+
   // Fire-and-forget: generate personalized course from failed concepts
   if (failedConcepts.length >= 2) {
     triggerCourseGeneration(user, body.topic, failedConcepts, txn.quizResult.id).catch(
@@ -399,6 +426,23 @@ export const saveQuizResult = async (
         )
     );
   }
+
+  // Best-effort: auto-complete daily tasks server-side (anti-cheat — clients can
+  // no longer tap to complete; the task completes when the action actually
+  // happens). `complete_quiz` always; `get_80_percent` when accuracy ≥ 80%.
+  // Sequential to avoid parallel read-modify-write races on UserProgress.
+  // Idempotent (once/day), wrapped in try/catch so a task error never fails
+  // the quiz save.
+  (async () => {
+    try {
+      await applyDailyTask(user.id, "complete_quiz");
+      if (accuracy >= 80) {
+        await applyDailyTask(user.id, "get_80_percent");
+      }
+    } catch (err) {
+      logger.warn("[QuizResult] Daily task auto-complete failed:", err);
+    }
+  })();
 
   res.json({
     success: true,

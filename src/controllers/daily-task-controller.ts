@@ -23,6 +23,15 @@ import {
   dailyTaskXp,
   applyXp,
 } from "@/utils/xpLeveling";
+import {
+  advanceDayStreak,
+  AdvanceStreakResult,
+  STREAK_FREEZE_CAP,
+  STREAK_FREEZE_COST_COINS,
+  STREAK_RESTORE_COST_COINS,
+  STREAK_RESTORE_WINDOW_HOURS,
+} from "@/utils/streakEngine";
+import { sendStreakExtendedNotification } from "@/services/expoNotificationService";
 
 // ─── Date helpers (UTC, to match `@db.Date` semantics) ──────────────────────
 
@@ -108,15 +117,53 @@ export async function applyDailyTask(
     select: {
       id: true, currentXp: true, currentLevel: true, nextLevelThreshold: true,
       coins: true, currentStreak: true, maxStreak: true, badges: true,
+      lastActive: true, streakFreezeCount: true,
     },
   });
   if (!progress) {
     throw new Error(`UserProgress not found for user ${userId}`);
   }
 
+  // ── Streak advance (daily_login only) ──
+  // The streak advances on the first activity of the user's LOCAL day. Hooked
+  // onto `daily_login` so the first progress-fetch of the day grants login XP
+  // AND advances the streak in the same transaction (atomic, idempotent).
+  let streakAdvance: AdvanceStreakResult | null = null;
+  if (taskType === "daily_login") {
+    const userRow = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { timezone: true },
+    });
+    streakAdvance = advanceDayStreak({
+      prevStreak: Number(progress.currentStreak ?? 0),
+      prevMaxStreak: Number(progress.maxStreak ?? 0),
+      lastActive: progress.lastActive ?? null,
+      timezone: userRow?.timezone ?? null,
+      freezeCount: progress.streakFreezeCount ?? 0,
+    });
+  }
+
   const xp = dailyTaskXp(taskType);
   const before = Number(progress.currentXp);
   const applied = applyXp(before, xp);
+
+  // Merge streak update fields into the same UserProgress update (atomic).
+  // Empty unless this is a daily_login that actually advanced the streak.
+  const streakUpdate: Record<string, any> = {};
+  if (streakAdvance) {
+    streakUpdate.currentStreak = BigInt(streakAdvance.newStreak);
+    streakUpdate.maxStreak = BigInt(streakAdvance.newMaxStreak);
+    streakUpdate.lastActive = streakAdvance.newLastActive;
+    if (streakAdvance.freezesConsumed > 0) {
+      streakUpdate.streakFreezeCount = {
+        decrement: streakAdvance.freezesConsumed,
+      };
+    }
+    if (streakAdvance.broke) {
+      streakUpdate.lastBrokenStreak = BigInt(streakAdvance.previousStreak);
+      streakUpdate.streakBrokenAt = new Date();
+    }
+  }
 
   await prisma.$transaction([
     prisma.userDailyTask.upsert({
@@ -142,6 +189,7 @@ export async function applyDailyTask(
         currentLevel: BigInt(applied.newLevel),
         nextLevelThreshold: BigInt(applied.nextLevelThreshold),
         coins: { increment: BigInt(applied.coinsFromLevelUp) },
+        ...streakUpdate,
       },
     }),
     prisma.xpEvent.create({
@@ -160,6 +208,33 @@ export async function applyDailyTask(
       },
     }),
   ]);
+
+  // Non-blocking streak push (milestone or simple extension).
+  if (streakAdvance && (streakAdvance.extended || streakAdvance.isMilestone)) {
+    sendStreakExtendedNotification(userId, {
+      newStreak: streakAdvance.newStreak,
+      previousStreak: streakAdvance.previousStreak,
+      isMilestone: streakAdvance.isMilestone,
+    }).catch((err) =>
+      console.error("[applyDailyTask] streak notification failed:", err),
+    );
+  }
+
+  // Auto-complete `maintain_streak` when the user's streak was continued today
+  // (extended by +1, or preserved by a Streak Freeze). Best-effort + idempotent.
+  // Safe recursion: the inner call is for `maintain_streak` (not `daily_login`),
+  // so it won't re-enter this branch.
+  if (
+    taskType === "daily_login" &&
+    streakAdvance &&
+    (streakAdvance.extended || streakAdvance.freezePreserved)
+  ) {
+    try {
+      await applyDailyTask(userId, "maintain_streak");
+    } catch (err) {
+      console.error("[applyDailyTask] maintain_streak auto-complete failed:", err);
+    }
+  }
 
   return {
     ...base,
@@ -244,8 +319,16 @@ export const getDailyTasks = async (req: Request, res: Response) => {
 
 /**
  * POST /api/v2/user/daily-tasks/:taskType/complete
- * Idempotent XP grant for a daily task. Re-completing a task that's already
- * done today returns the prior award WITHOUT re-granting.
+ *
+ * HTTP entry restricted to `daily_login` only — it backs the auto-login flow
+ * (`grantDailyLoginBonus` hook in `getProgress`). Every other task type is
+ * auto-completed server-side when the user actually performs the action:
+ *   - `complete_quiz`  → saveQuizResult
+ *   - `get_80_percent` → saveQuizResult (accuracy ≥ 80)
+ *   - `complete_lesson`→ completeTopic
+ *   - `maintain_streak`→ applyDailyTask('daily_login') hook
+ * Accepting manual completions for those would let clients cheat. Re-completing
+ * an already-done task returns the prior award WITHOUT re-granting.
  */
 export const completeDailyTask = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
@@ -255,6 +338,15 @@ export const completeDailyTask = async (req: Request, res: Response) => {
     return res.status(400).json({
       success: false,
       message: `Invalid task type. Must be one of: ${Object.keys(DAILY_TASK_XP).join(", ")}`,
+    });
+  }
+
+  // Only `daily_login` is completable via HTTP. All other task types are
+  // auto-completed by the server when the underlying action happens.
+  if (taskType !== "daily_login") {
+    return res.status(403).json({
+      success: false,
+      message: "This task is auto-completed when you do the action",
     });
   }
 
@@ -346,6 +438,192 @@ export const spendCoins = async (req: Request, res: Response) => {
     success: true,
     data: { spent: amount, remainingCoins: coinsAfter },
   });
+};
+
+// ─── Streak Freeze purchase + Streak Restore ─────────────────────────────────
+
+/**
+ * POST /api/v2/user/streak-freeze/purchase
+ *
+ * Buy one Streak Freeze for `STREAK_FREEZE_COST_COINS` coins if the user is
+ * below the `STREAK_FREEZE_CAP`. A freeze auto-covers a future missed day
+ * (see `advanceDayStreak`). Coin spend is recorded as a negative XpEvent for
+ * the audit ledger, mirroring `spendCoins`.
+ */
+export const purchaseStreakFreeze = async (req: Request, res: Response) => {
+  const user = req.user as { id: string };
+
+  try {
+    const progress = await prisma.userProgress.findUnique({
+      where: { userId: user.id },
+      select: { coins: true, streakFreezeCount: true },
+    });
+    if (!progress) {
+      return res
+        .status(404)
+        .json({ success: false, message: "UserProgress not found" });
+    }
+
+    const freezeCount = progress.streakFreezeCount ?? 0;
+    if (freezeCount >= STREAK_FREEZE_CAP) {
+      return res.status(400).json({
+        success: false,
+        message: `Streak-freeze cap reached (${STREAK_FREEZE_CAP})`,
+        streakFreezeCount: freezeCount,
+        cap: STREAK_FREEZE_CAP,
+      });
+    }
+
+    const coinsBefore = Number(progress.coins);
+    if (coinsBefore < STREAK_FREEZE_COST_COINS) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "Insufficient coins",
+          balance: coinsBefore,
+          cost: STREAK_FREEZE_COST_COINS,
+        });
+    }
+
+    const coinsAfter = coinsBefore - STREAK_FREEZE_COST_COINS;
+
+    await prisma.$transaction([
+      prisma.userProgress.update({
+        where: { userId: user.id },
+        data: {
+          coins: { decrement: BigInt(STREAK_FREEZE_COST_COINS) },
+          streakFreezeCount: { increment: 1 },
+        },
+      }),
+      prisma.xpEvent.create({
+        data: {
+          userId: user.id,
+          source: "spend",
+          amount: BigInt(-STREAK_FREEZE_COST_COINS),
+          balanceAfter: BigInt(coinsAfter),
+          metadata: {
+            reason: "streak_freeze_purchase",
+            unit: "coins",
+            cost: STREAK_FREEZE_COST_COINS,
+          } as any,
+        },
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        streakFreezeCount: freezeCount + 1,
+        remainingCoins: coinsAfter,
+        cap: STREAK_FREEZE_CAP,
+      },
+    });
+  } catch (err) {
+    console.error("[purchaseStreakFreeze] failed", err);
+    return res.status(500).json({ success: false, message: "Internal error" });
+  }
+};
+
+/**
+ * POST /api/v2/user/streak/restore
+ *
+ * Restore the most recently broken streak for `STREAK_RESTORE_COST_COINS`
+ * coins, but only within `STREAK_RESTORE_WINDOW_HOURS` of the break. Sets
+ * `currentStreak = lastBrokenStreak` and clears the break markers. Coin spend
+ * is recorded as a negative XpEvent for the audit ledger.
+ */
+export const restoreStreak = async (req: Request, res: Response) => {
+  const user = req.user as { id: string };
+
+  try {
+    const progress = await prisma.userProgress.findUnique({
+      where: { userId: user.id },
+      select: {
+        coins: true,
+        streakBrokenAt: true,
+        lastBrokenStreak: true,
+        maxStreak: true,
+      },
+    });
+    if (!progress) {
+      return res
+        .status(404)
+        .json({ success: false, message: "UserProgress not found" });
+    }
+
+    if (!progress.streakBrokenAt || progress.lastBrokenStreak == null) {
+      return res
+        .status(400)
+        .json({ success: false, message: "No broken streak to restore" });
+    }
+
+    const brokenAt =
+      progress.streakBrokenAt instanceof Date
+        ? progress.streakBrokenAt
+        : new Date(progress.streakBrokenAt);
+    const hoursSinceBreak =
+      (Date.now() - brokenAt.getTime()) / 3_600_000;
+    if (hoursSinceBreak > STREAK_RESTORE_WINDOW_HOURS) {
+      return res.status(400).json({
+        success: false,
+        message: `Streak-restore window (${STREAK_RESTORE_WINDOW_HOURS}h) has expired`,
+        brokeAt: brokenAt.toISOString(),
+        hoursSinceBreak: Math.round(hoursSinceBreak),
+      });
+    }
+
+    const coinsBefore = Number(progress.coins);
+    if (coinsBefore < STREAK_RESTORE_COST_COINS) {
+      return res.status(400).json({
+        success: false,
+        message: "Insufficient coins",
+        balance: coinsBefore,
+        cost: STREAK_RESTORE_COST_COINS,
+      });
+    }
+
+    const restoredStreak = Number(progress.lastBrokenStreak);
+    const coinsAfter = coinsBefore - STREAK_RESTORE_COST_COINS;
+
+    await prisma.$transaction([
+      prisma.userProgress.update({
+        where: { userId: user.id },
+        data: {
+          coins: { decrement: BigInt(STREAK_RESTORE_COST_COINS) },
+          currentStreak: BigInt(restoredStreak),
+          maxStreak: BigInt(Math.max(Number(progress.maxStreak || 0), restoredStreak)),
+          streakBrokenAt: null,
+          lastBrokenStreak: null,
+        },
+      }),
+      prisma.xpEvent.create({
+        data: {
+          userId: user.id,
+          source: "spend",
+          amount: BigInt(-STREAK_RESTORE_COST_COINS),
+          balanceAfter: BigInt(coinsAfter),
+          metadata: {
+            reason: "streak_restore",
+            unit: "coins",
+            cost: STREAK_RESTORE_COST_COINS,
+            restoredStreak,
+          } as any,
+        },
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        currentStreak: restoredStreak,
+        remainingCoins: coinsAfter,
+      },
+    });
+  } catch (err) {
+    console.error("[restoreStreak] failed", err);
+    return res.status(500).json({ success: false, message: "Internal error" });
+  }
 };
 
 // ─── Leaderboard ────────────────────────────────────────────────────────────

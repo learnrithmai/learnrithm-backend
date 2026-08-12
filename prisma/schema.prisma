@@ -1739,6 +1739,7 @@ model User {
   subscriptionStatus          String?
   whoAreYou                   String?
   x                           String?
+  timezone              String?
 }
 
 model UserActivity {
@@ -1808,6 +1809,9 @@ model UserProgress {
   currentXp              BigInt
   lastActive             DateTime                  @db.Date
   maxStreak              BigInt
+  streakFreezeCount      Int      @default(0)
+  lastBrokenStreak       BigInt?
+  streakBrokenAt         DateTime?
   nextLevelThreshold     BigInt
   overallAccuracy        Float
   topicProgress          Json
