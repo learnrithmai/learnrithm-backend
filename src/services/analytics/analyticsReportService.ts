@@ -1382,13 +1382,6 @@ function generateEmailContent(
             <p><strong>Top Returning Country:</strong> ${data.topReturningUserCountry || 'No data'}</p>
           </div>
 
-          ${data.teamMemberPerformance && data.teamMemberPerformance.length > 0 ? `
-            <h2>👨‍💼 Team Performance</h2>
-            <div class="stat-box">
-              ${formatTeamMemberPerformance(data.teamMemberPerformance, frequency)}
-            </div>
-          ` : ''}
-          
           <h2>💰 Subscription Statistics</h2>
           <div class="stat-box">
             <p><strong>New Subscriptions:</strong> ${data.newSubscriptionCount}</p>

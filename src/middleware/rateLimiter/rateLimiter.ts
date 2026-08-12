@@ -3,8 +3,11 @@ import { Request, Response, NextFunction } from "express";
 import logger from "../../utils/chalkLogger";
 import { getClientIp } from "../../utils/clientIp";
 
-// Increase points for production environment
-const points = process.env.NODE_ENV === "production" ? 30 : 60; // More lenient in development for course generation
+// Rate limit per IP per 60s. The dashboard alone fires ~10-15 parallel API
+// calls on load (progress, daily-tasks, courses, quizzes, subscription verify,
+// expo-token, chat, etc.), so 30/min was too tight and caused 429 cascades.
+// 200/min still blocks automated abuse while letting the app breathe.
+const points = process.env.NODE_ENV === "production" ? 500 : 600;
 
 const rateLimiter = new RateLimiterMemory({
   points, // 30 requests in production, 60 in development
