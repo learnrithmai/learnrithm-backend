@@ -18,6 +18,8 @@ async function generateUUID(): Promise<string> {
 import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
 import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
 import logger from "@/utils/chalkLogger";
+import { recordEvent } from "@/services/activityService";
+import { ActivityEventType } from "@/notifications/constants";
 import { createTopicsForCourse } from "@/services/course/topicCreationService";
 import { notifyCourseGenerated } from "@/services/oneSignalService";
 
@@ -343,6 +345,14 @@ export const createCourse = async (req: Request, res: Response) => {
     notifyCourseGenerated(user.id, course.id, course.title).catch((error) => {
       logger.error('[Course] Failed to send course notification:', error);
     });
+    // Record the learning event for engine personalization (fire-and-forget).
+    recordEvent({
+      userId: user.id,
+      eventType: ActivityEventType.COURSE_CREATED,
+      entityId: course.id,
+      entityType: "course",
+      metadata: { title: course.title, mainTopic: course.mainTopic },
+    }).catch((error) => logger.warn('[Course] activity event failed:', error));
   }
 
   res.status(201).json({ success: true, course, message: "Course created successfully" });

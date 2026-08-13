@@ -2120,3 +2120,122 @@ model UserDailyTask {
   @@unique([userId, date, taskType])
   @@index([userId, date])
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Personalized notification & engagement system (V1)
+//
+// These four collections are the backbone of the redesigned notification engine.
+// They are ADDITIVE — existing notification fields on `User` (expoPushToken,
+// notificationsEnabled, etc.) are kept as a backward-compat cache during the
+// transition, but the canonical data now lives here.
+//
+// Enum-like fields stay as `String` (with the accepted values documented in a
+// comment) to match the rest of this Mongo schema and avoid `db push` friction
+// on existing collections. The TypeScript layer (notifications/constants.ts)
+// enforces the unions at the boundary.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// A single push-capable device belonging to a user. A user may have many
+/// (phone + tablet). Canonical source of push tokens — replaces the single
+/// `User.expoPushToken` scalar. Idempotent on (userId, pushToken).
+model Device {
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String    @db.ObjectId
+  pushToken   String
+  platform    String // "ios" | "android"
+  deviceId    String? // client-side stable id, if provided
+  appVersion  String?
+  bundleId    String?
+  isActive    Boolean   @default(true)
+  invalidAt   DateTime? // set when Expo reports DeviceNotRegistered
+  invalidReason String?
+  lastSeenAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, pushToken])
+  @@index([userId, isActive])
+  @@index([pushToken])
+}
+
+/// Full lifecycle + analytics row for every notification considered/sent.
+/// Doubles as the dedup source (idempotencyKey) and the delivery/open/conversion
+/// tracker. Status: created|queued|sent|delivered|failed|opened|dismissed|converted|suppressed.
+model NotificationLog {
+  id               String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId           String    @db.ObjectId
+  deviceId         String?   @db.ObjectId
+  type             String // NotificationType value (notifications/constants.ts)
+  reason           String // internal reason code, e.g. STREAK_AT_RISK
+  title            String
+  body             String
+  data             Json?
+  status           String    @default("created")
+  provider         String? // "expo"
+  providerTicketId String? // Expo push ticket id
+  providerReceipt  Json? // Expo push receipt body
+  errorMessage     String?
+  scheduledFor     DateTime?
+  sentAt           DateTime?
+  deliveredAt      DateTime?
+  openedAt         DateTime?
+  dismissedAt      DateTime?
+  convertedAt      DateTime?
+  /// Deterministic key (userId + type + localDate + entityId) preventing
+  /// double-sends across scheduler ticks / replays.
+  idempotencyKey   String?
+  entityId         String? // courseId / quizId / topicId / etc.
+  entityType       String? // "course" | "quiz" | "topic" | "streak"
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status, scheduledFor])
+  @@index([userId, type, createdAt])
+  @@index([idempotencyKey])
+  @@index([userId, reason, createdAt])
+}
+
+/// Per-user notification preferences, synced from the mobile app. Replaces the
+/// single global `User.notificationsEnabled` kill-switch with per-category
+/// control + quiet hours + learned preferred study hour + frequency caps.
+model NotificationPreference {
+  id                        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId                    String   @unique @db.ObjectId
+  enabled                   Boolean  @default(true) // global kill-switch
+  learningReminders         Boolean  @default(true) // daily learning reminder
+  courseReminders           Boolean  @default(true) // course continuation + abandoned lesson
+  quizReminders             Boolean  @default(true) // abandoned quiz + quiz performance
+  streakReminders           Boolean  @default(true) // streak at-risk
+  milestones                Boolean  @default(true) // streak milestones + achievements
+  reengagement              Boolean  @default(true) // win-back for lapsed users
+  quietHoursEnabled         Boolean  @default(false)
+  quietHoursStart           Int? // 0-23, user-local hour
+  quietHoursEnd             Int? // 0-23, user-local hour
+  preferredLocalHour        Int? // learned/specified preferred study hour (0-23)
+  minHoursBetweenNotifications Float? @default(3)
+  maxPerDay                 Int?     @default(3)
+  timezone                  String? // IANA, mirrored from User for convenience
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+}
+
+/// Append-only learner activity event stream. The foundation for personalized
+/// candidate generation ("what are they learning, when, what's unfinished") and
+/// for re-engagement timing. Decoupled from the learning transaction — callers
+/// record events fire-and-forget so a notification/log failure never blocks
+/// learning. eventType union in notifications/constants.ts.
+model UserActivityEvent {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId     String   @db.ObjectId
+  eventType  String // APP_OPENED | COURSE_STARTED | QUIZ_COMPLETED | ...
+  entityId   String? // courseId / quizId / topicId
+  entityType String? // "course" | "quiz" | "topic" | "session"
+  metadata   Json?
+  occurredAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([userId, occurredAt])
+  @@index([userId, eventType, occurredAt])
+  @@index([eventType, occurredAt])
+}

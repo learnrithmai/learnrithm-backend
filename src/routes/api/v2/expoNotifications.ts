@@ -1,133 +1,288 @@
-import { Router } from 'express';
+/**
+ * backend/src/routes/api/v2/expoNotifications.ts
+ *
+ * Multi-device push-token management + delivery-tracking endpoints + server-
+ * side preferences. Mounted at /notifications behind frontendSessionAuth by
+ * the v2 coordinator — every route is self-scoped to req.user.id.
+ *
+ * Replaces the legacy single-token flow (which wrote User.expoPushToken
+ * directly + mirrored to OneSignal). The new source of truth is the Device
+ * table via deviceService; the User cache is mirrored for backward compat.
+ */
+import { Router, Request, Response } from 'express';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
-import { Request, Response } from 'express';
 import prisma from '@/config/db/prisma';
-import { registerExpoTokenWithOneSignal } from '@/services/oneSignalService';
+import { recordEvent } from '@/services/activityService';
+import {
+  upsertDevice,
+  deregisterDevice,
+  getActiveDevices,
+  getNotificationPreference,
+  updateNotificationPreference,
+} from '@/services/deviceService';
+import { ActivityEventType } from '@/notifications/constants';
 
 const router = Router();
 
+// ExponentPushToken[<20+ alphanumeric>] — validate before hitting the DB.
+const EXPO_TOKEN_RE = /^ExponentPushToken\[([A-Za-z0-9]{20,})\]$/;
+
+/** Local-hour fields that must be an integer in [0, 23] when provided. */
+const LOCAL_HOUR_FIELDS = ['quietHoursStart', 'quietHoursEnd', 'preferredLocalHour'] as const;
+
+// ─── POST /expo-token ────────────────────────────────────────────────────────
+
 /**
- * Register Expo token from client
+ * Register / refresh an Expo push token. Idempotent: re-registering the same
+ * token on the same user just refreshes lastSeenAt + re-activates. Multi-device
+ * aware — a user may have up to NOTIFICATION_CONFIG.maxDevicesPerUser devices.
  */
 router.post(
   '/expo-token',
   asyncWrapper(async (req: Request, res: Response) => {
-    try {
-      const userId = req.user?.id;
-      if (!userId) {
-        return res.status(401).json({ error: 'Unauthorized' });
-      }
+    const user = req.user as { id: string };
+    const {
+      expoToken,
+      platform,
+      timezone,
+      deviceId,
+      appVersion,
+      bundleId,
+    } = req.body ?? {};
 
-      const { expoToken, platform, timezone } = req.body;
-
-      if (!expoToken || !platform) {
-        return res.status(400).json({
-          error: 'expoToken and platform are required'
-        });
-      }
-
-      console.log('[Notifications] Registering Expo token:', { userId, platform });
-
-      // Store in database. Also capture the client's IANA timezone so the
-      // streak engine can resolve the user's local day (streak boundary).
-      await prisma.user.update({
-        where: { id: userId },
-        data: {
-          expoPushToken: expoToken,
-          expoPlatform: platform,
-          expoTokenUpdatedAt: new Date(),
-          notificationsEnabled: true,
-          ...(typeof timezone === 'string' && timezone
-            ? { timezone }
-            : {})
-        }
-      });
-
-      // Register with OneSignal for marketing (fire-and-forget to avoid delay)
-      registerExpoTokenWithOneSignal(userId, expoToken, platform).catch((error) => {
-        console.warn('[Notifications] OneSignal registration failed (non-blocking):', error);
-      });
-
-      res.status(200).json({
-        success: true,
-        message: 'Token registered',
-        oneSignalRegistered: true,
-        tokenStored: true
-      });
-    } catch (error: any) {
-      console.error('[Notifications] Registration failed:', error);
-      res.status(500).json({ error: 'Failed to register token' });
+    if (typeof expoToken !== 'string' || !EXPO_TOKEN_RE.test(expoToken)) {
+      return res.status(400).json({ error: 'Invalid expoToken' });
     }
+    if (typeof platform !== 'string' || platform.trim() === '') {
+      return res.status(400).json({ error: 'platform is required' });
+    }
+
+    const { device } = await upsertDevice({
+      userId: user.id,
+      pushToken: expoToken,
+      platform,
+      ...(deviceId !== undefined ? { deviceId } : {}),
+      ...(appVersion !== undefined ? { appVersion } : {}),
+      ...(bundleId !== undefined ? { bundleId } : {}),
+      ...(typeof timezone === 'string' && timezone ? { timezone } : {}),
+    });
+
+    return res.status(200).json({
+      success: true,
+      deviceId: device.id,
+      multiDevice: true,
+    });
   })
 );
 
-/**
- * Get notification status
- */
+// ─── DELETE /expo-token ──────────────────────────────────────────────────────
+
+/** Deregister a token (logout / account switch). Idempotent. */
+router.delete(
+  '/expo-token',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const user = req.user as { id: string };
+    const { expoToken } = req.body ?? {};
+
+    if (typeof expoToken !== 'string' || expoToken.trim() === '') {
+      return res.status(400).json({ error: 'expoToken is required' });
+    }
+
+    await deregisterDevice(user.id, expoToken);
+    return res.status(200).json({ success: true });
+  })
+);
+
+// ─── GET /status ─────────────────────────────────────────────────────────────
+
+/** Active-device count + preference enabled summary. */
 router.get(
   '/status',
   asyncWrapper(async (req: Request, res: Response) => {
-    try {
-      const userId = req.user?.id;
-      if (!userId) {
-        return res.status(401).json({ error: 'Unauthorized' });
-      }
+    const user = req.user as { id: string };
 
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        select: {
-          notificationsEnabled: true,
-          expoPushToken: true,
-          expoPlatform: true,
-          expoTokenUpdatedAt: true,
-          oneSignalEnabled: true
-        }
-      });
+    const [devices, prefs] = await Promise.all([
+      getActiveDevices(user.id),
+      getNotificationPreference(user.id),
+    ]);
 
-      if (!user) {
-        return res.status(404).json({ error: 'User not found' });
-      }
-
-      res.status(200).json({
-        success: true,
-        status: user
-      });
-    } catch (error: any) {
-      console.error('[Notifications] Status check failed:', error);
-      res.status(500).json({ error: 'Failed to get status' });
-    }
+    return res.status(200).json({
+      success: true,
+      activeDevices: devices.length,
+      devices: devices.map((d) => ({
+        id: d.id,
+        platform: d.platform,
+        appVersion: d.appVersion,
+        lastSeenAt: d.lastSeenAt,
+      })),
+      preferences: {
+        enabled: prefs.enabled,
+        learningReminders: prefs.learningReminders,
+        courseReminders: prefs.courseReminders,
+        quizReminders: prefs.quizReminders,
+        streakReminders: prefs.streakReminders,
+        milestones: prefs.milestones,
+        reengagement: prefs.reengagement,
+        quietHoursEnabled: prefs.quietHoursEnabled,
+      },
+    });
   })
 );
 
+// ─── PATCH /preferences ──────────────────────────────────────────────────────
+
 /**
- * Update notification preferences
+ * Update any subset of NotificationPreference fields. Only whitelisted keys
+ * reach the service (see updateNotificationPreference); local-hour fields are
+ * validated to be integers in [0, 23].
  */
 router.patch(
   '/preferences',
   asyncWrapper(async (req: Request, res: Response) => {
-    try {
-      const userId = req.user?.id;
-      if (!userId) {
-        return res.status(401).json({ error: 'Unauthorized' });
-      }
+    const user = req.user as { id: string };
+    const body = (req.body ?? {}) as Record<string, unknown>;
 
-      const { enabled } = req.body;
-
-      await prisma.user.update({
-        where: { id: userId },
-        data: {
-          notificationsEnabled: enabled !== undefined ? enabled : true
+    for (const field of LOCAL_HOUR_FIELDS) {
+      if (field in body && body[field] != null) {
+        const n = Number(body[field]);
+        if (!Number.isInteger(n) || n < 0 || n > 23) {
+          return res.status(400).json({ error: `${field} must be an integer 0-23` });
         }
-      });
-
-      res.status(200).json({
-        success: true,
-        message: enabled ? 'Notifications enabled' : 'Notifications disabled'
-      });
-    } catch (error: any) {
-      console.error('[Notifications] Preferences update failed:', error);
-      res.status(500).json({ error: 'Failed to update preferences' });
+        body[field] = n;
+      }
     }
+
+    const preferences = await updateNotificationPreference(user.id, body);
+    return res.status(200).json({ success: true, preferences });
+  })
+);
+
+// ─── POST /open ──────────────────────────────────────────────────────────────
+
+/**
+ * Mark a notification opened. Idempotent: a notification already opened or
+ * converted is not downgraded. Records a NOTIFICATION_OPENED activity event
+ * fire-and-forget so a logging failure never blocks the status update.
+ */
+router.post(
+  '/open',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const user = req.user as { id: string };
+    const { notificationId } = req.body ?? {};
+
+    if (typeof notificationId !== 'string' || notificationId.trim() === '') {
+      return res.status(400).json({ error: 'notificationId is required' });
+    }
+
+    const log = await prisma.notificationLog.findFirst({
+      where: { id: notificationId, userId: user.id },
+    });
+    if (!log) {
+      return res.status(404).json({ error: 'Notification not found' });
+    }
+
+    // Don't downgrade a converted notification, and skip the write if already opened.
+    if (log.status !== 'opened' && log.status !== 'converted') {
+      await prisma.notificationLog.update({
+        where: { id: notificationId },
+        data: { status: 'opened', openedAt: new Date() },
+      });
+    }
+
+    recordEvent({
+      userId: user.id,
+      eventType: ActivityEventType.NOTIFICATION_OPENED,
+      entityId: notificationId,
+      entityType: 'notification',
+    }).catch((err) => console.warn('[notifications/open] recordEvent failed', err));
+
+    return res.status(200).json({ success: true, status: 'opened' });
+  })
+);
+
+// ─── POST /dismiss ───────────────────────────────────────────────────────────
+
+/**
+ * Mark a notification dismissed. Records a NOTIFICATION_OPENED event (the
+ * closest available signal — there is no NOTIFICATION_DISMISSED type) with
+ * metadata.action='dismissed' so the distinction is preserved downstream.
+ */
+router.post(
+  '/dismiss',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const user = req.user as { id: string };
+    const { notificationId } = req.body ?? {};
+
+    if (typeof notificationId !== 'string' || notificationId.trim() === '') {
+      return res.status(400).json({ error: 'notificationId is required' });
+    }
+
+    const log = await prisma.notificationLog.findFirst({
+      where: { id: notificationId, userId: user.id },
+    });
+    if (!log) {
+      return res.status(404).json({ error: 'Notification not found' });
+    }
+
+    // Don't downgrade a converted notification.
+    if (log.status !== 'converted' && log.status !== 'dismissed') {
+      await prisma.notificationLog.update({
+        where: { id: notificationId },
+        data: { status: 'dismissed', dismissedAt: new Date() },
+      });
+    }
+
+    recordEvent({
+      userId: user.id,
+      eventType: ActivityEventType.NOTIFICATION_OPENED,
+      entityId: notificationId,
+      entityType: 'notification',
+      metadata: { action: 'dismissed' },
+    }).catch((err) => console.warn('[notifications/dismiss] recordEvent failed', err));
+
+    return res.status(200).json({ success: true, status: 'dismissed' });
+  })
+);
+
+// ─── POST /convert ───────────────────────────────────────────────────────────
+
+/**
+ * Mark a notification converted (the user took the goal action). Idempotent —
+ * a notification already converted is left untouched. Records a
+ * NOTIFICATION_CONVERTED activity event fire-and-forget.
+ */
+router.post(
+  '/convert',
+  asyncWrapper(async (req: Request, res: Response) => {
+    const user = req.user as { id: string };
+    const { notificationId } = req.body ?? {};
+
+    if (typeof notificationId !== 'string' || notificationId.trim() === '') {
+      return res.status(400).json({ error: 'notificationId is required' });
+    }
+
+    const log = await prisma.notificationLog.findFirst({
+      where: { id: notificationId, userId: user.id },
+    });
+    if (!log) {
+      return res.status(404).json({ error: 'Notification not found' });
+    }
+
+    if (log.status !== 'converted') {
+      await prisma.notificationLog.update({
+        where: { id: notificationId },
+        data: { status: 'converted', convertedAt: new Date() },
+      });
+    }
+
+    recordEvent({
+      userId: user.id,
+      eventType: ActivityEventType.NOTIFICATION_CONVERTED,
+      entityId: notificationId,
+      entityType: 'notification',
+    }).catch((err) => console.warn('[notifications/convert] recordEvent failed', err));
+
+    return res.status(200).json({ success: true, status: 'converted' });
   })
 );
 

@@ -41,6 +41,34 @@ function startOfTodayUtc(): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 }
 
+/**
+ * Run a Prisma batch/interactive transaction with retry on MongoDB write
+ * conflicts (P2034). Concurrent requests that write the same user's docs
+ * (e.g. daily_login completion racing a progress fetch / quiz save) can
+ * transiently deadlock; retrying the same writes succeeds. The conflict is on
+ * the write LOCK, not the values, so re-running the identical batch is safe.
+ */
+export async function withPrismaTxRetry<T>(
+  fn: () => Promise<T>,
+  maxAttempts = 4
+): Promise<T> {
+  let attempt = 0;
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      attempt++;
+      if (code === "P2034" && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 40 * attempt)); // 40ms, 80ms, 120ms
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 /** Start of the current ISO week (Monday, UTC midnight). */
 function startOfWeekUtc(): Date {
   const d = new Date();
@@ -165,7 +193,7 @@ export async function applyDailyTask(
     }
   }
 
-  await prisma.$transaction([
+  await withPrismaTxRetry(() => prisma.$transaction([
     prisma.userDailyTask.upsert({
       where: { userId_date_taskType: { userId, date, taskType } },
       create: {
@@ -207,7 +235,7 @@ export async function applyDailyTask(
         } as any,
       },
     }),
-  ]);
+  ]));
 
   // Non-blocking streak push (milestone or simple extension).
   if (streakAdvance && (streakAdvance.extended || streakAdvance.isMilestone)) {
