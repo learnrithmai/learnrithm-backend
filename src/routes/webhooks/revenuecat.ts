@@ -15,7 +15,6 @@ import { isValidObjectId } from '@/utils/userUtils';
 import { dispatchPurchaseEvent } from '@/services/adTracking';
 import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import { sendAppsFlyerSubscription } from '@/services/adTracking/appsflyerService';
-import { notifyWelcomePro } from '@/services/oneSignalService';
 import {
   sendExpoProUpgradeNotification,
   sendExpoSubscriptionCancellationNotification,
@@ -363,17 +362,12 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       });
       log.info(`[RevenueCat Webhook] ✅ Granted pro access to user: ${user.id} (Plan: ${planType}, Event: ${type})`);
 
-      // 🎉 Send Pro upgrade celebration notifications (non-blocking)
-      // Send both OneSignal and Expo notifications for maximum reach
-      Promise.all([
-        notifyWelcomePro(user.id).catch(err => {
-          log.error(`[RevenueCat Webhook] OneSignal notification failed:`, err);
-        }),
-        sendExpoProUpgradeNotification(user.id).catch(err => {
-          log.error(`[RevenueCat Webhook] Expo notification failed:`, err);
-        })
-      ]).catch(err => {
-        log.error(`[RevenueCat Webhook] Pro upgrade notifications failed:`, err);
+      // 🎉 Send the Pro-upgrade celebration via the single canonical Expo path.
+      // (Previously this dual-sent through OneSignal AND Expo, so users with both
+      // channels registered got TWO notifications for one upgrade. OneSignal is
+      // being retired — the router + engine are Expo-only now.)
+      sendExpoProUpgradeNotification(user.id).catch(err => {
+        log.error(`[RevenueCat Webhook] Expo notification failed:`, err);
       });
 
       // Fire ad conversion tracking events (non-blocking)

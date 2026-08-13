@@ -20,6 +20,8 @@ import {
   sendXpNotification,
   sendStreakExtendedNotification,
 } from "@/services/expoNotificationService";
+import { recordEvent } from "@/services/activityService";
+import { ActivityEventType } from "@/notifications/constants";
 import { applyDailyTask } from "@/controllers/daily-task-controller";
 
 // ─── Validation Schemas ────────────────────────────────────────
@@ -463,6 +465,16 @@ export const completeTopic = async (
         console.error("[completeTopic] streak notification failed:", e)
       );
     }
+
+    // Fire-and-forget: record the lesson-completion learning event (a qualifying
+    // streak action + engine personalization signal).
+    recordEvent({
+      userId: user.id,
+      eventType: ActivityEventType.COURSE_LESSON_COMPLETED,
+      entityId: v.topic,
+      entityType: "topic",
+      metadata: { subtopic: v.subtopic },
+    }).catch((e) => console.warn("[completeTopic] activity event failed:", e));
 
     // Best-effort: auto-complete the `complete_lesson` daily task server-side
     // (anti-cheat — clients can no longer tap to complete; the task completes

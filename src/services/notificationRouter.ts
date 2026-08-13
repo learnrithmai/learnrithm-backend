@@ -1,158 +1,77 @@
+/**
+ * notificationRouter.ts
+ *
+ * Expo-only notification router.
+ *
+ * The old multi-provider router (Expo + OneSignal fallback) is gone — Learnrithm
+ * standardizes on Expo push. This module is now a thin gate that:
+ *   1. loads the user's notification preference + Expo token,
+ *   2. bails cleanly when notifications are disabled or there's no token,
+ *   3. delegates the actual send to `expoNotificationService.sendExpoNotification`.
+ *
+ * The legacy `NotificationType` enum is RE-EXPORTED (not redefined) from
+ * `@/notifications/constants` so existing callers that import it from here —
+ * notificationsAdmin, oneSignalService, streakService, adminProfile — keep
+ * compiling unchanged.
+ *
+ * `service` ∈ 'expo' | 'no_token' | 'disabled'.
+ */
 import prisma from '@/config/db/prisma';
-import * as expoService from './expoNotificationService';
-import * as oneSignalService from './oneSignalService';
+import { NotificationType } from '@/notifications/constants';
+import { sendExpoNotification } from './expoNotificationService';
 
-export enum NotificationType {
-  COURSE_READY = 'course_ready',
-  QUIZ_READY = 'quiz_ready',
-  STREAK_REMINDER = 'streak_reminder',
-  STREAK_MILESTONE = 'streak_milestone',
-  LIMIT_WARNING = 'limit_warning',
-  LIMIT_REACHED = 'limit_reached',
-  WELCOME_PRO = 'welcome_pro',
-  MARKETING_CAMPAIGN = 'marketing_campaign'
-}
-
-interface NotificationRoute {
-  service: 'expo' | 'onesignal';
-  fallback: 'onesignal' | null;
-  priority: number;
-}
-
-// Explicit routing configuration
-const NOTIFICATION_ROUTES: Record<NotificationType, NotificationRoute> = {
-  [NotificationType.MARKETING_CAMPAIGN]: {
-    service: 'onesignal',
-    fallback: null,
-    priority: 1
-  },
-  [NotificationType.COURSE_READY]: {
-    service: 'expo',
-    fallback: 'onesignal',
-    priority: 2
-  },
-  [NotificationType.QUIZ_READY]: {
-    service: 'expo',
-    fallback: 'onesignal',
-    priority: 2
-  },
-  [NotificationType.STREAK_REMINDER]: {
-    service: 'expo',
-    fallback: 'onesignal',
-    priority: 2
-  },
-  [NotificationType.STREAK_MILESTONE]: {
-    service: 'expo',
-    fallback: 'onesignal',
-    priority: 2
-  },
-  [NotificationType.LIMIT_WARNING]: {
-    service: 'expo',
-    fallback: null,
-    priority: 3
-  },
-  [NotificationType.LIMIT_REACHED]: {
-    service: 'expo',
-    fallback: null,
-    priority: 3
-  },
-  [NotificationType.WELCOME_PRO]: {
-    service: 'expo',
-    fallback: null,
-    priority: 3
-  }
-};
+// Re-export so `import { NotificationType } from '@/services/notificationRouter'`
+// keeps working across the codebase. Do NOT redefine — constants.ts owns it.
+export { NotificationType };
 
 interface NotificationResult {
   success: boolean;
-  service: string;
+  service: 'expo' | 'no_token' | 'disabled';
   error?: string;
 }
 
 /**
- * Send notification with intelligent routing
- * Routes notifications to Expo or OneSignal based on type and user preferences
- * Includes fallback mechanism for reliability
+ * Send a notification to a user over Expo.
+ *
+ * `type` is accepted for backward-compat with existing callers that pass a
+ * `NotificationType`; the Expo-only router no longer branches on it (no
+ * per-type routing table, no OneSignal fallback). Preference + token presence
+ * are the only gates.
+ *
+ * Never throws to the caller — provider failures land in `error`.
  */
 export async function sendNotification(
   type: NotificationType,
   userId: string,
   title: string,
   message: string,
-  data?: any
+  data?: Record<string, unknown>
 ): Promise<NotificationResult> {
+  // Accepted but unused: the router is Expo-only and does not branch on type.
+  void type;
 
-  // Fetch user with notification preferences
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
       expoPushToken: true,
-      oneSignalEnabled: true,
       notificationsEnabled: true
     }
   });
 
-  // Check if user exists and has notifications enabled
+  // Global kill-switch: user opted out (or doesn't exist). Not an error.
   if (!user || !user.notificationsEnabled) {
-    return { success: false, service: 'none', error: 'Notifications disabled' };
+    return { success: false, service: 'disabled', error: 'Notifications disabled' };
   }
 
-  const route = NOTIFICATION_ROUTES[type];
-  let result;
-
-  // Route to Expo if configured for this notification type
-  if (route.service === 'expo' && user.expoPushToken) {
-    result = await expoService.sendExpoNotification(user.expoPushToken, title, message, data);
-
-    // Fallback to OneSignal if Expo fails and fallback is configured
-    if (!result.success && route.fallback === 'onesignal' && user.oneSignalEnabled) {
-      console.log('[NotificationRouter] Expo failed, falling back to OneSignal');
-      result = await oneSignalService.sendNotificationToUser(userId, title, message, data);
-      return { ...result, service: 'onesignal_fallback' };
-    }
-
-    return { ...result, service: 'expo' };
+  // No Expo token registered → nothing to send to. Caller may surface soft UI.
+  if (!user.expoPushToken) {
+    return { success: false, service: 'no_token', error: 'No Expo push token for user' };
   }
 
-  // Route to OneSignal if configured for this notification type
-  if (route.service === 'onesignal') {
-    result = await oneSignalService.sendNotificationToUser(userId, title, message, data);
-    return { ...result, service: 'onesignal' };
-  }
-
-  // Handle case where Expo is configured but user has no token
-  if (route.service === 'expo' && !user.expoPushToken) {
-    // Try fallback if available
-    if (route.fallback === 'onesignal' && user.oneSignalEnabled) {
-      console.log('[NotificationRouter] No Expo token, using OneSignal fallback');
-      result = await oneSignalService.sendNotificationToUser(userId, title, message, data);
-      return { ...result, service: 'onesignal_fallback' };
-    }
-
-    return { success: false, service: 'no_token', error: 'No notification token available' };
-  }
-
-  return { success: false, service: 'no_route', error: 'No valid notification route found' };
-}
-
-/**
- * Get routing configuration for a notification type
- * Useful for debugging and monitoring
- */
-export function getNotificationRoute(type: NotificationType): NotificationRoute {
-  return NOTIFICATION_ROUTES[type];
-}
-
-/**
- * Check if notification type has fallback enabled
- */
-export function hasFallback(type: NotificationType): boolean {
-  return NOTIFICATION_ROUTES[type].fallback !== null;
-}
-
-/**
- * Get primary service for a notification type
- */
-export function getPrimaryService(type: NotificationType): 'expo' | 'onesignal' {
-  return NOTIFICATION_ROUTES[type].service;
+  const result = await sendExpoNotification(user.expoPushToken, title, message, data);
+  return {
+    success: result.success,
+    service: 'expo',
+    error: result.success ? undefined : result.errorMessage
+  };
 }

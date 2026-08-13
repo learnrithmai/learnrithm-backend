@@ -16,6 +16,8 @@ import prisma from "@/config/db/prisma";
 import { z } from "zod";
 import { sendEmail } from "@/utils/emailUtils";
 import { notifyQuizGenerated } from "@/services/oneSignalService";
+import { recordEvent } from "@/services/activityService";
+import { ActivityEventType } from "@/notifications/constants";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -186,6 +188,16 @@ export const createSession = async (req: Request, res: Response) => {
   notifyQuizGenerated(user.id, created.id, created.title).catch((e) => {
     console.warn("[quiz] Push notification failed:", e);
   });
+
+  // Fire-and-forget: record the learning event so the notification engine has a
+  // personalization signal (never blocks the response).
+  recordEvent({
+    userId: user.id,
+    eventType: ActivityEventType.QUIZ_CREATED,
+    entityId: created.id,
+    entityType: "quiz",
+    metadata: { title: created.title },
+  }).catch((e) => console.warn("[quiz] activity event failed:", e));
 
   res.status(201).json({
     success: true,

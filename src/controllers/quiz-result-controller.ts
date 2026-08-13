@@ -17,6 +17,8 @@ import { z } from "zod";
 import jobManager from "@/services/jobs/jobManager";
 import { runCourseGeneration } from "@/services/course/courseGenerationService";
 import logger from "@/utils/chalkLogger";
+import { recordEvent } from "@/services/activityService";
+import { ActivityEventType } from "@/notifications/constants";
 import { notifyQuizGenerated } from "@/services/oneSignalService";
 import {
   calculateQuizXPAward,
@@ -393,6 +395,16 @@ export const saveQuizResult = async (
   notifyQuizGenerated(user.id, txn.quizResult.id, body.topic).catch((error) => {
     logger.warn('[QuizResult] Failed to send quiz notification:', error);
   });
+
+  // Fire-and-forget: record the qualifying learning event for the engine
+  // (preferred-hour learning, re-engagement reset, personalization).
+  recordEvent({
+    userId: user.id,
+    eventType: ActivityEventType.QUIZ_COMPLETED,
+    entityId: txn.quizResult.id,
+    entityType: "quiz",
+    metadata: { topic: body.topic, score: Number(txn.quizResult.score) },
+  }).catch((error) => logger.warn('[QuizResult] activity event failed:', error));
 
   // Fire-and-forget: XP / level-up push (only on level-up or a big ≥100 XP haul)
   if (!txn.reward.skipped && (txn.reward.leveledUp || txn.reward.xpEarned >= 100)) {

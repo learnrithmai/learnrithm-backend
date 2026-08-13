@@ -53,6 +53,7 @@ import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
 import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
 import { initStreakReminderScheduler } from "./services/scheduler/streakReminderService";
+import { initNotificationEngineScheduler } from "./services/notifications/scheduler";
 import { initializeSchedulers } from "./utils/schedulerUtils";
 import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
 
@@ -180,6 +181,10 @@ async function initializeSchedulersAsync(): Promise<void> {
       {
         name: "Streak Reminder",
         initFunction: initStreakReminderScheduler
+      },
+      {
+        name: "Notification Engine",
+        initFunction: initNotificationEngineScheduler
       },
       {
         name: "Analytics System",
