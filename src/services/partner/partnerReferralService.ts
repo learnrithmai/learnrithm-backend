@@ -65,34 +65,34 @@ function getPreviousPeriodDateRange(frequency: ReportFrequency, currentStartDate
   switch (frequency) {
     case ReportFrequency.daily: {
       const prevDay = new Date(currentStartDate);
-      prevDay.setDate(prevDay.getDate() - 1);
+      prevDay.setUTCDate(prevDay.getUTCDate() - 1);
       return {
-        startDate: startOfDay(prevDay),
-        endDate: endOfDay(prevDay)
+        startDate: startOfUTCDay(prevDay),
+        endDate: endOfUTCDay(prevDay)
       };
     }
     case ReportFrequency.weekly: {
       const prevWeek = new Date(currentStartDate);
-      prevWeek.setDate(prevWeek.getDate() - 7);
+      prevWeek.setUTCDate(prevWeek.getUTCDate() - 7);
       return {
-        startDate: startOfWeek(prevWeek, { weekStartsOn: 1 }),
-        endDate: endOfWeek(prevWeek, { weekStartsOn: 1 })
+        startDate: startOfUTCWeek(prevWeek),
+        endDate: endOfUTCWeek(prevWeek)
       };
     }
     case ReportFrequency.monthly: {
       const prevMonth = new Date(currentStartDate);
-      prevMonth.setMonth(prevMonth.getMonth() - 1);
+      prevMonth.setUTCMonth(prevMonth.getUTCMonth() - 1);
       return {
-        startDate: startOfMonth(prevMonth),
-        endDate: endOfMonth(prevMonth)
+        startDate: startOfUTCMonth(prevMonth),
+        endDate: endOfUTCMonth(prevMonth)
       };
     }
     case ReportFrequency.yearly: {
       const prevYear = new Date(currentStartDate);
-      prevYear.setFullYear(prevYear.getFullYear() - 1);
+      prevYear.setUTCFullYear(prevYear.getUTCFullYear() - 1);
       return {
-        startDate: startOfYear(prevYear),
-        endDate: endOfYear(prevYear)
+        startDate: startOfUTCYear(prevYear),
+        endDate: endOfUTCYear(prevYear)
       };
     }
     default:
@@ -163,29 +163,112 @@ function generateInsights(referredPartners: ReferredPartner[]) {
 
 const prisma = new PrismaClient();
 
+// Helper functions for UTC date calculations to avoid timezone shifts
+function startOfUTCDay(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfUTCDay(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+function startOfUTCWeek(date: Date): Date {
+  const d = new Date(date);
+  const day = d.getUTCDay();
+  const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
+  d.setUTCDate(diff);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfUTCWeek(date: Date): Date {
+  const d = new Date(date);
+  const day = d.getUTCDay();
+  const diff = d.getUTCDate() - day + (day === 0 ? 0 : 7);
+  d.setUTCDate(diff);
+  d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+function startOfUTCMonth(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCMonth(d.getUTCMonth(), 1);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfUTCMonth(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCMonth(d.getUTCMonth() + 1, 0);
+  d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+function startOfUTCYear(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCMonth(0, 1);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfUTCYear(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCMonth(11, 31);
+  d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+function formatUTC(date: Date, formatStr: string): string {
+  const monthsShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthsFull = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  
+  const yyyy = date.getUTCFullYear();
+  const m = date.getUTCMonth();
+  const d = date.getUTCDate();
+  
+  if (formatStr === 'MMMM d, yyyy') {
+    return `${monthsFull[m]} ${d}, ${yyyy}`;
+  } else if (formatStr === 'MMM d, yyyy') {
+    return `${monthsShort[m]} ${d}, ${yyyy}`;
+  } else if (formatStr === 'MMM d') {
+    return `${monthsShort[m]} ${d}`;
+  } else if (formatStr === 'MMMM yyyy') {
+    return `${monthsFull[m]} ${yyyy}`;
+  } else if (formatStr === 'yyyy') {
+    return `${yyyy}`;
+  }
+  return date.toUTCString();
+}
+
 function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = false): DateRange {
   const now = new Date();
+  // Adjust for scheduled runs by subtracting 12 hours. This handles timezone alignment (e.g. 23:59 UTC running at 00:59 local).
+  const targetDate = isManualTrigger ? now : new Date(now.getTime() - 12 * 60 * 60 * 1000);
 
   switch (frequency) {
     case ReportFrequency.daily:
       return {
-        startDate: startOfDay(now),
-        endDate: isManualTrigger ? now : endOfDay(now)
+        startDate: startOfUTCDay(targetDate),
+        endDate: isManualTrigger ? targetDate : endOfUTCDay(targetDate)
       };
     case ReportFrequency.weekly:
       return {
-        startDate: startOfWeek(now, { weekStartsOn: 1 }),
-        endDate: isManualTrigger ? now : endOfWeek(now, { weekStartsOn: 1 })
+        startDate: startOfUTCWeek(targetDate),
+        endDate: isManualTrigger ? targetDate : endOfUTCWeek(targetDate)
       };
     case ReportFrequency.monthly:
       return {
-        startDate: startOfMonth(now),
-        endDate: isManualTrigger ? now : endOfMonth(now)
+        startDate: startOfUTCMonth(targetDate),
+        endDate: isManualTrigger ? targetDate : endOfUTCMonth(targetDate)
       };
     case ReportFrequency.yearly:
       return {
-        startDate: startOfYear(now),
-        endDate: isManualTrigger ? now : endOfYear(now)
+        startDate: startOfUTCYear(targetDate),
+        endDate: isManualTrigger ? targetDate : endOfUTCYear(targetDate)
       };
     default:
       throw new Error(`Unsupported frequency: ${frequency}`);
@@ -422,7 +505,7 @@ function generateEmailContent(
                 <td style="padding: 10px;"><a href="mailto:${partner.email}">${partner.email}</a></td>
                 <td style="text-align: center; padding: 10px;">${partner.totalReferredUsers}</td>
                 <td style="text-align: right; padding: 10px;">$${partner.totalCashEarned.toFixed(2)}</td>
-                <td style="text-align: center; padding: 10px; white-space: nowrap;">${format(new Date(partner.joinedAt), 'MMM d, yyyy')}</td>
+                <td style="text-align: center; padding: 10px; white-space: nowrap;">${formatUTC(new Date(partner.joinedAt), 'MMM d, yyyy')}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -450,15 +533,15 @@ function generateEmailContent(
 function formatDateRange(frequency: ReportFrequency, startDate: Date, endDate: Date): string {
   switch (frequency) {
     case ReportFrequency.daily:
-      return format(startDate, 'MMMM d, yyyy');
+      return formatUTC(startDate, 'MMMM d, yyyy');
     case ReportFrequency.weekly:
-      return `${format(startDate, 'MMM d')} - ${format(endDate, 'MMM d, yyyy')}`;
+      return `${formatUTC(startDate, 'MMM d')} - ${formatUTC(endDate, 'MMM d, yyyy')}`;
     case ReportFrequency.monthly:
-      return format(startDate, 'MMMM yyyy');
+      return formatUTC(startDate, 'MMMM yyyy');
     case ReportFrequency.yearly:
-      return format(startDate, 'yyyy');
+      return formatUTC(startDate, 'yyyy');
     default:
-      return `${format(startDate, 'MMM d, yyyy')} - ${format(endDate, 'MMM d, yyyy')}`;
+      return `${formatUTC(startDate, 'MMM d, yyyy')} - ${formatUTC(endDate, 'MMM d, yyyy')}`;
   }
 }
 

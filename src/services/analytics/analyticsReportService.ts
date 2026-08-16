@@ -25,49 +25,108 @@ interface PartnerReferralData {
   referralCount: number;
 }
 
+// Helper functions for UTC date calculations to avoid timezone shifts
+function startOfUTCDay(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfUTCDay(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+function startOfUTCWeek(date: Date): Date {
+  const d = new Date(date);
+  const day = d.getUTCDay();
+  const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
+  d.setUTCDate(diff);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfUTCWeek(date: Date): Date {
+  const d = new Date(date);
+  const day = d.getUTCDay();
+  const diff = d.getUTCDate() - day + (day === 0 ? 0 : 7);
+  d.setUTCDate(diff);
+  d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+function startOfUTCMonth(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCMonth(d.getUTCMonth(), 1);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function endOfUTCMonth(date: Date): Date {
+  const d = new Date(date);
+  d.setUTCMonth(d.getUTCMonth() + 1, 0);
+  d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+function formatUTC(date: Date, formatStr: string): string {
+  const monthsShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthsFull = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  
+  const yyyy = date.getUTCFullYear();
+  const m = date.getUTCMonth();
+  const d = date.getUTCDate();
+  
+  const dd = String(d).padStart(2, '0');
+  
+  if (formatStr === 'MMM dd, yyyy') {
+    return `${monthsShort[m]} ${dd}, ${yyyy}`;
+  } else if (formatStr === 'MMM dd') {
+    return `${monthsShort[m]} ${dd}`;
+  } else if (formatStr === 'MMMM yyyy') {
+    return `${monthsFull[m]} ${yyyy}`;
+  }
+  return date.toUTCString();
+}
+
 /**
  * Generate date range for reports based on frequency and whether it's manually triggered
  */
 function getDateRange(frequency: ReportFrequency, isManualTrigger: boolean = false): DateRange {
   const now = new Date();
-  let startDate: Date = now; // Initialize with default
-  let endDate: Date = now;
+  // Adjust for scheduled runs by subtracting 12 hours. This handles timezone alignment (e.g. 23:59 UTC running at 00:59 local).
+  const targetDate = isManualTrigger ? now : new Date(now.getTime() - 12 * 60 * 60 * 1000);
+  
+  let startDate: Date = targetDate;
+  let endDate: Date = targetDate;
 
   switch (frequency) {
     case ReportFrequency.daily:
       if (isManualTrigger) {
-        // For manual triggers, use current day up to now
-        startDate = startOfDay(now);
-        endDate = now;
+        startDate = startOfUTCDay(targetDate);
+        endDate = targetDate;
       } else {
-        // For scheduled reports (running at 23:59), use current day
-        // Since it runs at the end of the day, it covers the full current day
-        startDate = startOfDay(now);
-        endDate = endOfDay(now);
+        startDate = startOfUTCDay(targetDate);
+        endDate = endOfUTCDay(targetDate);
       }
       break;
     case ReportFrequency.weekly:
       if (isManualTrigger) {
-        // For manual triggers, use current week up to now
-        startDate = startOfWeek(now, { weekStartsOn: 1 }); // Week starts on Monday
-        endDate = now;
+        startDate = startOfUTCWeek(targetDate);
+        endDate = targetDate;
       } else {
-        // For scheduled reports (running on Sunday at 2 AM), use the current week
-        // This will be the week that just ended at midnight
-        startDate = startOfWeek(now, { weekStartsOn: 1 });
-        endDate = endOfWeek(now, { weekStartsOn: 1 });
+        startDate = startOfUTCWeek(targetDate);
+        endDate = endOfUTCWeek(targetDate);
       }
       break;
     case ReportFrequency.monthly:
       if (isManualTrigger) {
-        // For manual triggers, use current month up to now
-        startDate = startOfMonth(now);
-        endDate = now;
+        startDate = startOfUTCMonth(targetDate);
+        endDate = targetDate;
       } else {
-        // For scheduled reports (running on 1st of month at 3 AM), use the current month
-        // This will be the month that just ended at midnight
-        startDate = startOfMonth(now);
-        endDate = endOfMonth(now);
+        startDate = startOfUTCMonth(targetDate);
+        endDate = endOfUTCMonth(targetDate);
       }
       break;
   }
@@ -83,13 +142,13 @@ function getReportTitle(frequency: ReportFrequency, { startDate, endDate }: Date
 
   switch (frequency) {
     case ReportFrequency.daily:
-      return `Learnrithm AI Daily Summary${realtimeTag} - ${format(startDate, 'MMM dd, yyyy')}`;
+      return `Learnrithm AI Daily Summary${realtimeTag} - ${formatUTC(startDate, 'MMM dd, yyyy')}`;
     case ReportFrequency.weekly:
-      return `Learnrithm AI Weekly Summary${realtimeTag} - ${format(startDate, 'MMM dd')} to ${format(endDate, 'MMM dd, yyyy')}`;
+      return `Learnrithm AI Weekly Summary${realtimeTag} - ${formatUTC(startDate, 'MMM dd')} to ${formatUTC(endDate, 'MMM dd, yyyy')}`;
     case ReportFrequency.monthly:
-      return `Learnrithm AI Monthly Summary${realtimeTag} - ${format(startDate, 'MMMM yyyy')}`;
+      return `Learnrithm AI Monthly Summary${realtimeTag} - ${formatUTC(startDate, 'MMMM yyyy')}`;
     default:
-      return `Learnrithm AI Summary Report${realtimeTag} - ${format(startDate, 'MMM dd, yyyy')}`;
+      return `Learnrithm AI Summary Report${realtimeTag} - ${formatUTC(startDate, 'MMM dd, yyyy')}`;
   }
 }
 

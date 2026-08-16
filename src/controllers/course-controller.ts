@@ -22,6 +22,7 @@ import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { createTopicsForCourse } from "@/services/course/topicCreationService";
 import { notifyCourseGenerated } from "@/services/oneSignalService";
+import { emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiring';
 
 // ─── Zod Schemas ──────────────────────────────────────────
 
@@ -520,7 +521,7 @@ export const completeSubtopic = async (req: Request, res: Response) => {
     });
   } else {
     completion = await prisma.subtopicCompletion.create({
-      data: { courseId: id, subtopic, topics, userEmail: user.email, userId: user.id, completed: true, certificateGenerated: false } as any,
+      data: { courseId: id, subtopic, topics, userEmail: user.email, userId: user.id, completed: true, certificateGenerated: false, createdAt: new Date(), updatedAt: new Date() } as any,
     });
   }
 
@@ -548,6 +549,15 @@ export const completeSubtopic = async (req: Request, res: Response) => {
       });
     }
   }
+
+    // ── Professor Jerry: subtopic completion = engagement signal (not an assessment) ──
+    void emitSubtopicCompletedEvent({
+      userId: user.id,
+      subtopic,
+      courseId: id,
+      mainTopic: course.mainTopic,
+      courseName: course.title,
+    }).catch(() => { /* engagement log never blocks completion */ });
 
   res.json({ success: true, message: "Subtopic completed", completion });
 };

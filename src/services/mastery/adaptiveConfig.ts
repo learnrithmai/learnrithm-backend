@@ -1,0 +1,37 @@
+/**
+ * Professor Jerry — Adaptive engine config (sub-project 5). One source of truth.
+ */
+export const ADAPTIVE_CONFIG = {
+  PROMPT_VERSION: 'adaptive-engine-v1',
+
+  // Generation sizing
+  DEFAULT_QUESTION_COUNT: 5,
+  MIN_QUESTIONS: 3,
+  MAX_QUESTIONS: 8,
+
+  // Lifecycle
+  DEFAULT_DUE_DAYS: 7,
+
+  // Mastery bands → reason / type / difficulty selection
+  WEAK_MASTERY_THRESHOLD: 0.5, // below = "weak" (remediation candidates)
+  STRONG_MASTERY_THRESHOLD: 0.85, // above = mastered (spaced review / challenge)
+  MIN_ATTEMPTS_FOR_WEAKNESS: 2, // need ≥ this many attempts to call it a weakness
+
+  /**
+   * Ordered mastery bands. The planner picks the first band whose `max` exceeds
+   * the concept's mastery. Lower mastery → remediation/foundation; higher → challenge.
+   */
+  REASON_BY_MASTERY: [
+    { max: 0.35, reason: 'PERSISTENT_WEAKNESS', type: 'remediation', difficulty: 'foundation' },
+    { max: 0.5, reason: 'RECENT_FAILURE', type: 'reinforcement', difficulty: 'standard' },
+    { max: 0.7, reason: 'REINFORCEMENT', type: 'concept_check', difficulty: 'intermediate' },
+    { max: 0.85, reason: 'SPACED_REVIEW', type: 'spaced_review', difficulty: 'advanced' },
+    { max: 1.01, reason: 'MASTERY_CHALLENGE', type: 'challenge', difficulty: 'challenge' },
+  ] as const,
+
+  // AI generation
+  MODEL: undefined as string | undefined, // inherit openAIService default (gpt-4o-mini)
+  MAX_TOKENS: 2500,
+  TIMEOUT_MS: 120000,
+  GENERATION_RETRIES: 1, // one zod-failure retry (re-prompt)
+} as const;

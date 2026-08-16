@@ -23,6 +23,7 @@ import {
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { applyDailyTask } from "@/controllers/daily-task-controller";
+import { emitTopicCompletionEvidence } from "@/services/mastery/learningEventWiring";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -475,6 +476,16 @@ export const completeTopic = async (
       entityType: "topic",
       metadata: { subtopic: v.subtopic },
     }).catch((e) => console.warn("[completeTopic] activity event failed:", e));
+
+    // ── Professor Jerry: aggregate LearningEvidence (fire-and-forget) ──
+    void emitTopicCompletionEvidence({
+      userId: user.id,
+      topic: v.topic,
+      subtopic: v.subtopic,
+      dayKey,
+      accuracy: Number(v.accuracy),
+      totalQuestions: Number(v.totalQuestions),
+    }).catch(() => { /* swallow */ });
 
     // Best-effort: auto-complete the `complete_lesson` daily task server-side
     // (anti-cheat — clients can no longer tap to complete; the task completes

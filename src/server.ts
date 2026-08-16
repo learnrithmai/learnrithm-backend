@@ -53,6 +53,8 @@ import { initAnalyticsSystem } from "./services/analytics";
 import { initPartnerServices } from "./services/partner";
 import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
 import { initStreakReminderScheduler } from "./services/scheduler/streakReminderService";
+import { initDailyAssignmentScheduler } from "./services/scheduler/dailyAssignmentScheduler";
+import { initAssignmentReminderJerryScheduler } from "./services/scheduler/assignmentReminderJerry";
 import { initNotificationEngineScheduler } from "./services/notifications/scheduler";
 import { initializeSchedulers } from "./utils/schedulerUtils";
 import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
@@ -197,6 +199,14 @@ async function initializeSchedulersAsync(): Promise<void> {
       {
         name: "Subscription Reconciliation",
         initFunction: startReconciliationJob
+      },
+      {
+        name: "Daily Assignment Generator",
+        initFunction: initDailyAssignmentScheduler
+      },
+      {
+        name: "Assignment Reminder (Jerry)",
+        initFunction: initAssignmentReminderJerryScheduler
       }
     ];
 

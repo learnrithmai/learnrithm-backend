@@ -10,6 +10,8 @@ import user from "./user";
 import notificationRouter from "./notification";
 import expoNotificationsRouter from "./expoNotifications";
 import notificationsAdminRouter from "./notificationsAdmin";
+import masteryDebugRouter from "./masteryDebug";
+import appRedirectRouter from "./appRedirect";
 import analyticsRouter from "./analytics";
 import adminRouter from "./admin";
 import paymentRouter from "./payment";
@@ -43,6 +45,7 @@ if (isDev) {
 }
 
 //*  --------- Public routes ---------------
+router.use(appRedirectRouter); // smart redirect page for email deep links (/o/a/:id)
 router.use("/health", healthRouter);
 router.use("/auth", authRouter);
 router.use("/oauth", oauthRouter);
@@ -56,6 +59,7 @@ router.use("/progress", progressRouter);
 router.use("/onesignal", frontendSessionAuth, onesignalRouter);
 router.use("/notifications", frontendSessionAuth, expoNotificationsRouter);
 router.use("/notifications/admin", frontendSessionAuth, notificationsAdminRouter);
+router.use("/mastery-debug", masteryDebugRouter);
 router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);

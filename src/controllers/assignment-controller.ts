@@ -8,6 +8,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import prisma from "@/config/db/prisma";
 import { gradeAssignment } from "@/services/assignment/assignmentGradingService";
+import { gradeQuestionAssignment } from "@/services/assignment/questionGradingService";
 import logger from "@/utils/chalkLogger";
 
 // Zod Schemas
@@ -18,18 +19,19 @@ const SubmitAssignmentSchema = z.object({
   fileUrl: z.string().optional(),
   fileName: z.string().optional(),
   fileSize: z.number().optional(),
+  answers: z.array(z.object({ questionId: z.string(), answer: z.string() })).optional(),
 }).refine((data) => {
-  // Validate that textContent is provided for text submissions
-  if (data.submissionType === "text" && !data.textContent?.trim()) {
+  // file submissions need a fileUrl
+  if (data.submissionType === "file" && !data.fileUrl?.trim()) {
     return false;
   }
-  // Validate that fileUrl is provided for file submissions
-  if (data.submissionType === "file" && !data.fileUrl?.trim()) {
+  // text submissions need textContent OR per-question answers (question-based assignments)
+  if (data.submissionType === "text" && !data.textContent?.trim() && !(data.answers && data.answers.length > 0)) {
     return false;
   }
   return true;
 }, {
-  message: "textContent is required for text submissions, or fileUrl is required for file submissions",
+  message: "textContent (or answers) is required for text submissions; fileUrl is required for file submissions",
 });
 
 const GetAssignmentSchema = z.object({
@@ -146,6 +148,32 @@ export const getAssignment = async (req: Request, res: Response) => {
 /**
  * POST /assignments/:id/submit - Submit assignment
  */
+/**
+ * GET /assignments/:id/questions - Fetch an assignment's questions (question-based assignments).
+ */
+export const getAssignmentQuestions = async (req: Request, res: Response) => {
+  const user = req.user as { id: string };
+  const { id } = req.params;
+  try {
+    const assignment = await prisma.assignment.findUnique({ where: { id } });
+    if (!assignment) { res.status(404).json({ success: false, message: "Assignment not found" }); return; }
+    if (assignment.userId !== user.id) { res.status(403).json({ success: false, message: "Unauthorized" }); return; }
+    const rows = await prisma.assignmentQuestion.findMany({
+      where: { assignmentId: id },
+      orderBy: { order: "asc" },
+    } as any);
+    // Strip the answer key so clients can't read correct answers (anti-cheat).
+    const questions = rows.map((q: any) => {
+      const { correctAnswer, acceptableAnswers, ...rest } = q;
+      return rest;
+    });
+    res.json({ success: true, questions });
+  } catch (error) {
+    logger.error("Assignment", `Error in getAssignmentQuestions: ${error}`);
+    res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
 export const submitAssignment = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string; name?: string };
   const { id } = req.params;
@@ -218,19 +246,42 @@ export const submitAssignment = async (req: Request, res: Response) => {
         fileUrl: data.fileUrl,
         fileName: data.fileName,
         fileSize: data.fileSize,
-        status: isLate ? 'late' : 'submitted'
+        answers: data.answers as any,
+        status: isLate ? 'late' : 'submitted',
+        submittedAt: new Date(),
+        gradedAt: new Date()
       } as any
     });
 
-    // Trigger AI grading (fire-and-forget)
-    gradeAssignment({
-      assignmentId: id,
-      submissionId: submission.id,
-      assignment,
-      submission
-    }).catch(error => {
-      logger.error(`Failed to grade assignment ${id}:`, error);
-    });
+    // Grade: deterministic for question-based assignments (objective), AI for essay.
+    const aQuestions = await prisma.assignmentQuestion.findMany({
+      where: { assignmentId: id },
+      orderBy: { order: 'asc' },
+    } as any);
+    if (aQuestions.length > 0 && Array.isArray(data.answers) && data.answers.length > 0) {
+      gradeQuestionAssignment({
+        assignmentId: id,
+        submissionId: submission.id,
+        assignment,
+        questions: aQuestions,
+        answers: data.answers,
+        assignmentTitle: assignment.title,
+        userEmail: user.email,
+        userName: user.name,
+        topic: assignment.courseName || assignment.courseSubject || "this topic",
+      }).catch(error => {
+        logger.error(`Failed to grade (question) assignment ${id}:`, error);
+      });
+    } else {
+      gradeAssignment({
+        assignmentId: id,
+        submissionId: submission.id,
+        assignment,
+        submission
+      }).catch(error => {
+        logger.error(`Failed to grade assignment ${id}:`, error);
+      });
+    }
 
     res.json({
       success: true,
