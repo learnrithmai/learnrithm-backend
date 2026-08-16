@@ -1121,7 +1121,7 @@ model AnalyticsReport {
 model Assignment {
   id               String   @id @default(auto()) @map("_id") @db.ObjectId
   courseDifficulty String
-  courseId         String   @db.ObjectId
+  courseId         String?  @db.ObjectId
   courseName       String
   courseSubject    String
   createdAt        DateTime @db.Date
@@ -1140,6 +1140,17 @@ model Assignment {
   status           String
   submissionType   String
   subtopicName     String?
+  assignmentType     String?
+  reason             String?
+  difficulty         String?
+  estimatedMinutes   Int?
+  learningObjective  String?
+  idempotencyKey     String?
+  promptVersion      String?
+  strategy           String?
+  sourceType         String?
+  sourceIds          String[] @db.ObjectId
+  conceptIds         String[] @db.ObjectId
   title            String
   userEmail        String
   userId           String   @db.ObjectId
@@ -1151,6 +1162,9 @@ model Assignment {
   @@index([reminder3DaysAt])
   @@index([reminder1DayAt])
   @@index([reminderDueAt])
+  @@unique([userId, idempotencyKey])
+  @@index([userId, status])
+  @@index([userId, dueDate])
 }
 
 model AssignmentGrade {
@@ -1171,6 +1185,7 @@ model AssignmentGrade {
   strengths            String[]
   submissionId         String                                @unique @db.ObjectId
   whereWentWrong       String[]
+  questionResults      Json?
 }
 
 model AssignmentSubmission {
@@ -1182,6 +1197,7 @@ model AssignmentSubmission {
   submissionType String
   submittedAt    DateTime @db.Date
   textContent    String?
+  answers        Json?
   userEmail      String
   userId         String   @db.ObjectId
 
@@ -1466,6 +1482,8 @@ model QuizResult {
   userCountry       String?
   userEmail         String
   userId            String                     @db.ObjectId
+  courseId          String?                    @db.ObjectId
+  topicId           String?                    @db.ObjectId
   analysis          QuizAnalysis?
   reward            QuizReward?
 
@@ -1476,6 +1494,7 @@ model QuizResult {
   @@index([userId, createdAt])
   @@index([userEmail, topic])
   @@index([userEmail, createdAt])
+  @@index([userId, courseId])
 }
 
 model QuizReward {
@@ -2238,4 +2257,99 @@ model UserActivityEvent {
   @@index([userId, occurredAt])
   @@index([userId, eventType, occurredAt])
   @@index([eventType, occurredAt])
+}
+
+// ── Professor Jerry Foundation substrate (additive, v1) ───────────────────────
+
+model Concept {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  subject   String
+  topic     String
+  slug      String
+  title     String
+  parentId  String?  @db.ObjectId
+  source    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([subject, slug])
+  @@index([subject, topic])
+  @@index([parentId])
+}
+
+model AssignmentQuestion {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  assignmentId      String   @db.ObjectId
+  conceptIds        String[] @db.ObjectId
+  type              String
+  prompt            String
+  options           String[]
+  correctAnswer     String?
+  acceptableAnswers String[]
+  points            Int      @default(1)
+  difficulty        String?
+  rubric            String?
+  explanation       String?
+  sourceType        String?
+  sourceId          String?  @db.ObjectId
+  order             Int      @default(0)
+  createdAt         DateTime @default(now())
+
+  @@index([assignmentId])
+}
+
+model LearningEvidence {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  conceptId      String   @db.ObjectId
+  source         String
+  sourceId       String?
+  questionId     String?
+  correct        Boolean?
+  score          Float?
+  difficulty     String?
+  weight         Float    @default(1)
+  observedAt     DateTime @default(now())
+  idempotencyKey String
+  metadata       Json?
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, conceptId, observedAt])
+  @@index([userId, source, observedAt])
+}
+
+model ConceptMastery {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String    @db.ObjectId
+  conceptId      String    @db.ObjectId
+  subject        String
+  topic          String
+  mastery        Float     @default(0)
+  confidence     Float     @default(0)
+  attempts       Int       @default(0)
+  correct        Int       @default(0)
+  incorrect      Int       @default(0)
+  recentAccuracy Float?
+  trend          String?
+  lastPracticed  DateTime?
+  lastPassed     DateTime?
+  lastFailed     DateTime?
+  components     Json?
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([userId, conceptId])
+  @@index([userId, subject])
+  @@index([userId, mastery])
+}
+
+type AssignmentQuestionResult {
+  questionId      String
+  conceptIds      String[]
+  correct         Boolean?
+  earnedPoints    Int
+  possiblePoints  Int
+  mistakeType     String?
+  feedback        String?
+  gradingMethod   String
+  studentAnswer   String?
 }

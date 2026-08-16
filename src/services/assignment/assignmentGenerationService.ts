@@ -83,7 +83,7 @@ Return valid JSON format:
         },
         { role: "user", content: prompt }
       ],
-      { responseFormat: "json", maxTokens: 50000 }
+      { responseFormat: "json", maxTokens: 2000, timeoutMs: 120000 }
     );
 
     const generated = JSON.parse(result.content) as GeneratedAssignment;
@@ -143,12 +143,15 @@ export const createAssignment = async (
       subtopicName: subtopicName || null,
       title: generated.title,
       description: generated.description,
-      instructions: generated.instructions,
+      instructions: Array.isArray(generated.instructions) ? generated.instructions.join("\n") : (generated.instructions || ""),
       submissionType: generated.submissionType || "text",
-      maxWords: Number(generated.maxWords),
+      maxWords: Number(generated.maxWords) || 500,
       dueDate,
       status: "pending",
       generatedUsing: "gpt-4o-mini",
+      createdAt: new Date(),
+      emailSentAt: new Date(),
+      idempotencyKey: `subtopic:${courseId}:${userId}:${subtopicName || "general"}`,
     } as any
   });
 

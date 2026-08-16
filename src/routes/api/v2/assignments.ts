@@ -8,6 +8,7 @@ import { Router, Request, Response } from "express";
 import {
   listAssignments,
   getAssignment,
+  getAssignmentQuestions,
   submitAssignment,
   getAssignmentResults
 } from "@/controllers/assignment-controller";
@@ -22,6 +23,9 @@ router.get("/", listAssignments as any);
 
 // Get single assignment
 router.get("/:id", getAssignment as any);
+
+// Get an assignment's questions (question-based assignments)
+router.get("/:id/questions", getAssignmentQuestions as any);
 
 // Submit assignment
 router.post("/:id/submit", submitAssignment as any);

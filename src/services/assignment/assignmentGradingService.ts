@@ -7,7 +7,8 @@
 import prisma from "@/config/db/prisma";
 import openAIService from "@/services/openai/openaiService";
 import costTracker from "@/services/openai/costTracker";
-import { sendGradedEmail } from "@/utils/assignmentEmailUtils";
+import { sendJerryGradedEmail } from "@/services/mastery/professorJerryComms";
+import { sendToDevices } from "@/services/expoNotificationService";
 import logger from "@/utils/chalkLogger";
 
 interface GradeAssignmentParams {
@@ -110,7 +111,7 @@ Return ONLY valid JSON with no additional text:
         },
         { role: "user", content: prompt }
       ],
-      { responseFormat: "json", maxTokens: 50000 }
+      { responseFormat: "json", maxTokens: 2000, timeoutMs: 120000 }
     );
 
     const gradingResult: GradingResult = JSON.parse(result.content);
@@ -134,7 +135,8 @@ Return ONLY valid JSON with no additional text:
         recommendedResources: gradingResult.recommendedResources,
         gradedUsing: result.model,
         gradingDuration: durationMs,
-        aiTokensUsed: Number(result.usage?.total_tokens ?? 0)
+        aiTokensUsed: Number(result.usage?.total_tokens ?? 0),
+        gradedAt: new Date()
       } as any
     });
 
@@ -146,6 +148,12 @@ Return ONLY valid JSON with no additional text:
         status: 'graded'
       }
     });
+
+    // Update the parent Assignment status too (so the app's list reflects completion)
+    await prisma.assignment.update({
+      where: { id: assignmentId },
+      data: { status: 'graded' }
+    }).catch(() => {/* non-critical */});
 
     // Track AI usage
     if (result.usage) {
@@ -166,18 +174,39 @@ Return ONLY valid JSON with no additional text:
     });
 
     if (user) {
-      await sendGradedEmail({
-        userEmail: user.email,
-        userName: user.name || user.email.split('@')[0],
-        assignmentTitle: assignment.title,
-        score: gradingResult.score,
-        resultsUrl: `${process.env.CLIENT_URL}/dashboard/assignments/${assignmentId}/results`,
-        strengths: gradingResult.strengths,
-        improvements: gradingResult.improvements,
-        detailedFeedback: gradingResult.detailedFeedback,
-        whereWentWrong: gradingResult.whereWentWrong,
-        correctAnswer: gradingResult.correctAnswer
-      });
+      // Professor Jerry email (replaces old "Peter" template)
+      try {
+        await sendJerryGradedEmail({
+          userEmail: user.email,
+          userName: user.name || user.email.split('@')[0],
+          assignmentTitle: assignment.title,
+          topic: assignment.courseName || assignment.courseSubject || 'this topic',
+          score: gradingResult.score,
+          correctCount: Math.round((gradingResult.score / 100) * 10),
+          totalCount: 10
+        });
+      } catch (emailErr) {
+        logger.error(`Failed to send Jerry graded email for ${assignmentId}:`, emailErr);
+      }
+
+      // Push notification with deep link
+      try {
+        const devices = await prisma.device.findMany({
+          where: { userId: assignment.userId, isActive: true },
+          select: { pushToken: true }
+        });
+        const tokens = devices.map((d: any) => d.pushToken).filter(Boolean);
+        if (tokens.length) {
+          await sendToDevices(
+            tokens,
+            'Professor Jerry',
+            `Your ${assignment.courseName || 'assignment'} is graded — you scored ${gradingResult.score}%.`,
+            { destination: `assignments/${assignmentId}` }
+          );
+        }
+      } catch (pushErr) {
+        logger.error(`Failed to send graded push for ${assignmentId}:`, pushErr);
+      }
     }
 
     logger.info(`Assignment ${assignmentId} graded successfully - Score: ${gradingResult.score}`);

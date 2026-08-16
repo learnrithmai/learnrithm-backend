@@ -19,6 +19,7 @@ import { runCourseGeneration } from "@/services/course/courseGenerationService";
 import logger from "@/utils/chalkLogger";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
+import { emitQuizEvidence } from "@/services/mastery/learningEventWiring";
 import { notifyQuizGenerated } from "@/services/oneSignalService";
 import {
   calculateQuizXPAward,
@@ -405,6 +406,14 @@ export const saveQuizResult = async (
     entityType: "quiz",
     metadata: { topic: body.topic, score: Number(txn.quizResult.score) },
   }).catch((error) => logger.warn('[QuizResult] activity event failed:', error));
+
+  // ── Professor Jerry: per-question LearningEvidence (fire-and-forget) ──
+  void emitQuizEvidence({
+    userId: user.id,
+    quizResultId: txn.quizResult.id,
+    topic: body.topic,
+    questions: Array.isArray(body.questions) ? body.questions : [],
+  }).catch(() => { /* substrate never blocks the quiz save */ });
 
   // Fire-and-forget: XP / level-up push (only on level-up or a big ≥100 XP haul)
   if (!txn.reward.skipped && (txn.reward.leveledUp || txn.reward.xpEarned >= 100)) {
