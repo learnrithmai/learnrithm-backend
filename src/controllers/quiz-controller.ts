@@ -18,6 +18,7 @@ import { sendEmail } from "@/utils/emailUtils";
 import { notifyQuizGenerated } from "@/services/oneSignalService";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
+import { emitQuizEvidence } from "@/services/mastery/learningEventWiring";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -438,6 +439,23 @@ export const submitSession = async (req: Request, res: Response) => {
   });
 
   recentSubmissions.set(dedupKey, now);
+
+  // ── Learner loop: shared-quiz submission feeds the same evidence ledger as
+  // solo quizzes (previously this path emitted nothing — Phase 44/49).
+  void emitQuizEvidence({
+    userId: user.id,
+    quizResultId: result.id,
+    topic: session.topic,
+    questions: Array.isArray(completedQuestions) ? completedQuestions : [],
+  }).catch((e) => console.warn("[quiz] evidence emission failed:", e));
+
+  void recordEvent({
+    userId: user.id,
+    eventType: ActivityEventType.QUIZ_COMPLETED,
+    entityId: result.id,
+    entityType: "quiz",
+    metadata: { topic: session.topic, score, shared: true },
+  }).catch((e) => console.warn("[quiz] activity event failed:", e));
 
   // Fire-and-forget teacher notification email
   sendEmail({

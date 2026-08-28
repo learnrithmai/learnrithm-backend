@@ -11,16 +11,30 @@ import logger from '@/utils/chalkLogger';
  */
 
 /**
+ * Course content comes in two shapes:
+ *  - legacy:  { sections: [{ title, subtopics: [...] }] }
+ *  - adaptive: { <mainTopic>: [{ title, subtopics: [...] }] } (keyed array)
+ * Normalize to the legacy sections shape so every handler works with both.
+ */
+const normalizeContentSections = (courseContent: any): any[] => {
+  if (!courseContent || typeof courseContent !== 'object') return [];
+  if (Array.isArray(courseContent.sections)) return courseContent.sections;
+  // adaptive shape: first array-of-modules value in the object
+  for (const value of Object.values(courseContent)) {
+    if (Array.isArray(value) && value.length > 0 && value[0]?.subtopics) return value;
+  }
+  return [];
+};
+
+/**
  * Parse course content and generate topics array
  */
 const computeTopicsFromContent = (courseId: string, courseContent: any) => {
-  if (!courseContent?.sections || !Array.isArray(courseContent.sections)) {
-    return [];
-  }
+  const sections = normalizeContentSections(courseContent);
 
   const topics: any[] = [];
 
-  courseContent.sections.forEach((module: any, moduleIndex: number) => {
+  sections.forEach((module: any, moduleIndex: number) => {
     if (!module.subtopics || !Array.isArray(module.subtopics)) {
       return;
     }
@@ -141,12 +155,13 @@ export const getTopicHandler = asyncWrapper(async (req: Request, res: Response) 
       return res.status(400).json({ success: false, message: 'Invalid course content' });
     }
 
-    // Get specific topic from sections
-    if (!courseContent?.sections || !courseContent.sections[moduleIndex]?.subtopics?.[lessonIndex]) {
+    // Get specific topic (supports both content shapes)
+    const sections = normalizeContentSections(courseContent);
+    if (!sections[moduleIndex]?.subtopics?.[lessonIndex]) {
       return res.status(404).json({ success: false, message: 'Topic not found' });
     }
 
-    const lesson = courseContent.sections[moduleIndex].subtopics[lessonIndex];
+    const lesson = sections[moduleIndex].subtopics[lessonIndex];
 
     const topic = {
       id: `lesson-${moduleIndex}-${lessonIndex}`,
@@ -221,12 +236,13 @@ export const completeTopicHandler = asyncWrapper(async (req: Request, res: Respo
       return res.status(400).json({ success: false, message: 'Invalid course content' });
     }
 
-    // Mark lesson as completed in sections
-    if (!courseContent?.sections?.[moduleIndex]?.subtopics?.[lessonIndex]) {
+    // Mark lesson as completed (supports both content shapes)
+    const sections = normalizeContentSections(courseContent);
+    if (!sections[moduleIndex]?.subtopics?.[lessonIndex]) {
       return res.status(404).json({ success: false, message: 'Topic not found' });
     }
 
-    courseContent.sections[moduleIndex].subtopics[lessonIndex].done = true;
+    sections[moduleIndex].subtopics[lessonIndex].done = true;
 
     // Update course content
     await prisma.course.update({
@@ -290,32 +306,43 @@ export const getNextTopicHandler = asyncWrapper(async (req: Request, res: Respon
       return res.status(400).json({ success: false, message: 'Invalid course content' });
     }
 
-    // Find next lesson
+    // Find next lesson (supports both content shapes)
+    const sections = normalizeContentSections(courseContent);
     let nextModuleIndex = moduleIndex;
     let nextLessonIndex = lessonIndex + 1;
 
     // Check if need to move to next module
-    if (!courseContent?.sections?.[nextModuleIndex]?.subtopics?.[nextLessonIndex]) {
+    if (!sections[nextModuleIndex]?.subtopics?.[nextLessonIndex]) {
       nextModuleIndex = moduleIndex + 1;
       nextLessonIndex = 0;
     }
 
+    // The quiz on "Next" checks understanding of the lesson JUST COMPLETED
+    // (moduleIndex/lessonIndex), not the upcoming one — quizzing a learner on
+    // content they haven't studied yet was the old (wrong) behaviour.
+    const currentLesson = sections[moduleIndex]?.subtopics?.[lessonIndex];
+    if (!currentLesson) {
+      return res.status(404).json({ success: false, message: 'Topic not found' });
+    }
+    const quizRequiredForCurrent = currentLesson.quizRequired !== false;
+
     // Check if there is a next topic
-    if (courseContent?.sections?.[nextModuleIndex]?.subtopics?.[nextLessonIndex]) {
-      const nextLesson = courseContent.sections[nextModuleIndex].subtopics[nextLessonIndex];
+    if (sections[nextModuleIndex]?.subtopics?.[nextLessonIndex]) {
+      const nextLesson = sections[nextModuleIndex].subtopics[nextLessonIndex];
       const nextTopicId = `lesson-${nextModuleIndex}-${nextLessonIndex}`;
 
-      // Check if quiz is required for this topic
-      const quizRequired = nextLesson.quizRequired !== false;
-
-      if (quizRequired) {
-        // Return quiz action - frontend will show quiz modal
+      if (quizRequiredForCurrent) {
+        // Return quiz action — quiz content is the CURRENT lesson's theory;
+        // nextTopicId/Title still point at the lesson to open after passing.
         return res.json({
           success: true,
           action: 'quiz',
           nextTopicId,
           nextTopicTitle: nextLesson.title || `Module ${nextModuleIndex + 1}, Lesson ${nextLessonIndex + 1}`,
           nextTopicContent: nextLesson.theory || '',
+          quizTopicId: topicId,
+          quizTopicTitle: currentLesson?.title || `Module ${moduleIndex + 1}, Lesson ${lessonIndex + 1}`,
+          quizTopicContent: currentLesson?.theory || '',
         });
       }
 
@@ -329,7 +356,22 @@ export const getNextTopicHandler = asyncWrapper(async (req: Request, res: Respon
       });
     }
 
-    // No more topics - course complete
+    // No NEXT lesson exists. The final lesson still deserves its checkpoint —
+    // return the quiz with no successor; the app completes the course after it.
+    if (quizRequiredForCurrent) {
+      return res.json({
+        success: true,
+        action: 'quiz',
+        nextTopicId: null,
+        nextTopicTitle: null,
+        nextTopicContent: '',
+        quizTopicId: topicId,
+        quizTopicTitle: currentLesson?.title || `Module ${moduleIndex + 1}, Lesson ${lessonIndex + 1}`,
+        quizTopicContent: currentLesson?.theory || '',
+      });
+    }
+
+    // No more topics and no quiz needed - course complete
     return res.json({
       success: true,
       action: 'complete',
@@ -371,8 +413,8 @@ export const getModulesHandler = asyncWrapper(async (req: Request, res: Response
       return res.status(400).json({ success: false, message: 'Invalid course content' });
     }
 
-    // Group by module from sections
-    const modules = (courseContent?.sections || []).map((module: any, index: number) => ({
+    // Group by module (supports both content shapes)
+    const modules = normalizeContentSections(courseContent).map((module: any, index: number) => ({
       index,
       title: module.title || `Module ${index + 1}`,
       lessonCount: module.subtopics?.length || 0

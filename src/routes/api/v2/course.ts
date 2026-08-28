@@ -50,6 +50,11 @@ import {
 import { createTopicsInBackground } from "@/controllers/courseTopicsController";
 import { getCourseTopicsHandler as getCourseTopics } from "@/controllers/topicControllerSimple";
 import { generateRoadmap } from "@/controllers/roadmapController";
+import {
+  buildRemediationHandler,
+  getCourseReportHandler,
+  getNextRecommendationHandler,
+} from "@/controllers/adaptive-course-controller";
 
 const router = Router();
 
@@ -67,6 +72,11 @@ router.post("/certificate/claim", frontendSessionAuth, asyncWrapper(claimCertifi
 router.get("/stats", frontendSessionAuth, asyncWrapper(getCourseStats));
 router.post("/feedback", frontendSessionAuth, asyncWrapper(submitFeedback));
 
+// ─── Adaptive / personalized (Professor Jerry course engine) ─────────────
+router.post("/adaptive/remediation", frontendSessionAuth, aiRateLimiter, buildRemediationHandler);
+router.get("/adaptive/next-recommendation", frontendSessionAuth, getNextRecommendationHandler);
+router.post("/adaptive/next-recommendation", frontendSessionAuth, getNextRecommendationHandler);
+
 // ─── Post-signup roadmap (auth + AI rate limit) ────────────────────
 // LIGHT AI topic-structure for the "your plan" hook. Per-user AI call, so it
 // sits behind frontendSessionAuth + aiRateLimiter like /ai/*.
@@ -74,6 +84,7 @@ router.post("/roadmap", frontendSessionAuth, aiRateLimiter, asyncWrapper(generat
 
 // ─── Single course operations (require auth) ─────────────────
 router.get("/:id", frontendSessionAuth, asyncWrapper(getCourse));
+router.get("/:id/report", frontendSessionAuth, getCourseReportHandler);
 router.put("/:id", frontendSessionAuth, asyncWrapper(updateCourse));
 router.delete("/:id", frontendSessionAuth, asyncWrapper(deleteCourse));
 router.post("/:id/progress", frontendSessionAuth, asyncWrapper(updateProgress));

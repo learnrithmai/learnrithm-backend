@@ -106,7 +106,9 @@ export async function runStreakAtRiskSweep(
         where: {
           archived: false,
           notificationsEnabled: true,
-          timezone: { not: null },
+          // Timezone optional: users without one fall back to the server's
+          // local timezone (localHour handles null) instead of never getting
+          // streak reminders at all.
           ...(deviceUserIds.length > 0
             ? { OR: [{ expoPushToken: { not: null } }, { id: { in: deviceUserIds } }] }
             : { expoPushToken: { not: null } }),

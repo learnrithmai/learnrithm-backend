@@ -133,12 +133,15 @@ function identifyFailedQuestions(
 
     if (!isCorrect) {
       failedQuestionIds.push(String(q.id || idx));
+      // QuizResultFailedConcepts (composite) requires non-null question/explanation —
+      // sanitize client input so a missing field can never 500 the whole save.
       failedConcepts.push({
-        id: q.id || idx,
-        question: q.question,
-        correctAnswer: q.correctAnswer,
-        userAnswer: q.userAnswer ?? q.selectedAnswer,
-        explanation: q.explanation,
+        id: q.id ?? idx,
+        question: typeof q.question === "string" && q.question ? q.question : `Question ${idx + 1}`,
+        correctAnswer: typeof q.correctAnswer === "string" ? q.correctAnswer : null,
+        userAnswer:
+          (typeof (q.userAnswer ?? q.selectedAnswer) === "string" ? (q.userAnswer ?? q.selectedAnswer) : null) as string | null,
+        explanation: typeof q.explanation === "string" && q.explanation ? q.explanation : "",
       });
     }
   });
@@ -205,6 +208,10 @@ export const saveQuizResult = async (
   });
   const timezone = userRow?.timezone ?? null;
 
+  // Timeout: this transaction writes QuizResult + QuizAnalysis + XP/streak
+  // rows across several collections; under load it can exceed Mongo's default
+  // 5s interactive-transaction window and 500 the whole quiz save. 30s keeps
+  // the atomicity guarantee without the spurious failures.
   const txn = await prisma.$transaction(async (tx) => {
     const result = await tx.quizResult.create({
       data: {
@@ -388,7 +395,7 @@ export const saveQuizResult = async (
       },
       streakAdvance,
     };
-  });
+  }, { timeout: 30_000, maxWait: 15_000 });
 
   recentSaves.set(dedupKey, now);
 

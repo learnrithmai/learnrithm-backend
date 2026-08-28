@@ -82,8 +82,10 @@ beforeEach(() => {
 // ─── runEngineTick ───────────────────────────────────────────────────────────
 
 describe('runEngineTick — candidate selection (Phase 17/40/44)', () => {
-  it('selects users with active device + notificationsEnabled + timezone + not archived', async () => {
-    // u1 qualifies. u2 has device but archived. u3 has device but no timezone.
+  it('selects users with active device + notificationsEnabled + not archived (timezone OPTIONAL — null users fall back to server-local)', async () => {
+    // u1 qualifies. u2 has device but archived. u3 has device but no timezone
+    // — u3 is NO LONGER excluded: timezoneless users fall back to the server's
+    // local timezone downstream instead of being silently dropped.
     // u4 has NO active device → never even reaches the user query.
     mp.device.findMany.mockResolvedValue([
       { userId: 'u1' },
@@ -103,11 +105,12 @@ describe('runEngineTick — candidate selection (Phase 17/40/44)', () => {
     expect(deviceCall.take).toBe(NOTIFICATION_CONFIG.schedulerBatchSize);
 
     // (b) user.findMany received the device-userids in `id.in` AND the engine-
-    // relevant filters (notificationsEnabled, timezone set, not archived).
+    // relevant filters (notificationsEnabled, not archived). Timezone is NOT
+    // required — the engine defaults null to UTC in buildNotificationContext.
     const userCall = mp.user.findMany.mock.calls[0][0];
     expect(userCall.where.id.in).toEqual(['u1', 'u2', 'u3']);
     expect(userCall.where.notificationsEnabled).toBe(true);
-    expect(userCall.where.timezone).toEqual({ not: null });
+    expect(userCall.where.timezone).toBeUndefined();
     expect(userCall.where.archived).toBe(false);
     expect(userCall.select).toEqual({ id: true });
     expect(userCall.take).toBe(NOTIFICATION_CONFIG.schedulerBatchSize);
