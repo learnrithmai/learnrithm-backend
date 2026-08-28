@@ -33,15 +33,20 @@ export interface DailyStats {
  * Process the cohort of users whose current local hour == TARGET_LOCAL_HOUR.
  * (Hourly tick + per-user-TZ filter spreads load and hits each user ~once/day;
  * the engine's idempotency is the safety net if a user is processed twice.)
+ *
+ * Users with NO stored timezone (the vast majority — the mobile client only
+ * started sending it recently) fall back to the server's local timezone so
+ * they still receive daily assignments instead of being silently skipped.
  */
 export async function runDailyAssignmentGenerationForCohort(now: Date = new Date()): Promise<DailyStats> {
   const users = await prisma.user.findMany({
-    where: { archived: { not: true }, timezone: { not: null } },
+    where: { archived: { not: true } },
     select: { id: true, timezone: true },
     take: DAILY_GENERATOR_CONFIG.MAX_USERS_PER_TICK * 5,
   });
+  const fallbackTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const cohort = users
-    .filter((u) => u.timezone && localHour(now, u.timezone!) === DAILY_GENERATOR_CONFIG.TARGET_LOCAL_HOUR)
+    .filter((u) => localHour(now, u.timezone || fallbackTz) === DAILY_GENERATOR_CONFIG.TARGET_LOCAL_HOUR)
     .slice(0, DAILY_GENERATOR_CONFIG.MAX_USERS_PER_TICK)
     .map((u) => u.id);
   return runForUsers(cohort);

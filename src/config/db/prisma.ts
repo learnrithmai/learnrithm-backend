@@ -167,12 +167,46 @@ function convertBigInts(value: any): any {
   return out;
 }
 
-// Create extended Prisma client with BigInt serialization
+// ─── Transient-failure retry ─────────────────────────────────────────────────
+// MongoDB Atlas occasionally drops a connection mid-flight ("server monitor
+// timeout", P2010 raw-query failures, pool acquire timeouts). These are
+// transient network blips — retrying after a short backoff recovers instead of
+// surfacing a raw 500 to the app. Only idempotent-safe: retries are capped and
+// write-path codes that could double-apply (P2002 etc.) are never retried.
+const TRANSIENT_RETRY_CODES = new Set(['P2010', 'P1001', 'P1002', 'P1008', 'P2024']);
+const TRANSIENT_RETRY_ATTEMPTS = 2;
+const TRANSIENT_RETRY_BASE_DELAY_MS = 300;
+
+function isTransientDbError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string };
+  if (e?.code && TRANSIENT_RETRY_CODES.has(e.code)) return true;
+  // Driver-level connection failures sometimes surface without a Prisma code
+  const msg = e?.message ?? '';
+  return /server monitor timeout|connection was interrupted|pool timed out/i.test(msg);
+}
+
+async function withTransientRetry<T>(op: () => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= TRANSIENT_RETRY_ATTEMPTS; attempt++) {
+    try {
+      return await op();
+    } catch (err) {
+      if (!isTransientDbError(err) || attempt === TRANSIENT_RETRY_ATTEMPTS) throw err;
+      lastErr = err;
+      const delay = TRANSIENT_RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+      log.warn(`🔌 Transient DB error (attempt ${attempt + 1}/${TRANSIENT_RETRY_ATTEMPTS + 1}), retrying in ${delay}ms: ${(err as Error).message?.slice(0, 120)}`);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  throw lastErr;
+}
+
+// Create extended Prisma client with BigInt serialization + transient retry
 const prisma = basePrisma.$extends({
   name: 'bigintSerialization',
   query: {
     $allOperations: ({ query, args }) => {
-      const result = query(args);
+      const result = withTransientRetry(() => query(args));
       return Promise.resolve(result).then((data) => convertBigInts(data));
     },
   },

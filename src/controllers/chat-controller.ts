@@ -17,6 +17,9 @@ import openaiService, { ChatMessage } from "../services/openai/openaiService";
 import costTracker from "../services/openai/costTracker";
 import logger from "../utils/chalkLogger";
 import { getUserId, getUserInfo } from "../utils/requestUtils";
+import { recordEvent } from "@/services/activityService";
+import { ActivityEventType } from "@/notifications/constants";
+import { emitAiTeacherSignal } from "@/services/mastery/learningEventWiring";
 
 // ---------------------------------------------------------------------------
 // Request/Response Types
@@ -157,6 +160,10 @@ export const chatCompletion = async (
       model: openaiService.getModel(),
       durationMs: Date.now() - startTime,
     });
+
+    // ── Learner loop: AI-teacher interaction signal (fire-and-forget) ──
+    void emitAiTeacherSignal({ userId, message: lastUserMsg.content, mode: mode || 'default' })
+      .catch((e) => logger.warn('ChatCompletion', `AI teacher signal failed: ${e instanceof Error ? e.message : String(e)}`));
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     logger.error("ChatCompletion", errorMsg);
@@ -286,6 +293,10 @@ export const streamChat = async (
       model: openaiService.getModel(),
       durationMs: Date.now() - startTime,
     });
+
+    // ── Learner loop: AI-teacher interaction signal (fire-and-forget) ──
+    void emitAiTeacherSignal({ userId, message: lastUserMsg.content, mode: mode || 'default' })
+      .catch((e) => logger.warn('ChatStream', `AI teacher signal failed: ${e instanceof Error ? e.message : String(e)}`));
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     logger.error("ChatStream", errorMsg);

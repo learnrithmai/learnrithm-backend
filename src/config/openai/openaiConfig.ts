@@ -12,6 +12,29 @@ const MODEL_TOKEN_LIMITS: Record<string, number> = {
   "o1": 32768,
 };
 
+/**
+ * MAX COMPLETION tokens per model — the cap the API enforces on
+ * `max_completion_tokens` (NOT the context window). Sending a value above
+ * this is an immediate 400 ("max_tokens is too large"), which is what broke
+ * /ai/generate-topics (50000 > gpt-4o-mini's 16384).
+ */
+export const COMPLETION_TOKEN_LIMITS: Record<string, number> = {
+  "gpt-4o": 16384,
+  "gpt-4o-mini": 16384,
+  "gpt-4-turbo": 4096,
+  "gpt-3.5-turbo": 4096,
+  "gpt-5-nano": 4096,
+  "o1-mini": 65536,
+  "o1": 32768,
+};
+
+export const getCompletionTokenLimit = (model: string): number => {
+  for (const [pattern, limit] of Object.entries(COMPLETION_TOKEN_LIMITS)) {
+    if (model.includes(pattern)) return limit;
+  }
+  return 4096; // conservative default for unknown models
+};
+
 const getModelMaxTokens = (model: string): number => {
   // Find matching model limit (supports partial model names)
   for (const [modelPattern, limit] of Object.entries(MODEL_TOKEN_LIMITS)) {

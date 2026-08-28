@@ -12,6 +12,7 @@ import costTracker from "../openai/costTracker";
 import jobManager from "../jobs/jobManager";
 import logger from "../../utils/chalkLogger";
 import youtubeService from "../youtube/youtubeService";
+import { runAdaptiveCourseGeneration } from "./adaptive/adaptiveCourseEngine";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -139,13 +140,25 @@ export async function runCourseGeneration(
   const hasUserSelections = selectedTopics && selectedTopics.length > 0;
   const totalTopics = hasUserSelections ? selectedTopics.length : Math.min(Math.max(topicCount, 2), 10);
 
-  // Total steps: validate (1) + generate chunks (N) + content generation (1) + merge (1) + complete (1)
-  const chunkCount = Math.ceil(totalTopics / CHUNK_SIZE);
-  const totalSteps = 1 + chunkCount + 1 + 1 + 1;
-
   logger.info("CourseGeneration", `Starting job ${jobId}: course="${course}", totalTopics=${totalTopics}, isDocumentBased=${isDocumentBased}, hasUserSelections=${hasUserSelections}`);
 
   try {
+    // ── Adaptive engine path (personalized). Falls back to the legacy
+    // chunk-parallel pipeline if it returns null (total failure). ──
+    const adaptiveResult = await runAdaptiveCourseGeneration(jobId, userId, {
+      course, subtopic, educationLevel, language, selectedLevel, topicCount,
+      documentContent, learningMaterials, country, school, curriculum, selectedTopics,
+    });
+    if (adaptiveResult) {
+      jobManager.completeJob(jobId, adaptiveResult);
+      return;
+    }
+    logger.warn("CourseGeneration", `Adaptive engine returned null for job ${jobId} — falling back to legacy pipeline`);
+
+    // Total steps: validate (1) + generate chunks (N) + content generation (1) + merge (1) + complete (1)
+    const chunkCount = Math.ceil(totalTopics / CHUNK_SIZE);
+    const totalSteps = 1 + chunkCount + 1 + 1 + 1;
+
     // ---- Step 1: Validate & Prepare ----
     jobManager.updateProgress(jobId, {
       step: 1,

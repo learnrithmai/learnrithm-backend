@@ -10,7 +10,7 @@ vi.mock('@/services/activityService', () => ({ recordEvent: vi.fn().mockResolved
 import { resolveOrCreateConcept } from '@/services/concept/conceptService';
 import { recordQuizEvidence, recordAggregateEvidence } from '@/services/mastery/learningEvidenceService';
 import { recordEvent } from '@/services/activityService';
-import { emitQuizEvidence, emitTopicCompletionEvidence, emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiring';
+import { emitQuizEvidence, emitTopicCompletionEvidence, emitSubtopicCompletedEvent, emitAiTeacherSignal } from '@/services/mastery/learningEventWiring';
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -31,14 +31,49 @@ describe('emitQuizEvidence', () => {
 });
 
 describe('emitTopicCompletionEvidence', () => {
-  it('records an aggregate row whose sourceId embeds dayKey (retakes distinct per day)', async () => {
+  it('records an aggregate row at SUBTOPIC concept granularity whose sourceId embeds dayKey', async () => {
     await emitTopicCompletionEvidence({ userId: 'u1', topic: 'Algebra', subtopic: 'Linear Equations', dayKey: '2026-08-13', accuracy: 80, totalQuestions: 5 });
-    expect(resolveOrCreateConcept).toHaveBeenCalledWith(expect.objectContaining({ source: 'course' }));
+    // Concept must resolve to the subtopic (fine-grained), scoped to the subject (topic)
+    expect(resolveOrCreateConcept).toHaveBeenCalledWith(expect.objectContaining({
+      subject: 'Algebra', topic: 'Linear Equations', title: 'Linear Equations', source: 'course',
+    }));
     expect(recordAggregateEvidence).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'u1', source: 'lesson', conceptId: 'c-topic',
       sourceId: 'lesson:Algebra:Linear Equations:2026-08-13',
       score: 0.8, weight: 5,
     }));
+  });
+});
+
+describe('emitAiTeacherSignal', () => {
+  it('classifies confusion messages and records an AI_TEACHER_USED event (no evidence row)', async () => {
+    await emitAiTeacherSignal({ userId: 'u1', message: 'I don\'t understand "Bayes Theorem"', mode: 'study' });
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'AI_TEACHER_USED',
+      metadata: expect.objectContaining({ signal: 'CONFUSION', concepts: ['Bayes Theorem'] }),
+    }));
+    expect(recordQuizEvidence).not.toHaveBeenCalled();
+    expect(recordAggregateEvidence).not.toHaveBeenCalled();
+  });
+
+  it('classifies example requests separately', async () => {
+    await emitAiTeacherSignal({ userId: 'u1', message: 'Can you show me another example please' });
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ signal: 'EXAMPLE_REQUEST' }),
+    }));
+  });
+
+  it('general questions are recorded as GENERAL_QUESTION, never guessed concepts', async () => {
+    await emitAiTeacherSignal({ userId: 'u1', message: 'What is the capital of France?' });
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ signal: 'GENERAL_QUESTION', concepts: [] }),
+    }));
+  });
+
+  it('no-ops for anonymous users and empty messages', async () => {
+    await emitAiTeacherSignal({ userId: 'anonymous', message: 'I don\'t understand' });
+    await emitAiTeacherSignal({ userId: 'u1', message: '   ' });
+    expect(recordEvent).not.toHaveBeenCalled();
   });
 });
 

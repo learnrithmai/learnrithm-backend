@@ -67,13 +67,15 @@ export async function runEngineTick(): Promise<void> {
     const deviceUserIds = deviceRows.map((d) => d.userId).filter(Boolean);
     if (deviceUserIds.length === 0) return;
 
-    // Filter to users who can actually receive notifications. `timezone` is
-    // required — context/quiet-hours/preferred-hour all depend on it.
+    // Filter to users who can actually receive notifications. Timezone is
+    // OPTIONAL — users without one (most of the existing base; the mobile
+    // client only began sending it recently) fall back to the server's local
+    // timezone downstream instead of being silently excluded from all
+    // notifications.
     const users = await prisma.user.findMany({
       where: {
         id: { in: deviceUserIds },
         notificationsEnabled: true,
-        timezone: { not: null },
         archived: false
       },
       select: { id: true },

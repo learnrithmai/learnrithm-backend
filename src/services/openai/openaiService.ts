@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { openaiConfig } from "../../config/openai/openaiConfig";
+import { openaiConfig, getCompletionTokenLimit } from "../../config/openai/openaiConfig";
 import logger from "../../utils/chalkLogger";
 import { ENV } from "../../validations/envSchema";
 import { monitoredAICall, trackTokenUsage, monitorAIStreaming } from "../../utils/aiServiceMonitoring";
@@ -249,13 +249,19 @@ class OpenAIService {
       responseFormat,
     } = options;
 
+    // Clamp to the model's COMPLETION cap — a value above it is an instant 400
+    // ("max_tokens is too large"). Callers asking for 50000 on gpt-4o-mini
+    // (max 16384) are silently reduced instead of failing the whole request.
+    const completionCap = getCompletionTokenLimit(model);
+    const safeMaxTokens = Math.min(maxTokens, completionCap);
+
     return monitoredAICall('openai', 'chat_completion', () =>
       this.retryWithBackoff(
         async () => {
           const params: OpenAI.ChatCompletionCreateParamsNonStreaming = {
             model,
             messages: messages as OpenAI.ChatCompletionMessageParam[],
-            max_completion_tokens: maxTokens,
+            max_completion_tokens: safeMaxTokens,
           };
 
           if (responseFormat === "json") {
@@ -364,11 +370,14 @@ class OpenAIService {
       maxTokens = openaiConfig.maxTokens,
     } = options;
 
+    // Same completion-cap clamp as chatCompletion (streaming path).
+    const safeMaxTokens = Math.min(maxTokens, getCompletionTokenLimit(model));
+
     try {
       const streamParams: any = {
         model,
         messages: messages as OpenAI.ChatCompletionMessageParam[],
-        max_completion_tokens: maxTokens,
+        max_completion_tokens: safeMaxTokens,
         stream: true,
       };
 
@@ -471,7 +480,8 @@ Generate exactly ${numberOfTopics} topics. Return JSON:
         },
         { role: "user", content: prompt },
       ],
-      { responseFormat: "json", maxTokens: 50000 },
+      // topic-plan JSON fits well under gpt-4o-mini's 16384 completion cap
+      { responseFormat: "json", maxTokens: 16000 },
     );
   }
 
@@ -512,7 +522,8 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
         },
         { role: "user", content: prompt },
       ],
-      { maxTokens: 50000 },
+      // 3-5 paragraphs of lesson prose — fits comfortably in 4000 tokens
+      { maxTokens: 4000 },
     );
   }
 
@@ -893,7 +904,8 @@ Write 3-5 comprehensive paragraphs explaining this topic in detail. Include key 
         },
         { role: "user", content: prompt },
       ],
-      { maxTokens: 50000 },
+      // 3-5 paragraphs of lesson prose — fits comfortably in 4000 tokens
+      { maxTokens: 4000 },
     );
   }
 

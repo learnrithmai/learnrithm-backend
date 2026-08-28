@@ -9,6 +9,9 @@ import openAIService from "@/services/openai/openaiService";
 import costTracker from "@/services/openai/costTracker";
 import { sendJerryGradedEmail } from "@/services/mastery/professorJerryComms";
 import { sendToDevices } from "@/services/expoNotificationService";
+import { recordAggregateEvidence } from "@/services/mastery/learningEvidenceService";
+import { applyEvidence } from "@/services/mastery/conceptMasteryService";
+import { resolveOrCreateConcept } from "@/services/concept/conceptService";
 import logger from "@/utils/chalkLogger";
 
 interface GradeAssignmentParams {
@@ -154,6 +157,35 @@ Return ONLY valid JSON with no additional text:
       where: { id: assignmentId },
       data: { status: 'graded' }
     }).catch(() => {/* non-critical */});
+
+    // ── Close the learner loop: essay grade → LearningEvidence (Phase 44/46).
+    // Adaptive question assignments already emit per-question evidence; this
+    // brings the AI-graded (essay/course) path onto the same learner model.
+    try {
+      const conceptIds: string[] = (assignment as any).conceptIds?.length
+        ? (assignment as any).conceptIds
+        : [(
+            await resolveOrCreateConcept({
+              subject: assignment.courseSubject || assignment.courseName || 'General',
+              topic: assignment.courseName || assignment.courseSubject || 'General',
+              source: 'assignment',
+            })
+          ).id];
+      for (const conceptId of conceptIds) {
+        await recordAggregateEvidence({
+          userId: assignment.userId,
+          source: 'assignment',
+          sourceId: `assignment-grade:${assignmentId}:${submissionId}`,
+          conceptId,
+          score: gradingResult.score / 100,
+          weight: 3, // essay grading is richer evidence than one MCQ
+          difficulty: assignment.courseDifficulty || undefined,
+        });
+        await applyEvidence({ userId: assignment.userId, conceptId });
+      }
+    } catch (loopErr) {
+      logger.warn(`Learner-loop evidence write failed for ${assignmentId} (non-critical): ${loopErr instanceof Error ? loopErr.message : String(loopErr)}`);
+    }
 
     // Track AI usage
     if (result.usage) {

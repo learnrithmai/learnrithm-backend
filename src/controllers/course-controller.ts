@@ -23,6 +23,8 @@ import { ActivityEventType } from "@/notifications/constants";
 import { createTopicsForCourse } from "@/services/course/topicCreationService";
 import { notifyCourseGenerated } from "@/services/oneSignalService";
 import { emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiring';
+import { generateCourseSummary } from '@/services/course/adaptive/courseSummaryService';
+import { extractLessonTitles } from '@/controllers/adaptive-course-controller';
 
 // ─── Zod Schemas ──────────────────────────────────────────
 
@@ -208,6 +210,45 @@ async function executeWithRetry<T>(fn: () => Promise<T>, maxRetries = 3, delay =
 
 // ─── Handlers ─────────────────────────────────────────────
 
+/**
+ * Merge client-sent metadata with the adaptive engine's plan info extracted
+ * from the generated content JSON (module emphases, per-lesson concepts and
+ * objectives). MongoDB's CourseMetadata is a STRICT composite type, so the
+ * plan is stored as JSON inside the existing `materials` string field — no
+ * schema change, no unknown-field rejection.
+ */
+function enrichCourseMetadata(clientMetadata: unknown, content: string, mainTopic: string): Record<string, unknown> {
+  const base = (typeof clientMetadata === 'object' && clientMetadata !== null ? clientMetadata : {}) as Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(content);
+    const topics: any[] = parsed?.[mainTopic] ?? parsed?.[mainTopic.toLowerCase()] ?? Object.values(parsed ?? {})[0];
+    if (!Array.isArray(topics)) return base;
+    const plan = {
+      modules: topics.map((t: any) => ({
+        title: t.title,
+        emphasis: t.emphasis ?? 'standard',
+        rationale: t.rationale ?? '',
+        concepts: t.concepts ?? [],
+        lessons: Array.isArray(t.subtopics)
+          ? t.subtopics.map((s: any) => ({
+              title: s.title,
+              objective: s.objective ?? '',
+              concepts: s.concepts ?? [],
+              youtubeReason: s.youtubeReason ?? '',
+            }))
+          : [],
+      })),
+      savedAt: new Date().toISOString(),
+    };
+    // `materials` is a legacy free-text field in the composite — repurposed as
+    // the adaptive-plan carrier. Never overwrite a non-plan value blindly.
+    const existing = typeof base.materials === 'string' ? base.materials : '';
+    return { ...base, materials: existing.startsWith('{"adaptive"') ? existing : JSON.stringify({ adaptivePlan: plan }) };
+  } catch {
+    return base;
+  }
+}
+
 /** GET /courses — list all courses for the authenticated user */
 export const listCourses = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
@@ -297,7 +338,7 @@ export const createCourse = async (req: Request, res: Response) => {
       courseIdentifier: data.courseIdentifier,
       videoId: data.videoId ?? null,
       description: data.description,
-      metadata: data.metadata,
+      metadata: enrichCourseMetadata(data.metadata, data.content, data.mainTopic),
       completed: false, // Required field - new courses start as incomplete
       progress: 0, // Required field - new courses start at 0% progress
       isFinalTopic: false, // Required field - new courses start as non-final topics; migration backfills ordering
@@ -628,6 +669,34 @@ const ensureCourseCompletionEvents = async (
 
   // 2. We no longer trigger a "whole course" assignment here
   // because assignments are now generated per-subtopic.
+
+  // 3. Evidence-based personalized course report (Phase 41-43) — fire-and-forget;
+  //    the GET /course/:id/report endpoint regenerates on demand if this fails.
+  void generateCourseSummary({
+    courseIdentifier: course.courseIdentifier ?? course.id,
+    userEmail: user.email,
+    userId: user.id,
+    courseGoal: (course.metadata as any)?.courseGoal ?? undefined,
+    lessonTitles: extractLessonTitles(course.content),
+  })
+    .then((report) =>
+      report
+        ? prisma.course.update({
+            where: { id },
+            data: { metadata: { ...(course.metadata as object), courseReport: report } as never },
+          })
+        : null
+    )
+    .catch((err) => logger.warn(`[Course] report generation failed for ${id}: ${err instanceof Error ? err.message : String(err)}`));
+
+  // 4. COURSE_COMPLETED learning event (engine personalization signal).
+  recordEvent({
+    userId: user.id,
+    eventType: ActivityEventType.COURSE_COMPLETED,
+    entityId: id,
+    entityType: "course",
+    metadata: { title: course.title, mainTopic: course.mainTopic },
+  }).catch((error) => logger.warn('[Course] COURSE_COMPLETED event failed:', error));
 
   return certificate;
 };
