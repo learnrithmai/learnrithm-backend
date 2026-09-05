@@ -82,6 +82,7 @@ export async function sendAppsFlyerRevenue(
 
     // Send to AppsFlyer Web S2S API v2.0
     const response = await fetch(`https://events.appsflyer.com/v2.0/s2s/inapps/app/web/${appId}`, {
+      signal: AbortSignal.timeout(30000),
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

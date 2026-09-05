@@ -10,6 +10,7 @@ import openaiService, { ChatMessage } from "../services/openai/openaiService";
 import costTracker from "../services/openai/costTracker";
 import logger from "../utils/chalkLogger";
 import { canGenerateQuizQuestions, incrementQuizQuestionCount } from "@/utils/usageUtils";
+import { dispatchSearchEvent } from "@/services/adTracking";
 
 // ---------------------------------------------------------------------------
 // Helper: extract userId from req.user (set by frontendSessionAuth)
@@ -206,6 +207,15 @@ export const generateTopics = async (
 
   const userId = getUserId(req);
   const startTime = Date.now();
+
+  // TikTok Search — topic submission is the product's search-equivalent action.
+  // Fire-and-forget; never blocks AI generation.
+  dispatchSearchEvent({
+    userId,
+    searchString: courseName,
+    userIp: req.metadata?.ip,
+    userAgent: req.metadata?.userAgent,
+  }).catch(() => { /* non-blocking by contract */ });
 
   const result = await openaiService.generateCourseTopics({
     courseName,

@@ -8,6 +8,7 @@ import { exchangeGoogleCodeForTokens, getGoogleUserInfo } from '@/services/googl
 import { getUserCountryFromRequest } from '@/utils/locationUtils';
 import { createOrUpdateContact } from '@/services/brevoService';
 import { convertKitService } from '@/services/convertkit.service';
+import { dispatchRegistrationEvent } from '@/services/adTracking';
 
 /**
  * Native Google Sign-In authentication
@@ -141,6 +142,14 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
         plan: 'free',
       },
     });
+
+    // Non-blocking ad conversion tracking (consistent with email signup)
+    dispatchRegistrationEvent({
+      userId: newUser.id,
+      userEmail: newUser.email,
+      userIp: req.metadata?.ip,
+      userAgent: req.metadata?.userAgent,
+    }).catch(err => log.warn('[Google native auth] Registration ad tracking failed:', err.message));
 
     log.info('✅ New user created:', { userId: newUser.id, email: newUser.email });
 
@@ -497,6 +506,13 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
       });
 
       user = newUser;
+      // Non-blocking ad conversion tracking (consistent with email signup)
+      dispatchRegistrationEvent({
+        userId: newUser.id,
+        userEmail: newUser.email,
+        userIp: req.metadata?.ip,
+        userAgent: req.metadata?.userAgent,
+      }).catch(err => log.warn('[Google OAuth] Registration ad tracking failed:', err.message));
       log.info('✅ New user created:', { userId: user.id, email: user.email });
 
       // Non-blocking email services - sync contact to Brevo and ConvertKit in background

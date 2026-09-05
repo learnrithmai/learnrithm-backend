@@ -8,6 +8,7 @@ import { toUserInterface } from "@/utils/userUtils";
 import { createOrUpdateContact } from "@/services/brevoService";
 import { convertKitService } from "@/services/convertkit.service";
 import { getUserCountryFromRequest } from "@/utils/locationUtils";
+import { dispatchRegistrationEvent } from "@/services/adTracking";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
 import appleSignin from "apple-signin-auth";
@@ -150,6 +151,14 @@ export const handleGoogleCallback = asyncWrapper(
             country: 'Unknown', // Will be updated in background
           } as any,
         });
+
+        // Non-blocking ad conversion tracking (consistent with email signup)
+        dispatchRegistrationEvent({
+          userId: newUser.id,
+          userEmail: newUser.email,
+          userIp: req.metadata?.ip,
+          userAgent: req.metadata?.userAgent,
+        }).catch(err => log.warn('[Google OAuth] Registration ad tracking failed:', err.message));
 
         // Non-blocking country detection - update user country in background
         getUserCountryFromRequest(req)
@@ -780,6 +789,14 @@ export const handleAppleCallback = asyncWrapper(
           appleId: newUser.appleId,
           creationTime: `${Date.now() - startTime}ms`
         });
+
+        // Non-blocking ad conversion tracking (consistent with email signup)
+        dispatchRegistrationEvent({
+          userId: newUser.id,
+          userEmail: newUser.email,
+          userIp: req.metadata?.ip,
+          userAgent: req.metadata?.userAgent,
+        }).catch(err => log.warn('[Apple auth] Registration ad tracking failed:', err.message));
 
         // OPTIMIZATION: Make email services non-blocking - don't await them
         // Fire and forget - this saves 1-4 seconds from auth response time

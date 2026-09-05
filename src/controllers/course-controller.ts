@@ -25,6 +25,7 @@ import { notifyCourseGenerated } from "@/services/oneSignalService";
 import { emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiring';
 import { generateCourseSummary } from '@/services/course/adaptive/courseSummaryService';
 import { extractLessonTitles } from '@/controllers/adaptive-course-controller';
+import { dispatchViewContentEvent } from "@/services/adTracking";
 
 // ─── Zod Schemas ──────────────────────────────────────────
 
@@ -408,6 +409,17 @@ export const getCourse = async (req: Request, res: Response) => {
   const course = await prisma.course.findUnique({ where: { id } });
   if (!course) return res.status(404).json({ success: false, message: "Course not found" });
   if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
+
+  // TikTok ViewContent — course opened (non-commerce: no value/currency).
+  dispatchViewContentEvent({
+    userId: user.id,
+    userEmail: user.email,
+    contentId: course.id,
+    contentName: course.title,
+    url: `${process.env.CLIENT_URL || "https://app.learnrithm.com"}/course/${course.id}`,
+    userIp: req.metadata?.ip,
+    userAgent: req.metadata?.userAgent,
+  }).catch(() => { /* non-blocking by contract */ });
 
   res.json({ success: true, course });
 };

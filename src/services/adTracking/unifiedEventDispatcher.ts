@@ -80,7 +80,7 @@ export async function dispatchPurchaseEvent(eventData: PurchaseEventData): Promi
     // TikTok Events API
     sendTikTokEvent({
       eventName: TIKTOK_EVENTS.COMPLETE_PAYMENT,
-      value: String(amount), // TikTok expects string
+      value: amount,
       currency,
       orderId,
       userEmail,
@@ -154,7 +154,7 @@ export async function dispatchRegistrationEvent(eventData: RegistrationEventData
     // TikTok Events API - CompleteRegistration event
     sendTikTokEvent({
       eventName: TIKTOK_EVENTS.COMPLETE_REGISTRATION,
-      value: '0',
+      value: 0,
       currency: 'USD',
       orderId,
       userEmail,
@@ -221,18 +221,6 @@ export async function dispatchDownloadEvent(eventData: RegistrationEventData): P
       appUserId: userId,
     }),
 
-    // TikTok Events API - Download event
-    sendTikTokEvent({
-      eventName: TIKTOK_EVENTS.DOWNLOAD,
-      value: '0',
-      currency: 'USD',
-      orderId,
-      userEmail,
-      userIp,
-      userAgent,
-      appUserId: userId,
-    }),
-
     // X Ads - Download event
     sendXEvent({
       eventName: X_EVENTS.DOWNLOAD,
@@ -247,7 +235,7 @@ export async function dispatchDownloadEvent(eventData: RegistrationEventData): P
   ]);
 
   // Log results for monitoring
-  const platforms = ['Meta', 'TikTok', 'X'];
+  const platforms = ['Meta', 'X'];
   results.forEach((result, index) => {
     const platform = platforms[index];
     if (result.status === 'fulfilled') {
@@ -258,4 +246,135 @@ export async function dispatchDownloadEvent(eventData: RegistrationEventData): P
   });
 
   console.log('[Ad Event Dispatcher] ✅ Download event dispatch complete');
+}
+
+// ---------------------------------------------------------------------------
+// TikTok-only mid-funnel dispatchers
+//
+// Deliberately TikTok-only: Meta and X reporting must not silently gain new
+// event traffic — that changes their optimization. Revisit deliberately.
+// ---------------------------------------------------------------------------
+
+interface MidFunnelEventData {
+  userId: string;
+  userEmail?: string;
+  userIp?: string;
+  userAgent?: string;
+}
+
+interface TrialEventData extends MidFunnelEventData {
+  amount: number;
+  currency: string;
+  orderId: string;
+}
+
+/** StartTrial — RC INITIAL_PURCHASE on a trial product (sent INSTEAD of CompletePayment). */
+export async function dispatchStartTrialEvent(d: TrialEventData): Promise<void> {
+  const results = await Promise.allSettled([
+    sendTikTokEvent({
+      eventName: TIKTOK_EVENTS.START_TRIAL,
+      value: d.amount,
+      currency: d.currency,
+      orderId: d.orderId,
+      userEmail: d.userEmail,
+      userIp: d.userIp,
+      userAgent: d.userAgent,
+      appUserId: d.userId,
+    }),
+  ]);
+  logTikTokOnlyResult(results, 'StartTrial');
+}
+
+/** InitiateCheckout — Polar/Paystack checkout session created. */
+export async function dispatchInitiateCheckoutEvent(d: TrialEventData): Promise<void> {
+  const results = await Promise.allSettled([
+    sendTikTokEvent({
+      eventName: TIKTOK_EVENTS.INITIATE_CHECKOUT,
+      value: d.amount,
+      currency: d.currency,
+      orderId: d.orderId,
+      userEmail: d.userEmail,
+      userIp: d.userIp,
+      userAgent: d.userAgent,
+      appUserId: d.userId,
+    }),
+  ]);
+  logTikTokOnlyResult(results, 'InitiateCheckout');
+}
+
+/** ViewContent — course opened. value/currency omitted (non-commerce). */
+export async function dispatchViewContentEvent(
+  d: MidFunnelEventData & { contentId: string; contentName?: string; url?: string },
+): Promise<void> {
+  const results = await Promise.allSettled([
+    sendTikTokEvent({
+      eventName: TIKTOK_EVENTS.VIEW_CONTENT,
+      eventId: `view_${d.contentId}_${d.userId}`,
+      contentId: d.contentId,
+      contentName: d.contentName,
+      url: d.url,
+      userEmail: d.userEmail,
+      userIp: d.userIp,
+      userAgent: d.userAgent,
+      appUserId: d.userId,
+    }),
+  ]);
+  logTikTokOnlyResult(results, 'ViewContent');
+}
+
+/** Search — topic submitted for AI course generation. */
+export async function dispatchSearchEvent(
+  d: MidFunnelEventData & { searchString: string },
+): Promise<void> {
+  const results = await Promise.allSettled([
+    sendTikTokEvent({
+      eventName: TIKTOK_EVENTS.SEARCH,
+      eventId: `search_${d.userId}_${Date.now()}`,
+      searchString: d.searchString,
+      userEmail: d.userEmail,
+      userIp: d.userIp,
+      userAgent: d.userAgent,
+      appUserId: d.userId,
+    }),
+  ]);
+  logTikTokOnlyResult(results, 'Search');
+}
+
+// AddToCart 24h per-user guard. Single-instance deployment (max_instances: 1)
+// makes an in-memory map sound; deterministic event_id dedups across restarts.
+const addToCartLastSent = new Map<string, number>();
+const ADD_TO_CART_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+/** AddToCart — paywall impression (purchase intent). Max once per user per 24h. */
+export async function dispatchAddToCartEvent(
+  d: MidFunnelEventData & { value?: number; currency?: string; productId?: string },
+): Promise<void> {
+  const last = addToCartLastSent.get(d.userId);
+  if (last && Date.now() - last < ADD_TO_CART_COOLDOWN_MS) return;
+  addToCartLastSent.set(d.userId, Date.now());
+
+  const day = new Date().toISOString().slice(0, 10);
+  const results = await Promise.allSettled([
+    sendTikTokEvent({
+      eventName: TIKTOK_EVENTS.ADD_TO_CART,
+      eventId: `paywall_${d.userId}_${day}`,
+      ...(d.value !== undefined ? { value: d.value, currency: d.currency || 'USD' } : {}),
+      ...(d.productId ? { contentId: d.productId, contentName: d.productId } : {}),
+      userEmail: d.userEmail,
+      userIp: d.userIp,
+      userAgent: d.userAgent,
+      appUserId: d.userId,
+    }),
+  ]);
+  logTikTokOnlyResult(results, 'AddToCart');
+}
+
+function logTikTokOnlyResult(results: PromiseSettledResult<unknown>[], label: string): void {
+  results.forEach((result) => {
+    if (result.status === 'fulfilled') {
+      console.log(`[Ad Event Dispatcher] ✅ TikTok ${label} success`);
+    } else {
+      console.error(`[Ad Event Dispatcher] ❌ TikTok ${label} failed:`, result.reason);
+    }
+  });
 }

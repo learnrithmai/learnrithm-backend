@@ -12,6 +12,7 @@ import { Request, Response } from "express";
 import { ENV } from "@/validations/envSchema";
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
+import { dispatchInitiateCheckoutEvent } from "@/services/adTracking";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -142,6 +143,17 @@ export const createPolarCheckout = async (
       `Created checkout session ${checkoutData.id} for user ${user.email}`
     );
 
+    // TikTok InitiateCheckout — non-blocking, TikTok-only by design
+    dispatchInitiateCheckoutEvent({
+      userId: user.id,
+      userEmail: user.email,
+      amount: 0, // Polar price unknown server-side; intent signal
+      currency: "USD",
+      orderId: checkoutData.id,
+      userIp: req.metadata?.ip,
+      userAgent: req.metadata?.userAgent,
+    }).catch(err => logger.error("PaymentController", `InitiateCheckout tracking failed: ${err}`));
+
     res.json({
       checkoutUrl: checkoutData.url,
       checkoutId: checkoutData.id,
@@ -228,6 +240,17 @@ export const createPaystackCheckout = async (
       "PaymentController",
       `Created Paystack checkout for user ${user.email}, plan: ${planType}`
     );
+
+    // TikTok InitiateCheckout — non-blocking, TikTok-only by design
+    dispatchInitiateCheckoutEvent({
+      userId: user.id,
+      userEmail: user.email,
+      amount: planConfig.amount / 100, // kobo → NGN major units
+      currency: "NGN",
+      orderId: data.data.reference,
+      userIp: req.metadata?.ip,
+      userAgent: req.metadata?.userAgent,
+    }).catch(err => logger.error("PaymentController", `InitiateCheckout tracking failed: ${err}`));
 
     res.json({
       authorization_url: data.data.authorization_url,
