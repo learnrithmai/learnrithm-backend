@@ -70,6 +70,7 @@ export async function sendAppsFlyerEngagementEvent(
         'Authorization': `Bearer ${apiToken}`,
       },
       body: JSON.stringify(afPayload),
+      signal: AbortSignal.timeout(30000),
     });
 
     // Handle both plain text and JSON responses

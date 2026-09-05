@@ -12,7 +12,7 @@ import * as Sentry from '@sentry/node';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
 import { isValidObjectId } from '@/utils/userUtils';
-import { dispatchPurchaseEvent } from '@/services/adTracking';
+import { dispatchPurchaseEvent, dispatchStartTrialEvent, dispatchAddToCartEvent } from '@/services/adTracking';
 import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import { sendAppsFlyerSubscription } from '@/services/adTracking/appsflyerService';
 import {
@@ -318,6 +318,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
 
   switch (type) {
     case 'INITIAL_PURCHASE':
+    case 'TRIAL_CONVERSION': // paid conversion after trial → fires CompletePayment
     case 'RENEWAL':
     case 'UNCANCELLATION':
     case 'SUBSCRIPTION_EXTENDED':
@@ -377,28 +378,46 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       const transactionId = (event as any).transaction_id;
       const orderId = transactionId || `${type}_${app_user_id}_${Date.now()}`;
 
-      // Dispatch to all ad platforms (Meta, TikTok, X)
-      // This runs asynchronously and won't block the webhook response
-      dispatchPurchaseEvent({
-        userId: user.id,
-        amount: purchaseAmount,
-        currency: currency,
-        orderId,
-        productName: product_id || 'Pro Subscription',
-        userEmail: user.email,
-        userPhone: user.phoneNumber || undefined,
-        // Note: IP and user agent not available in webhook context
-        // These will be undefined, which is acceptable for CAPI
-      }).catch(err => {
-        // Log errors but don't fail the webhook
-        log.error(`[RevenueCat Webhook] Ad tracking failed:`, err);
-      });
-
-      // Send AppsFlyer subscription event (server-to-server)
-      // Determine if this is a trial, subscription, or renewal
       const isTrial = product_id?.toLowerCase().includes('trial');
       const isRenewal = type === 'RENEWAL';
 
+      // Trial-vs-purchase logic for ad platforms:
+      // a trial INITIAL_PURCHASE reports price 0 — sending CompletePayment would
+      // log a $0 conversion AND double-fire the purchase intent. Send StartTrial
+      // (TikTok-only) instead; CompletePayment fires for paid/converting events.
+      const isTrialStart = type === 'INITIAL_PURCHASE' && isTrial && !isRenewal;
+
+      if (isTrialStart) {
+        dispatchStartTrialEvent({
+          userId: user.id,
+          amount: purchaseAmount,
+          currency: currency,
+          orderId,
+          userEmail: user.email,
+        }).catch(err => {
+          log.error(`[RevenueCat Webhook] StartTrial tracking failed:`, err);
+        });
+      } else {
+        // Dispatch to all ad platforms (Meta, TikTok, X)
+        // This runs asynchronously and won't block the webhook response
+        dispatchPurchaseEvent({
+          userId: user.id,
+          amount: purchaseAmount,
+          currency: currency,
+          orderId,
+          productName: product_id || 'Pro Subscription',
+          userEmail: user.email,
+          userPhone: user.phoneNumber || undefined,
+          // Note: IP and user agent not available in webhook context
+          // These will be undefined, which is acceptable for CAPI
+        }).catch(err => {
+          // Log errors but don't fail the webhook
+          log.error(`[RevenueCat Webhook] Ad tracking failed:`, err);
+        });
+      }
+
+      // Send AppsFlyer subscription event (server-to-server)
+      // Determine if this is a trial, subscription, or renewal
       sendAppsFlyerSubscription({
         userId: user.id,
         amount: purchaseAmount,
@@ -510,6 +529,16 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       await trackPaywallEvent(user.id, 'impression', {
         product_id: product_id,
         entitlement_ids: entitlement_ids
+      });
+      // TikTok AddToCart — paywall impression as purchase-intent signal.
+      // 24h per-user guard inside the dispatcher; value from product context.
+      // IP intentionally omitted: webhook origin is RevenueCat, not the user.
+      dispatchAddToCartEvent({
+        userId: user.id,
+        userEmail: user.email,
+        ...(product_id ? { value: extractPriceFromProductId(product_id), currency: 'USD', productId: product_id } : {}),
+      }).catch(err => {
+        log.error('[RevenueCat Webhook] AddToCart tracking failed:', err);
       });
       break;
     }

@@ -240,11 +240,12 @@ export const registerUser = asyncWrapper(
             });
 
           // Non-blocking ad conversion tracking for new user registration
+          // (attachMetadata middleware supplies ip/userAgent on every request)
           dispatchRegistrationEvent({
             userId: createdUser.id,
             userEmail: createdUser.email,
-            // Note: IP and user agent not available in this context
-            // These will be undefined, which is acceptable for CAPI
+            userIp: req.metadata?.ip,
+            userAgent: req.metadata?.userAgent,
           }).catch(error => {
             logger.warn('Ad tracking registration event failed:', {
               error: error instanceof Error ? error.message : String(error),

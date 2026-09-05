@@ -7,7 +7,7 @@
  * Documentation: https://developers.facebook.com/docs/marketing-api/conversions-api
  */
 
-import crypto from 'crypto';
+import { hashEmail, hashPhone, hashExternalId } from './pii';
 
 // Types
 interface MetaEventPayload {
@@ -27,17 +27,6 @@ interface MetaCapiResponse {
   success: boolean;
   eventId?: string;
   error?: string;
-}
-
-/**
- * Hash data for Meta CAPI (SHA-256, lowercase, trimmed)
- * Meta requires normalized PII for proper event matching
- */
-function hashData(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  return crypto.createHash('sha256')
-    .update(value.toLowerCase().trim())
-    .digest('hex');
 }
 
 /**
@@ -83,11 +72,11 @@ export async function sendMetaEvent(payload: MetaEventPayload): Promise<MetaCapi
           event_id: orderId, // CRITICAL for deduplication
           action_source: 'website', // Use 'website' for server-side tracking
           user_data: {
-            em: hashData(userEmail), // Hashed email
-            ph: hashData(userPhone), // Hashed phone
+            em: hashEmail(userEmail), // sha256(trim+lowercase)
+            ph: hashPhone(userPhone), // sha256(E.164-normalized) — Meta requires E.164 too
             client_ip_address: userIp,
             client_user_agent: userAgent,
-            extern_id: hashData(appUserId), // Hashed internal user ID
+            extern_id: hashExternalId(appUserId), // sha256(trim)
           },
           custom_data: {
             currency: currency || 'USD',

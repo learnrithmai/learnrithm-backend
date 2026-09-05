@@ -49,6 +49,61 @@ function toCurrencyString(amount: number): string {
 }
 
 /**
+ * RFC 3986 percent-encoding (what X's OAuth 1.0a signature spec requires —
+ * encodeURIComponent alone leaves !'()* unencoded)
+ */
+function rfc3986Encode(str: string): string {
+  return encodeURIComponent(str)
+    .replace(/!/g, '%21')
+    .replace(/'/g, '%27')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/\*/g, '%2A');
+}
+
+/**
+ * Build an OAuth 1.0a (HMAC-SHA1) Authorization header for the X Ads API.
+ * The Ads API rejects Bearer tokens on /measurement endpoints — requests
+ * must be signed with the app's consumer key/secret + user access token/secret
+ * (all from developer.x.com → Projects & Apps → Keys and tokens).
+ */
+function oauth1Header(method: string, url: string): string {
+  const consumerKey = process.env.X_ADS_CONSUMER_KEY!;
+  const consumerSecret = process.env.X_ADS_CONSUMER_SECRET!;
+  const accessToken = process.env.X_ADS_ACCESS_TOKEN!;
+  const accessTokenSecret = process.env.X_ADS_ACCESS_TOKEN_SECRET!;
+
+  const oauthParams: Record<string, string> = {
+    oauth_consumer_key: consumerKey,
+    oauth_nonce: crypto.randomBytes(16).toString('hex'),
+    oauth_signature_method: 'HMAC-SHA1',
+    oauth_timestamp: Math.floor(Date.now() / 1000).toString(),
+    oauth_token: accessToken,
+    oauth_version: '1.0',
+  };
+
+  // Signature base string: METHOD&encoded_url&encoded(sorted params).
+  // JSON bodies are not part of the signature (only form-encoded bodies are).
+  const paramString = Object.keys(oauthParams)
+    .sort()
+    .map(k => `${rfc3986Encode(k)}=${rfc3986Encode(oauthParams[k])}`)
+    .join('&');
+  const baseString = `${method}&${rfc3986Encode(url)}&${rfc3986Encode(paramString)}`;
+
+  const signingKey = `${rfc3986Encode(consumerSecret)}&${rfc3986Encode(accessTokenSecret)}`;
+  const signature = crypto
+    .createHmac('sha1', signingKey)
+    .update(baseString)
+    .digest('base64');
+
+  const headerParams: Record<string, string> = { ...oauthParams, oauth_signature: signature };
+  return 'OAuth ' + Object.keys(headerParams)
+    .sort()
+    .map(k => `${rfc3986Encode(k)}="${rfc3986Encode(headerParams[k])}"`)
+    .join(', ');
+}
+
+/**
  * Send event to X Ads Conversions API
  *
  * @param payload - Event data to send to X Ads
@@ -63,56 +118,61 @@ export async function sendXEvent(payload: XAdsEventPayload): Promise<XAdsRespons
       orderId,
       userEmail,
       userPhone,
-      userIp,
-      userAgent,
-      appUserId,
     } = payload;
 
-    // Validate required environment variables
-    const pixelId = process.env.X_PIXEL_ID;
-    const accessToken = process.env.X_ADS_ACCESS_TOKEN;
+    // Validate required environment variables (OAuth 1.0a needs all four)
+    const hasOAuth1 = ['X_ADS_CONSUMER_KEY', 'X_ADS_CONSUMER_SECRET', 'X_ADS_ACCESS_TOKEN', 'X_ADS_ACCESS_TOKEN_SECRET']
+      .every(k => process.env[k]);
 
-    if (!pixelId || !accessToken) {
-      console.warn('[X Ads CAPI] Missing credentials - skipping event send');
-      return { success: false, error: 'Missing X_PIXEL_ID or X_ADS_ACCESS_TOKEN' };
+    if (!hasOAuth1) {
+      console.warn('[X Ads CAPI] Missing OAuth 1.0a credentials - skipping event send');
+      return { success: false, error: 'Missing X_ADS_CONSUMER_KEY/SECRET or X_ADS_ACCESS_TOKEN/SECRET' };
     }
 
     // Map event names to specific X Ads Event IDs from dashboard
     const eventIdsMap: Record<string, string> = {
-      [X_EVENTS.PURCHASE]: process.env.X_PURCHASE_EVENT_ID || 'tw-omy0x-rcot5',
-      [X_EVENTS.COMPLETE_REGISTRATION]: process.env.X_REGISTRATION_EVENT_ID || 'tw-omy0x-rcot7',
-      [X_EVENTS.DOWNLOAD]: process.env.X_DOWNLOAD_EVENT_ID || X_EVENTS.DOWNLOAD,
+      [X_EVENTS.PURCHASE]: process.env.X_PURCHASE_EVENT_ID || 'tw-ot3py-ot3q5',
+      [X_EVENTS.COMPLETE_REGISTRATION]: process.env.X_REGISTRATION_EVENT_ID || 'tw-ot3py-ot3q1',
+      [X_EVENTS.DOWNLOAD]: process.env.X_DOWNLOAD_EVENT_ID || 'tw-ot3py-ot3q2',
       [X_EVENTS.CUSTOM]: process.env.X_CUSTOM_EVENT_ID || X_EVENTS.CUSTOM,
     };
 
     // Get the specific Event ID for this event type
-    const eventId = eventIdsMap[eventName] || eventName;
+    const fullEventId = eventIdsMap[eventName] || eventName;
 
-    // Detect OS type from user agent (fallback to IOS)
-    let osType = 'IOS';
-    if (userAgent) {
-      const ua = userAgent.toLowerCase();
-      if (ua.includes('android')) {
-        osType = 'ANDROID';
-      } else if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ios')) {
-        osType = 'IOS';
-      } else if (ua.includes('windows')) {
-        osType = 'WINDOWS';
-      } else if (ua.includes('mac')) {
-        osType = 'MACOS';
-      }
+    // Event IDs follow X's tw-{pixel_id}-{event_id} convention.
+    // The pixel in the endpoint URL must match the pixel the event belongs to,
+    // so derive it from the event ID rather than a single global X_PIXEL_ID
+    // (events from different pixels would otherwise 404/attribute to nothing).
+    let pixelId = process.env.X_PIXEL_ID;
+    const twMatch = /^tw-([a-z0-9]+)-([a-z0-9]+)$/i.exec(fullEventId);
+    if (twMatch) {
+      pixelId = twMatch[1]; // URL path needs the bare pixel ID, not the tw- prefix
     }
 
-    // Build Conversions API payload with proper structure per X Ads documentation
+    if (!pixelId) {
+      console.warn('[X Ads CAPI] Could not determine pixel ID - skipping event send');
+      return { success: false, error: 'Missing pixel ID' };
+    }
+
+    // Body carries only the event half of the ID
+    const eventId = twMatch ? twMatch[2] : fullEventId;
+
+    // Build Conversions API payload with proper structure per X Ads documentation.
+    // Identifiers: only include what we actually have — an undefined hashed_email
+    // entry could be rejected or hurt matching, and X requires ≥1 identifier.
+    const identifiers: Record<string, string>[] = [];
+    const hashedEmail = hashData(userEmail);
+    if (hashedEmail) identifiers.push({ hashed_email: hashedEmail });
+    const hashedPhone = hashData(userPhone);
+    if (hashedPhone) identifiers.push({ hashed_phone_number: hashedPhone });
+
     const capiPayload = {
       conversions: [
         {
           conversion_time: new Date().toISOString(),
-          event_id: eventId, // Use dashboard Event ID (e.g., tw-omy0x-rcot5)
-          identifiers: [
-            { hashed_email: hashData(userEmail) },
-            { hashed_phone_number: hashData(userPhone) }, // Use hashed_phone_number, not hashed_device_id
-          ],
+          event_id: eventId, // Event half of the dashboard ID (e.g., ot3q1)
+          identifiers,
           value: toCurrencyString(value), // X expects string value
           number_items: 1,
           conversion_id: orderId, // Our unique order ID for deduplication
@@ -122,7 +182,7 @@ export async function sendXEvent(payload: XAdsEventPayload): Promise<XAdsRespons
     };
 
     // Debug log the payload
-    console.log('[X Ads CAPI] Sending payload:', JSON.stringify(capiPayload, null, 2));
+    console.log('[X Ads CAPI] Sending to pixel', pixelId, 'payload:', JSON.stringify(capiPayload, null, 2));
 
     // Send to X Ads API with correct endpoint
     const url = `https://ads-api.x.com/12/measurement/conversions/${pixelId}`;
@@ -131,7 +191,8 @@ export async function sendXEvent(payload: XAdsEventPayload): Promise<XAdsRespons
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${accessToken}`,
+        // Ads API /measurement endpoints require OAuth 1.0a request signing
+        'Authorization': oauth1Header('POST', url),
       },
       body: JSON.stringify(capiPayload),
     });
