@@ -48,6 +48,9 @@ export async function generateLessonContent(args: {
   language: string;
   learnerContext: LearnerContext;
   alreadyTaught: TaughtRecord[];
+  /** Video IDs already assigned to sibling lessons — shared across the
+   *  engine's concurrent workers so one video doesn't win every lesson. */
+  assignedVideoIds?: Set<string>;
 }): Promise<GeneratedLessonContent> {
   const started = Date.now();
   const { system, user } = buildLessonPrompt({
@@ -107,7 +110,15 @@ export async function generateLessonContent(args: {
 
   // Video selection informed by lesson concepts/objective (Phase 25/26):
   // objective-aware query, scored candidates, explicit selection reason.
-  const video = await selectVideoForLesson(args.lesson, args.mainTopic, args.educationLevel);
+  const video = await selectVideoForLesson(
+    args.lesson,
+    args.mainTopic,
+    args.educationLevel,
+    args.assignedVideoIds,
+  );
+  if (video?.videoId && args.assignedVideoIds) {
+    args.assignedVideoIds.add(video.videoId);
+  }
 
   return {
     title: args.lesson.title,
@@ -179,6 +190,7 @@ export async function selectVideoForLesson(
   lesson: LessonPlan,
   mainTopic: string,
   educationLevel?: string,
+  excludeVideoIds: Set<string> = new Set(),
 ): Promise<SelectedVideo | null> {
   try {
     const query = buildVideoQuery(lesson, mainTopic, educationLevel);
@@ -187,9 +199,15 @@ export async function selectVideoForLesson(
     const ranked = result.videos
       .map((v) => ({ v, score: scoreVideoCandidate(v as VideoCandidate, lesson) }))
       .sort((a, b) => b.score - a.score);
-    const best = ranked[0];
+    // Per-course diversity: prefer the best video NOT already assigned to a
+    // sibling lesson (concurrent workers share the exclusion set). Fall back
+    // to the overall best when every candidate is taken — never leave a
+    // lesson video-less just for diversity's sake.
+    const fresh = ranked.filter((r) => !excludeVideoIds.has(r.v.videoId));
+    const pool = fresh.length > 0 ? fresh : ranked;
+    const best = pool[0];
     if (!best || best.score < (VIDEO_MIN_SCORE)) return null;
-    const runnerUp = ranked[1];
+    const runnerUp = pool[1];
     return {
       videoId: best.v.videoId,
       reason: runnerUp
