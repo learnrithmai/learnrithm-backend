@@ -308,6 +308,12 @@ async function generateLessonsBounded(
   let cursor = 0;
   let completed = 0;
 
+  // Shared across all concurrent workers: video IDs already picked for this
+  // course. Without it, sibling lessons whose searches surface the same top
+  // result all end up with one identical video (observed on data-structures
+  // courses where one broad intro outranks specific videos for every lesson).
+  const assignedVideoIds = new Set<string>();
+
   async function worker() {
     while (cursor < lessons.length) {
       const i = cursor++;
@@ -324,6 +330,7 @@ async function generateLessonsBounded(
         language: ctx.language,
         learnerContext: ctx.learnerContext,
         alreadyTaught,
+        assignedVideoIds,
       });
       results[i] = { moduleIndex: item.moduleIndex, lessonIndex: item.lessonIndex, content };
       completed++;
