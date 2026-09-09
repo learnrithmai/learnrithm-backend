@@ -740,6 +740,12 @@ async function generateContentForSubtopicsParallel(
   const generationTasks = [];
   const subtopicRefs: Array<{ topic: GeneratedTopic; subtopic: any }> = [];
 
+  // Per-course video diversity: video IDs already assigned to sibling
+  // subtopics. Passed to the YouTube search so the same video doesn't top
+  // every subtopic's results (common when subtopics are closely related —
+  // one broad intro video outranks specific ones for all of them).
+  const assignedVideoIds = new Set<string>();
+
   for (const topic of topics) {
     for (const subtopic of topic.subtopics) {
       generationTasks.push(async () => {
@@ -780,10 +786,12 @@ async function generateContentForSubtopicsParallel(
             const youtubeResult = await youtubeService.searchVideosForSubtopic(
               subtopic.title,
               mainTopic,
-              educationLevel
+              educationLevel,
+              [...assignedVideoIds]
             );
             if (youtubeResult.videos.length > 0) {
               subtopic.youtube = youtubeResult.videos[0].videoId;
+              assignedVideoIds.add(subtopic.youtube);
               logger.debug("CourseGeneration", `Found YouTube video for "${subtopic.title}": ${subtopic.youtube}`);
             } else {
               subtopic.youtube = "";

@@ -291,7 +291,52 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
     take: limit,
   });
 
-  res.json({ success: true, courses });
+  // Compute real lesson counts + completion from the Topic table.
+  // course.progress is stale (nothing in the lesson flow writes it), and the
+  // mobile dashboard used to derive a count from `content` — which this
+  // endpoint deliberately excludes — so every course showed "0 lessons, 0%".
+  // (Prisma can't _sum Booleans, so completed rows are counted via a second
+  // filtered groupBy.)
+  const courseIds = courses.map((c) => c.id);
+  const [totals, completions] = await Promise.all([
+    prisma.topic.groupBy({
+      by: ["courseId"],
+      where: { courseId: { in: courseIds } },
+      _count: { _all: true },
+    }),
+    prisma.topic.groupBy({
+      by: ["courseId"],
+      where: { courseId: { in: courseIds }, lessonCompleted: true },
+      _count: { _all: true },
+    }),
+  ]);
+  const statsByCourse = new Map<string, { total: number; done: number }>();
+  for (const t of totals) {
+    statsByCourse.set(t.courseId, { total: t._count._all, done: 0 });
+  }
+  for (const c of completions) {
+    const entry = statsByCourse.get(c.courseId);
+    if (entry) entry.done = c._count._all;
+  }
+
+  const coursesWithCounts = courses.map((course) => {
+    const stats = statsByCourse.get(course.id);
+    const totalLessons = stats?.total ?? 0;
+    const completedLessons = stats?.done ?? 0;
+    // Real progress: completed lessons / total. Falls back to the legacy
+    // stored progress when a course somehow has no Topic rows.
+    const computedProgress =
+      totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : course.progress;
+    return {
+      ...course,
+      totalLessons,
+      completedLessons,
+      progress: computedProgress,
+      completed: computedProgress >= 100,
+    };
+  });
+
+  res.json({ success: true, courses: coursesWithCounts });
 };
 
 /** POST /courses — create (or upsert) a course */
@@ -893,17 +938,41 @@ export const getSharedCourse = async (req: Request, res: Response) => {
   const course = await prisma.course.findFirst({ where: { publicId, isPublic: true } });
   if (!course) return res.status(404).json({ success: false, message: "Course not found or not public" });
 
-  // Get all related topics by courseIdentifier
-  let topics: Array<{ id: string; title: string; mainTopic: string | null; subtopic: string | null }> = [];
-  if (course.courseIdentifier) {
-    topics = await prisma.course.findMany({
+  // Compute lesson topics from the course content JSON (the mobile app's data
+  // model: one Course row whose content holds sections/subtopics). The legacy
+  // courseIdentifier-sibling lookup returned [] for these courses, and the
+  // share page requires topics[0]/currentTopic — its absence crashed the page
+  // into the error boundary.
+  const contentTopics: Array<{ id: string; title: string; theory: string; youtube: string | null }> = [];
+  try {
+    const parsed = JSON.parse(course.content || "{}");
+    const sections = Array.isArray(parsed?.sections) ? parsed.sections : [];
+    sections.forEach((section: any, moduleIndex: number) => {
+      (section?.subtopics || []).forEach((sub: any, lessonIndex: number) => {
+        contentTopics.push({
+          id: `lesson-${moduleIndex}-${lessonIndex}`,
+          title: sub?.title || `Lesson ${lessonIndex + 1}`,
+          theory: sub?.theory || "",
+          youtube: sub?.youtube || null,
+        });
+      });
+    });
+  } catch {
+    // Non-JSON/legacy content — fall through to legacy topic sources below.
+  }
+
+  // Legacy data model: sibling courses sharing a courseIdentifier (old web
+  // courses). Only used when the content JSON yielded no topics.
+  let legacyTopics: Array<{ id: string; title: string; mainTopic: string | null; subtopic: string | null }> = [];
+  if (contentTopics.length === 0 && course.courseIdentifier) {
+    legacyTopics = await prisma.course.findMany({
       where: { courseIdentifier: course.courseIdentifier, userEmail: course.userEmail },
       select: { id: true, title: true, mainTopic: true, subtopic: true },
       orderBy: { createdAt: "asc" },
     });
   }
 
-  // Determine current topic
+  // Determine current topic (topicId applies to both data models)
   let currentTopic = course;
   if (topicId) {
     const found = await prisma.course.findUnique({ where: { id: topicId } });
@@ -917,6 +986,26 @@ export const getSharedCourse = async (req: Request, res: Response) => {
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "https://learnrithm.com";
 
+  // Build the topics payload in the shape the share page expects:
+  // { content: theory } per topic — the page's getContent() renders it
+  // directly, and a JSON-string content is parsed client-side.
+  const topicsPayload =
+    contentTopics.length > 0
+      ? contentTopics.map((t) => ({
+          id: t.id,
+          title: t.title,
+          subtopic: t.title,
+          content: JSON.stringify({ theory: t.theory, videoId: t.youtube || undefined }),
+          isCurrent: t.id === topicId || (!topicId && t.id === contentTopics[0].id),
+        }))
+      : legacyTopics.map((t) => ({
+          id: t.id,
+          title: t.title,
+          mainTopic: t.mainTopic,
+          subtopic: t.subtopic,
+          isCurrent: t.id === currentTopic.id,
+        }));
+
   res.json({
     success: true,
     course: {
@@ -928,14 +1017,10 @@ export const getSharedCourse = async (req: Request, res: Response) => {
       contentType: currentTopic.contentType,
       difficulty: currentTopic.difficulty,
       videoId: currentTopic.videoId,
+      viewCount: currentTopic.viewCount || 0,
     },
-    topics: topics.map((t) => ({
-      id: t.id,
-      title: t.title,
-      mainTopic: t.mainTopic,
-      subtopic: t.subtopic,
-      isCurrent: t.id === currentTopic.id,
-    })),
+    currentTopic: topicsPayload.find((t) => t.isCurrent) || topicsPayload[0] || null,
+    topics: topicsPayload,
     shareUrl: `${appUrl}/course/share/${publicId}`,
     originalCourseName: course.originalCourseName || course.mainTopic,
   });
