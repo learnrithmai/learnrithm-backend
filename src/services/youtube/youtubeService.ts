@@ -102,13 +102,34 @@ export async function searchYouTubeVideos(
 export async function searchVideosForSubtopic(
   subtopicTitle: string,
   courseTitle: string,
-  educationLevel?: string
+  educationLevel?: string,
+  excludeVideoIds: string[] = []
 ): Promise<YouTubeSearchResult> {
-  // Build an optimized search query
+  // Build an optimized search query. The subtopic title is the specific
+  // intent — generic course titles like "math" add noise and push YouTube
+  // toward one broad intro video for every subtopic, so they're dropped.
   const educationLevelSuffix = educationLevel ? ` ${educationLevel}` : '';
-  const query = `${subtopicTitle} ${courseTitle}${educationLevelSuffix} explained tutorial`;
-  
-  return searchYouTubeVideos(query, 3);
+  const meaningfulCourseTitle =
+    courseTitle && courseTitle.trim().length >= 8 ? courseTitle.trim() : '';
+  const query = [
+    subtopicTitle,
+    meaningfulCourseTitle,
+    `${educationLevelSuffix} explained tutorial`.trim(),
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const result = await searchYouTubeVideos(query, 5);
+
+  // Per-course diversity: when the top result was already assigned to a
+  // sibling subtopic, prefer the best fresh video. One video CAN still be
+  // legitimately best for two subtopics — but not as the DEFAULT outcome.
+  const excluded = new Set(excludeVideoIds.filter(Boolean));
+  if (excluded.size === 0) return { videos: result.videos.slice(0, 3) };
+
+  const fresh = result.videos.filter((v) => !excluded.has(v.videoId));
+  const pool = fresh.length > 0 ? fresh : result.videos;
+  return { videos: pool.slice(0, 3), error: result.error };
 }
 
 /**
