@@ -972,12 +972,31 @@ export const getSharedCourse = async (req: Request, res: Response) => {
     });
   }
 
-  // Determine current topic (topicId applies to both data models)
+  // Determine current topic. topicId is EITHER a computed lesson id
+  // (`lesson-{moduleIndex}-{lessonIndex}` — what the mobile/web clients send
+  // for content-JSON courses) OR a legacy sibling Course id. Computed ids must
+  // NEVER hit prisma.findUnique: they're not ObjectIds and Prisma throws a
+  // KnownRequestError (500) on the malformed id. Select from the computed list
+  // instead; only legacy ids fall through to the DB lookup.
   let currentTopic = course;
   if (topicId) {
-    const found = await prisma.course.findUnique({ where: { id: topicId } });
-    if (found && found.courseIdentifier === course.courseIdentifier) {
-      currentTopic = found;
+    const computedMatch = topicId.match(/^lesson-(\d+)-(\d+)$/);
+    if (computedMatch) {
+      const computed = contentTopics[Number(computedMatch[1])] ?? contentTopics[Number(computedMatch[2])];
+      if (computed) {
+        // Reuse the course row as the base; the topics payload below marks
+        // this lesson as current via its id.
+        currentTopic = course;
+      }
+    } else {
+      try {
+        const found = await prisma.course.findUnique({ where: { id: topicId } });
+        if (found && found.courseIdentifier === course.courseIdentifier) {
+          currentTopic = found;
+        }
+      } catch {
+        // Malformed legacy id — fall through to the course itself rather than 500.
+      }
     }
   }
 
