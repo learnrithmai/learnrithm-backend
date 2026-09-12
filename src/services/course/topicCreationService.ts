@@ -41,8 +41,26 @@ export async function createTopicsForCourse(
     // Parse the course content JSON
     const content: CourseContent = JSON.parse(courseContent);
 
-    if (!content.sections || !Array.isArray(content.sections)) {
-      console.warn('[TopicCreation] No sections found in course content');
+    // Normalize every content shape the apps save to a sections array:
+    //   { sections: [...] }          — the mobile app's save shape
+    //   [ { title, subtopics } ]     — bare array (web app save shape)
+    //   { [mainTopic]: [ {...} ] }   — mainTopic-keyed map (legacy web)
+    // Previously only `sections` was recognized, so web-created courses
+    // silently got zero Topic rows — which zeroed the mobile course-detail
+    // page (topics/quizzes counts, progress bar) since it reads the Topic
+    // table exclusively.
+    let sections: Array<{ title?: string; subtopics?: any[] }> | null = null;
+    if (Array.isArray((content as any)?.sections)) {
+      sections = (content as any).sections;
+    } else if (Array.isArray(content)) {
+      sections = content as any;
+    } else if (content && typeof content === "object") {
+      const firstArray = Object.values(content).find((v) => Array.isArray(v));
+      if (firstArray) sections = firstArray as any;
+    }
+
+    if (!sections) {
+      console.warn("[TopicCreation] No sections found in course content");
       return { count: 0, topics: [] };
     }
 
@@ -50,12 +68,12 @@ export async function createTopicsForCourse(
     let globalOrder = 0;
 
     // Iterate through sections (modules) and subtopics (lessons)
-    content.sections.forEach((section, moduleIndex) => {
+    sections.forEach((section: any, moduleIndex: number) => {
       if (!section.subtopics || !Array.isArray(section.subtopics)) {
         return;
       }
 
-      section.subtopics.forEach((subtopic, lessonIndex) => {
+      (section.subtopics as any[]).forEach((subtopic: any, lessonIndex: number) => {
         topicsToCreate.push({
           courseId,
           title: subtopic.title || `Lesson ${lessonIndex + 1}`,

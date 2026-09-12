@@ -11,14 +11,21 @@ import logger from '@/utils/chalkLogger';
  */
 
 /**
- * Course content comes in two shapes:
+ * Course content comes in three shapes:
  *  - legacy:  { sections: [{ title, subtopics: [...] }] }
  *  - adaptive: { <mainTopic>: [{ title, subtopics: [...] }] } (keyed array)
- * Normalize to the legacy sections shape so every handler works with both.
+ *  - bare array: [{ title, subtopics: [...] }] (web app save shape)
+ * Normalize to the legacy sections shape so every handler works with all.
  */
 const normalizeContentSections = (courseContent: any): any[] => {
   if (!courseContent || typeof courseContent !== 'object') return [];
   if (Array.isArray(courseContent.sections)) return courseContent.sections;
+  // bare array of modules (web save shape)
+  if (Array.isArray(courseContent)) {
+    return courseContent.length > 0 && courseContent[0]?.subtopics
+      ? courseContent
+      : [];
+  }
   // adaptive shape: first array-of-modules value in the object
   for (const value of Object.values(courseContent)) {
     if (Array.isArray(value) && value.length > 0 && value[0]?.subtopics) return value;
