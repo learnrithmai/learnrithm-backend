@@ -93,10 +93,13 @@ export const getCourseTopics = async (req: Request, res: Response) => {
     if (!topics || topics.length === 0) {
       logger.info(`[CourseTopics] No topics found for course ${course.id} (${identifier})`);
 
-      // Check if we should try to regenerate topics
-      const shouldRetry = course.metadata?.topicsGenerationFailed || !course.content;
-
-      if (shouldRetry && course.content) {
+      // Regenerate topics from content whenever they're missing — not just
+      // when a creation-time failure flag was set. The flag was never written
+      // for the common case (content in a shape the extractor didn't
+      // recognize → 0 topics → warn only), so most existing courses 404'd
+      // here forever. With the shape-agnostic extractor this now heals any
+      // legacy course on first open.
+      if (course.content) {
         logger.info(`[CourseTopics] Attempting to regenerate topics for course ${course.id} from content`);
 
         try {

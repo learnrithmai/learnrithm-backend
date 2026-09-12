@@ -688,6 +688,80 @@ export const completeSubtopic = async (req: Request, res: Response) => {
     }
   }
 
+    // Keep the Topic row in sync so the mobile course-detail progress (which
+    // reads Topic.lessonCompleted) reflects completions made from any app.
+    // Best-effort, non-blocking: the SubtopicCompletion row above is the
+    // source of truth.
+    void prisma.topic
+      .findMany({
+        where: { courseId: id },
+        select: { id: true, title: true },
+      })
+      .then((rows) => {
+        const match = rows.find(
+          (t) =>
+            (t.title || "").trim().toLowerCase() ===
+            (subtopic || "").trim().toLowerCase()
+        );
+        if (match) {
+          return prisma.topic.update({
+            where: { id: match.id },
+            data: { lessonCompleted: true },
+          });
+        }
+        return undefined;
+      })
+      .catch((err) =>
+        logger.warn("[Course] Failed to sync Topic.lessonCompleted:", err.message)
+      );
+
+    // Also flip the lesson's `done` flag inside course.content — the flag the
+    // content-derived topics pipeline (topicControllerSimple) reads for the
+    // mobile course-detail progress bar. Without this, completions recorded
+    // from one app never move the other app's progress. Best-effort.
+    void (async () => {
+      try {
+        const fresh = await prisma.course.findUnique({
+          where: { id },
+          select: { content: true },
+        });
+        if (!fresh?.content) return;
+        const content = JSON.parse(fresh.content);
+        const sections = Array.isArray(content)
+          ? content
+          : Array.isArray(content?.sections)
+            ? content.sections
+            : Object.values(content || {}).find(
+                (v: unknown) => Array.isArray(v)
+              );
+        if (!Array.isArray(sections)) return;
+        let changed = false;
+        for (const section of sections as any[]) {
+          for (const lesson of section?.subtopics || []) {
+            if (
+              (lesson?.title || "").trim().toLowerCase() ===
+                (subtopic || "").trim().toLowerCase() &&
+              !lesson.done
+            ) {
+              lesson.done = true;
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          await prisma.course.update({
+            where: { id },
+            data: { content: JSON.stringify(content) },
+          });
+        }
+      } catch (err) {
+        logger.warn(
+          "[Course] Failed to sync content done flag:",
+          (err as Error).message
+        );
+      }
+    })();
+
     // ── Professor Jerry: subtopic completion = engagement signal (not an assessment) ──
     void emitSubtopicCompletedEvent({
       userId: user.id,
