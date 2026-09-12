@@ -146,7 +146,9 @@ export function extractLessonTitles(content: string | null | undefined): string[
   if (!content) return [];
   try {
     const parsed = JSON.parse(content);
-    const collections: any[] = Object.values(parsed ?? {});
+    // Web app saves a BARE ARRAY of topics; mobile saves {mainTopic: [...]} or
+    // {sections: [...]}. Treat the array shape as a single topic collection.
+    const collections: any[] = Array.isArray(parsed) ? [parsed] : Object.values(parsed ?? {});
     const titles: string[] = [];
     for (const col of collections) {
       if (!Array.isArray(col)) continue;

@@ -67,6 +67,35 @@ export const registerUserSchema = {
     privacyPolicy: z.boolean().refine(val => val === true, {
       message: "You must agree to the Privacy Policy",
     }),
+  })
+  /**
+   * Password policy for email/password (method="normal") registrations only.
+   * OAuth/social methods (google, apple, …) are passwordless — password stays
+   * optional for them, mirroring the controller's own method check.
+   * Rule: required, min 8 chars, at least one letter AND one number.
+   */
+  .superRefine((data, ctx) => {
+    if (data.method !== "normal") return;
+
+    if (!data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["password"],
+        message: "Password is required for email/password registration",
+      });
+      return;
+    }
+
+    const hasLetter = /[A-Za-z]/.test(data.password);
+    const hasNumber = /\d/.test(data.password);
+    if (data.password.length < 8 || !hasLetter || !hasNumber) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["password"],
+        message:
+          "Password must be at least 8 characters and contain both letters and numbers",
+      });
+    }
   }),
 };
 
