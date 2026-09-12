@@ -222,7 +222,12 @@ function enrichCourseMetadata(clientMetadata: unknown, content: string, mainTopi
   const base = (typeof clientMetadata === 'object' && clientMetadata !== null ? clientMetadata : {}) as Record<string, unknown>;
   try {
     const parsed = JSON.parse(content);
-    const topics: any[] = parsed?.[mainTopic] ?? parsed?.[mainTopic.toLowerCase()] ?? Object.values(parsed ?? {})[0];
+    // The web app saves content as a BARE ARRAY of topics, the mobile app as
+    // {mainTopic: [...]} / {sections: [...]} — tolerate both so web courses
+    // persist the adaptivePlan the engine produced.
+    const topics: any[] = Array.isArray(parsed)
+      ? parsed
+      : parsed?.[mainTopic] ?? parsed?.[mainTopic.toLowerCase()] ?? Object.values(parsed ?? {})[0];
     if (!Array.isArray(topics)) return base;
     const plan = {
       modules: topics.map((t: any) => ({
