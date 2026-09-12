@@ -290,20 +290,25 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
       updatedAt: true,
       contentType: true,
       difficulty: true,
+      selectedSubtopics: true,
       // Exclude heavy content and metadata fields
     },
     orderBy: { createdAt: "desc" }, // Fixed: Show newest created courses first
     take: limit,
   });
 
-  // Compute real lesson counts + completion from the Topic table.
-  // course.progress is stale (nothing in the lesson flow writes it), and the
-  // mobile dashboard used to derive a count from `content` — which this
-  // endpoint deliberately excludes — so every course showed "0 lessons, 0%".
-  // (Prisma can't _sum Booleans, so completed rows are counted via a second
-  // filtered groupBy.)
+  // Compute real lesson counts + completion. The Topic table turned out to be
+  // a dead pathway (nothing in either app's course-creation flow writes it —
+  // 33 rows across 539 courses, none ever completed), so it can only serve as
+  // a fallback. The REAL write path is: lessons = the selectedSubtopics the
+  // course was created with, completions = SubtopicCompletion rows written by
+  // POST /:id/subtopic/complete (both apps), progress = completions/selected —
+  // the exact formula completeSubtopic itself uses to store course.progress.
+  // course.progress is kept only as the last-resort fallback (it's only
+  // recalculated on completion events, so it goes stale when lessons are
+  // un-completed or the selection changes).
   const courseIds = courses.map((c) => c.id);
-  const [totals, completions] = await Promise.all([
+  const [topicTotals, topicCompletions, subCompletions] = await Promise.all([
     prisma.topic.groupBy({
       by: ["courseId"],
       where: { courseId: { in: courseIds } },
@@ -314,24 +319,54 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
       where: { courseId: { in: courseIds }, lessonCompleted: true },
       _count: { _all: true },
     }),
+    prisma.subtopicCompletion.groupBy({
+      by: ["courseId"],
+      where: {
+        courseId: { in: courseIds },
+        userEmail: user.email,
+        completed: true,
+      },
+      _count: { _all: true },
+    }),
   ]);
-  const statsByCourse = new Map<string, { total: number; done: number }>();
-  for (const t of totals) {
-    statsByCourse.set(t.courseId, { total: t._count._all, done: 0 });
+  const topicStats = new Map<string, { total: number; done: number }>();
+  for (const t of topicTotals) {
+    topicStats.set(t.courseId, { total: t._count._all, done: 0 });
   }
-  for (const c of completions) {
-    const entry = statsByCourse.get(c.courseId);
+  for (const c of topicCompletions) {
+    const entry = topicStats.get(c.courseId);
     if (entry) entry.done = c._count._all;
+  }
+  const subCompByCourse = new Map<string, number>();
+  for (const s of subCompletions) {
+    subCompByCourse.set(s.courseId, s._count._all);
   }
 
   const coursesWithCounts = courses.map((course) => {
-    const stats = statsByCourse.get(course.id);
-    const totalLessons = stats?.total ?? 0;
-    const completedLessons = stats?.done ?? 0;
-    // Real progress: completed lessons / total. Falls back to the legacy
-    // stored progress when a course somehow has no Topic rows.
+    const topics = topicStats.get(course.id);
+    const selectedCount = course.selectedSubtopics
+      ? course.selectedSubtopics.split(",").filter(Boolean).length
+      : 0;
+
+    let totalLessons: number;
+    let completedLessons: number;
+    if (topics && topics.total > 0) {
+      // Course carries Topic rows (legacy pilot data) — trust them.
+      totalLessons = topics.total;
+      completedLessons = topics.done;
+    } else if (selectedCount > 0) {
+      // Standard path: the selected subtopics are the lessons.
+      totalLessons = selectedCount;
+      completedLessons = subCompByCourse.get(course.id) ?? 0;
+    } else {
+      totalLessons = 0;
+      completedLessons = 0;
+    }
+
     const computedProgress =
-      totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : course.progress;
+      totalLessons > 0
+        ? Math.min(Math.round((completedLessons / totalLessons) * 100), 100)
+        : course.progress;
     return {
       ...course,
       totalLessons,
