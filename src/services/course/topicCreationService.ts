@@ -27,6 +27,12 @@ export interface TopicData {
   image?: string;
   order: number;
   lessonCompleted: boolean;
+  /** Required by the Topic model (no schema defaults). */
+  createdAt: Date;
+  updatedAt: Date;
+  quizGenerated: boolean;
+  quizRequired: boolean;
+  quizStatus: string;
 }
 
 /**
@@ -84,6 +90,14 @@ export async function createTopicsForCourse(
           image: subtopic.image || '',
           order: globalOrder++,
           lessonCompleted: subtopic.done || false,
+          // Required by the Topic model with NO defaults — createMany was
+          // failing validation on every course creation ("createdAt is
+          // missing", then it would have hit the rest).
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          quizGenerated: false,
+          quizRequired: false,
+          quizStatus: '',
         });
       });
     });

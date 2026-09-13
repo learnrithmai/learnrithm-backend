@@ -29,6 +29,7 @@ const scenarios: { name: string; vars: TemplateVars }[] = [
 const EXPECTED: Record<string, { type: NotificationType; reason: NotificationReason; priority: number }> = {
   'streak.at_risk': { type: NotificationType.STREAK_AT_RISK, reason: NotificationReason.STREAK_AT_RISK, priority: 8 },
   'streak.extended': { type: NotificationType.STREAK_EXTENDED, reason: NotificationReason.STREAK_EXTENDED, priority: 3 },
+  'streak.broken': { type: NotificationType.STREAK_BROKEN, reason: NotificationReason.STREAK_BROKEN, priority: 8 },
   'streak.milestone': { type: NotificationType.STREAK_MILESTONE, reason: NotificationReason.STREAK_MILESTONE, priority: 7 },
 };
 

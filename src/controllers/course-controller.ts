@@ -27,6 +27,19 @@ import { generateCourseSummary } from '@/services/course/adaptive/courseSummaryS
 import { extractLessonTitles } from '@/controllers/adaptive-course-controller';
 import { dispatchViewContentEvent } from "@/services/adTracking";
 
+
+/**
+ * Stored course.metadata docs can carry keys that predate the current
+ * Prisma CourseMetadata composite (e.g. `contentPreGenerated`, written by
+ * an older pregenerator). Spreading the stored doc back into an update
+ * then fails validation ("Unknown argument"). Strip the known strays.
+ */
+export function stripStrayMetadataKeys<T extends Record<string, unknown>>(metadata: T): T {
+  const { contentPreGenerated, ...rest } = metadata as Record<string, unknown>;
+  void contentPreGenerated;
+  return rest as T;
+}
+
 // ─── Zod Schemas ──────────────────────────────────────────
 
 const CreateCourseSchema = z.object({
@@ -454,7 +467,7 @@ export const createCourse = async (req: Request, res: Response) => {
           where: { id: course.id },
           data: {
             metadata: {
-              ...course.metadata,
+              ...stripStrayMetadataKeys(course.metadata as Record<string, unknown>),
               topicsGenerationFailed: true,
               topicsGenerationError: error instanceof Error ? error.message : String(error),
             } as any,

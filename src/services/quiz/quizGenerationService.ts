@@ -7,6 +7,7 @@ import {
   extractCourseId
 } from '@/utils/virtualTopicId';
 import { updateTopicProgressNew } from '@/services/course/topicProgressService';
+import { attachExplanationVideos } from '@/services/quiz/quizExplanationVideos';
 
 export interface QuizRequest {
   quizType: 'topic' | 'comprehensive';
@@ -33,6 +34,9 @@ export interface QuizQuestion {
   options: string[];
   correctAnswer: string;
   explanation: string;
+  /** YouTube video id — the client plays it under the question on a wrong
+   *  answer (attached best-effort at generation time). */
+  explanationVideo?: string;
 }
 
 export interface Topic {
@@ -90,6 +94,8 @@ export async function generateTopicQuiz(topic: Topic): Promise<QuizResult> {
     topic.content || topic.title,
     5 // 5 questions per topic
   );
+  // YouTube explanation video per question (played on wrong answers).
+  await attachExplanationVideos(questions, { topic: topic.title });
 
   return {
     success: true,
@@ -117,6 +123,7 @@ export async function generateComprehensiveQuiz(topics: Topic[]): Promise<QuizRe
       topic.content || topic.title,
       5
     );
+    await attachExplanationVideos(topicQuestions, { topic: topic.title });
     allQuestions = [...allQuestions, ...topicQuestions];
   }
 

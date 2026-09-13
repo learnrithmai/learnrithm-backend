@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { stripStrayMetadataKeys } from './course-controller';
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
 import { createTopicsForCourse, safeCreateTopics } from "@/services/course/topicCreationService";
@@ -112,7 +113,7 @@ export const getCourseTopics = async (req: Request, res: Response) => {
             where: { id: course.id },
             data: {
               metadata: {
-                ...course.metadata,
+                ...stripStrayMetadataKeys(course.metadata as Record<string, unknown>),
                 topicsGenerationFailed: false,
                 topicsGenerationError: null,
                 topicsRegeneratedAt: new Date().toISOString(),
@@ -272,7 +273,7 @@ export const createTopicsInBackground = async (req: Request, res: Response) => {
       where: { id: course.id },
       data: {
         metadata: {
-          ...course.metadata,
+          ...stripStrayMetadataKeys(course.metadata as Record<string, unknown>),
           topicsCreated: result.created,
           topicsTotal: result.total,
           topicsFailed: result.failed,

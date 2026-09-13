@@ -135,6 +135,10 @@ export function buildDeepLink(
     case NotificationType.QUIZ_READY:
       return entityId ? `${SCHEME}quiz/${entityId}` : `${SCHEME}dashboard`;
 
+    case NotificationType.QUIZ_PARTICIPANT:
+      // The owner's leaderboard view lives on the group-quiz screen.
+      return `${SCHEME}quiz/group`;
+
     case NotificationType.QUIZ_PERFORMANCE: {
       const resultId = extra?.resultId ?? entityId;
       return resultId ? `${SCHEME}quiz-result/${resultId}` : `${SCHEME}dashboard`;
