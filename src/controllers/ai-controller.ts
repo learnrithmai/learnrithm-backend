@@ -6,11 +6,14 @@
  */
 
 import { Request, Response } from "express";
+import { Prisma } from "@prisma/client";
 import openaiService, { ChatMessage } from "../services/openai/openaiService";
 import costTracker from "../services/openai/costTracker";
 import logger from "../utils/chalkLogger";
 import { canGenerateQuizQuestions, incrementQuizQuestionCount } from "@/utils/usageUtils";
 import { dispatchSearchEvent } from "@/services/adTracking";
+import { attachExplanationVideos } from "@/services/quiz/quizExplanationVideos";
+import prisma from "@/config/db/prisma";
 
 // ---------------------------------------------------------------------------
 // Helper: extract userId from req.user (set by frontendSessionAuth)
@@ -348,6 +351,44 @@ export const generateQuiz = async (
 
   try {
     const parsed = JSON.parse(result.content);
+    // Attach a YouTube explanation video per question (best-effort, cached,
+    // pool-limited — the client plays it when the learner fails the
+    // question). Degrades to no videos on API-key/quota issues. Handles both
+    // response shapes: bare array and { questions: [...] }.
+    const generated =
+      Array.isArray(parsed) ? parsed : Array.isArray(parsed?.questions) ? parsed.questions : null;
+    if (generated) {
+      await attachExplanationVideos(generated, { topic, educationLevel });
+
+      // Persist the generation (questions incl. explanationVideo ids) as a
+      // server-side audit record so "did a video come out for this quiz?" is
+      // verifiable directly in the GeneratedQuiz collection. Best-effort —
+      // never blocks the response.
+      try {
+        const user = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { email: true },
+        });
+        await prisma.generatedQuiz.create({
+          data: {
+            userId,
+            userEmail: user?.email ?? null,
+            topic: topic || "Untitled",
+            difficulty: difficulty ?? null,
+            educationLevel: educationLevel ?? null,
+            questionCount: generated.length,
+            videosAttached: generated.reduce(
+              (n: number, q: Record<string, unknown>) => n + (q?.explanationVideo ? 1 : 0),
+              0
+            ),
+            questions: generated as unknown as Prisma.InputJsonValue,
+            createdAt: new Date(),
+          },
+        });
+      } catch (persistErr) {
+        logger.warn("GeneratedQuiz persistence failed:", persistErr);
+      }
+    }
     res.json(parsed);
   } catch (error) {
     logger.error("Quiz Generation JSON Parse Error:", {

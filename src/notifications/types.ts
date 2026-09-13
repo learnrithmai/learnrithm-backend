@@ -39,6 +39,10 @@ export interface TemplateVars {
   newLevel?: number;
   daysInactive?: number;
   preferredHour?: number;
+  /** Group-quiz participant report (creator notification). */
+  participantName?: string;
+  total?: number;
+  quizTitle?: string;
 }
 
 /** A single rendered notification message. */

@@ -38,11 +38,16 @@ const EXPECTED: Record<
     reason: NotificationReason.QUIZ_READY,
     priority: 5,
   },
+  'quiz.participant': {
+    type: NotificationType.QUIZ_PARTICIPANT,
+    reason: NotificationReason.QUIZ_PARTICIPANT_SUBMITTED,
+    priority: 6,
+  },
 };
 
 describe('QUIZ_TEMPLATES', () => {
-  it('exports the two expected entries with correct contracts', () => {
-    expect(QUIZ_TEMPLATES).toHaveLength(2);
+  it('exports the three expected entries with correct contracts', () => {
+    expect(QUIZ_TEMPLATES).toHaveLength(3);
     for (const entry of QUIZ_TEMPLATES) {
       const expected = EXPECTED[entry.id];
       expect(expected, `unknown entry id ${entry.id}`).toBeDefined();

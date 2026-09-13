@@ -19,6 +19,13 @@ import { notifyQuizGenerated } from "@/services/oneSignalService";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { emitQuizEvidence } from "@/services/mastery/learningEventWiring";
+import {
+  calculateQuizXPAward,
+  applyXp,
+  rollLuckyXp,
+  xpForLevel,
+} from "@/utils/xpLeveling";
+import { advanceDayStreak } from "@/utils/streakEngine";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -29,7 +36,9 @@ const CreateSessionSchema = z.object({
   difficulty: z.string().min(1),
   numberOfQuestions: z.number().int().min(1),
   questions: z.any(),
-  timeLimit: z.number().int().optional(),
+  // The client sends `timeLimit: null` when no limit — accept nullish
+  // (previously a hard ZodError → 500 on every group-quiz create).
+  timeLimit: z.number().int().nullish(),
   allowMultipleAttempts: z.boolean().optional().default(false),
   showAnswersAfter: z.boolean().optional().default(true),
   expiresAt: z.string().datetime().optional(),
@@ -160,13 +169,22 @@ export const createSession = async (req: Request, res: Response) => {
       subtopics: data.subtopics,
       difficulty: data.difficulty,
       numberOfQuestions: data.numberOfQuestions,
-      questions: data.questions,
+      // Embedded composite requires an explicit Int id per question; the
+      // client sends plain objects without one. explanationVideo rides along
+      // (schema type declares it) so group-quiz joiners get videos too.
+      questions: (data.questions as any[]).map((q, index) => ({
+        id: index,
+        type: q.type ?? 'multiple-choice',
+        ...q,
+      })),
       timeLimit: data.timeLimit ?? null,
       allowMultipleAttempts: data.allowMultipleAttempts ?? false,
       showAnswersAfter: data.showAnswersAfter ?? true,
       isActive: true,
       participants: [],
       expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
+      // Schema has no @default(now()) on createdAt — required explicitly.
+      createdAt: new Date(),
     } as any,
   });
 
@@ -395,7 +413,28 @@ export const submitSession = async (req: Request, res: Response) => {
         userEmail: user.email,
         topic: session.topic,
         subtopics: session.subtopics,
-        questions: completedQuestions,
+        // Map the client's answer objects into the embedded
+        // QuizResultQuestions shape — raw client fields (userAnswer etc.)
+        // aren't declared on the composite and fail Prisma validation.
+        questions: completedQuestions.map((q: Record<string, unknown>) => {
+          const userAnswer = (q.userAnswer ?? q.selectedAnswer) as string | null | undefined;
+          const correctAnswer = q.correctAnswer as string | null | undefined;
+          const isCorrect = !!(
+            userAnswer &&
+            correctAnswer &&
+            String(userAnswer).trim() === String(correctAnswer).trim()
+          );
+          return {
+            id: (q.id ?? null) as unknown as object | null,
+            question: (q.question as string) ?? null,
+            options: Array.isArray(q.options) ? (q.options as string[]) : [],
+            correctAnswer: correctAnswer ?? null,
+            selectedAnswer: userAnswer ?? null,
+            isCorrect,
+            explanation: (q.explanation as string) ?? null,
+            difficulty: (q.difficulty as string) ?? null,
+          };
+        }),
         score,
         totalQuestions: Number(total),
         accuracy,
@@ -406,6 +445,125 @@ export const submitSession = async (req: Request, res: Response) => {
       },
     });
 
+    // ── Server-authoritative XP for the PARTICIPANT ──────────────────────
+    // Mirrors the solo quiz-result path. Previously group submissions
+    // earned nothing server-side — the client's local addXP() calls were
+    // cosmetic and lost. Idempotency is guaranteed by the single-attempt
+    // guard + dedup above (one submit per user per session).
+    // Ensure a progress row exists (brand-new users have none — previously
+    // the award silently skipped for them). Same upsert as the solo path.
+    await tx.userProgress.upsert({
+      where: { userId: user.id },
+      // Full required-field set (mirrors the solo quiz-result upsert).
+      create: {
+        userId: user.id,
+        userEmail: user.email,
+        currentXp: BigInt(0),
+        currentLevel: BigInt(1),
+        nextLevelThreshold: BigInt(xpForLevel(1)),
+        coins: BigInt(0),
+        currentStreak: BigInt(0),
+        maxStreak: BigInt(0),
+        overallAccuracy: 0,
+        totalQuizzesTaken: BigInt(0),
+        totalQuestionsAnswered: BigInt(0),
+        totalCorrectAnswers: BigInt(0),
+        totalStudyTime: BigInt(0),
+        badges: [],
+        lastActive: new Date(),
+        topicProgress: {},
+      } as any,
+      update: {},
+    });
+    const progress = await tx.userProgress.findUnique({
+      where: { userId: user.id },
+      select: {
+        currentXp: true, currentStreak: true, maxStreak: true,
+        lastActive: true, streakFreezeCount: true,
+        totalQuizzesTaken: true, totalQuestionsAnswered: true,
+        totalCorrectAnswers: true,
+      },
+    });
+    if (progress) {
+      const prevXp = Number(progress.currentXp ?? 0);
+      const prevStreak = Number(progress.currentStreak ?? 0);
+      const award = calculateQuizXPAward(
+        {
+          accuracy,
+          totalQuestions: total,
+          correctAnswers: score,
+          timeSpent: Number(timeSpent ?? 0),
+          currentStreak: prevStreak,
+          isPerfectScore: accuracy >= 100,
+          firstAttemptCount: 0,
+        },
+        { luckyXp: rollLuckyXp() }
+      );
+      const applied = applyXp(prevXp, award.total);
+
+      const userRow = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { timezone: true },
+      });
+      const streakAdvance = advanceDayStreak({
+        prevStreak,
+        prevMaxStreak: Number(progress.maxStreak ?? 0),
+        lastActive: progress.lastActive ?? null,
+        timezone: userRow?.timezone ?? null,
+        freezeCount: progress.streakFreezeCount ?? 0,
+      });
+
+      const prevTotalQuizzes = Number(progress.totalQuizzesTaken ?? 0);
+      const newTotalQ = Number(progress.totalQuestionsAnswered ?? 0) + total;
+      const newTotalCorrect = Number(progress.totalCorrectAnswers ?? 0) + score;
+      const newAccuracy =
+        newTotalQ > 0 ? (newTotalCorrect / newTotalQ) * 100 : accuracy;
+
+      await tx.userProgress.update({
+        where: { userId: user.id },
+        data: {
+          currentXp: BigInt(applied.newTotalXp),
+          currentLevel: BigInt(applied.newLevel),
+          nextLevelThreshold: BigInt(applied.nextLevelThreshold),
+          totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
+          totalQuestionsAnswered: BigInt(newTotalQ),
+          totalCorrectAnswers: BigInt(newTotalCorrect),
+          overallAccuracy: newAccuracy,
+          currentStreak: BigInt(streakAdvance.newStreak),
+          maxStreak: BigInt(streakAdvance.newMaxStreak),
+          coins: { increment: BigInt(applied.coinsFromLevelUp) },
+          lastActive: streakAdvance.newLastActive,
+          ...(streakAdvance.freezesConsumed > 0
+            ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
+            : {}),
+          ...(streakAdvance.broke
+            ? {
+                lastBrokenStreak: BigInt(streakAdvance.previousStreak),
+                streakBrokenAt: new Date(),
+              }
+            : {}),
+        },
+      });
+
+      await tx.xpEvent.create({
+        data: {
+          userId: user.id,
+          source: "quiz",
+          sourceId: `session-${sessionCode}`,
+          amount: BigInt(award.total),
+          balanceAfter: BigInt(applied.newTotalXp),
+          metadata: {
+            sessionCode,
+            score,
+            total,
+            accuracy,
+            leveledUp: applied.leveledUp,
+            coinsFromLevelUp: applied.coinsFromLevelUp,
+          } as any,
+        },
+      });
+    }
+
     // Append participant atomically
     const participant = {
       userId: user.id,
@@ -414,7 +572,9 @@ export const submitSession = async (req: Request, res: Response) => {
       score,
       accuracy,
       timeSpent: timeSpent ?? null,
-      completedAt: new Date(),
+      // Embedded composite declares completedAt as String — a Date object
+      // fails Prisma validation (submit 500).
+      completedAt: new Date().toISOString(),
       resultId: quizResult.id,
     };
 
@@ -476,6 +636,32 @@ export const submitSession = async (req: Request, res: Response) => {
       timeSpent: timeSpent ?? null,
     },
   });
+
+  // Notify the quiz OWNER that a participant finished (who + score).
+  // Self-submits (the creator taking their own quiz) are silent. Non-
+  // blocking: goes through the full engine pipeline (prefs, dedup, caps).
+  if (session.creatorId && session.creatorId !== user.id) {
+    Promise.all([
+      import('../services/notifications/sender.js'),
+      import('@/notifications/constants.js'),
+    ])
+      .then(([{ sendImmediateNotification }, { NotificationReason }]) =>
+        sendImmediateNotification(
+          NotificationReason.QUIZ_PARTICIPANT_SUBMITTED,
+          session.creatorId,
+          {
+            participantName: user.name || user.email,
+            score,
+            total,
+            quizName: session.title,
+          },
+          { entityId: sessionCode }
+        )
+      )
+      .catch((err: unknown) =>
+        console.warn("[submitSession] owner notification failed:", err)
+      );
+  }
 };
 
 /**

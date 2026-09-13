@@ -422,15 +422,17 @@ type SharedQuizSessionParticipants {
 }
 
 type SharedQuizSessionQuestions {
-  correctAnswer  String
-  difficulty     String
-  educationLevel String?
-  explanation    String
-  id             Int
-  options        String[]
-  question       String
-  topic          String
-  type           String?
+  correctAnswer     String
+  difficulty        String
+  educationLevel    String?
+  explanation       String
+  /// YouTube video id — played under the question on a wrong answer.
+  explanationVideo  String?
+  id                Int
+  options           String[]
+  question          String
+  topic             String
+  type              String?
 }
 
 type UserLearningProfileChatAnalytics {
@@ -1407,6 +1409,28 @@ model PaywallEvent {
 
 model Question {
   id String @id @default(auto()) @map("_id") @db.ObjectId
+}
+
+/// One row per AI quiz generation (/ai/generate-quiz) — the server-side
+/// audit record for what was generated, INCLUDING the per-question YouTube
+/// explanationVideo ids, so "did a video come out for this quiz?" is
+/// verifiable directly in the database.
+model GeneratedQuiz {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  userEmail      String?
+  topic          String
+  difficulty     String?
+  educationLevel String?
+  questionCount  Int
+  /// Questions carrying an explanationVideo (of questionCount).
+  videosAttached Int      @default(0)
+  /// The full generated question array, verbatim (incl. explanationVideo).
+  questions      Json
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 model QuizAnalysis {
