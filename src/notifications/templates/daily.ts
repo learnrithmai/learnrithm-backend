@@ -41,13 +41,13 @@ export const DAILY_TEMPLATES: NotificationTemplateEntry[] = [
           daysAway <= 7
         ) {
           return {
-            title: `Today's session`,
+            title: `A milestone in reach`,
             body: `You're ${daysAway} day${daysAway === 1 ? '' : 's'} from ${nextMilestone}. Today moves you closer.`,
           };
         }
         if (typeof streak === 'number' && streak > 0) {
           return {
-            title: `Today's session`,
+            title: `Keep it moving`,
             body: `${streak} day${streak === 1 ? '' : 's'} of learning. One more keeps it moving.`,
           };
         }

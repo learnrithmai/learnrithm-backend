@@ -31,9 +31,13 @@ import type {
 type Tier = 'small' | 'medium' | 'large' | 'year';
 
 function tierOf(streak: number | undefined): Tier {
+  // Aligned to the actual milestone ladder [3, 7, 14, 30, 60, 90, 180, 365]:
+  // 3/7 → small, 14/30 → medium, 60/90/180 → large, 365 → year. (The old
+  // boundaries — e.g. 'large' at ≥50 — sat between milestones, so day 30
+  // got medium copy while day 60 jumped two tiers.)
   const s = streak ?? 0;
   if (s >= 365) return 'year';
-  if (s >= 50) return 'large';
+  if (s >= 60) return 'large';
   if (s >= 14) return 'medium';
   return 'small';
 }

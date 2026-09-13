@@ -32,7 +32,11 @@ import type {
 import { sendToDevices, fetchReceipts } from '@/services/expoNotificationService';
 import * as deviceService from '@/services/deviceService';
 import { recordEvent } from '@/services/activityService';
-import { computeIdempotencyKey } from '@/services/notifications/eligibility';
+import { computeIdempotencyKey, checkEligibility } from '@/services/notifications/eligibility';
+import { buildNotificationContext } from '@/services/notifications/learnerProfile';
+import { buildImmediateCandidate } from '@/services/notifications/candidates';
+import type { TemplateVars } from '@/notifications/types';
+import { NotificationReason } from '@/notifications/constants';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -312,6 +316,57 @@ async function pruneInvalidDevices(
     } catch (err: unknown) {
       console.warn('[sender] markDeviceInvalid failed', deviceId, err);
     }
+  }
+}
+
+// ─── sendImmediateNotification ────────────────────────────────────────────────
+
+/**
+ * Send an event-driven notification through the FULL engine pipeline —
+ * preferences, category opt-outs, quiet hours, dedup logging, multi-device
+ * delivery — instead of the raw push router.
+ *
+ * This is the entry point for immediate lifecycle moments (a streak extended
+ * the instant the learner finishes today's session, a milestone the moment
+ * it's reached). Routing them here rather than calling the Expo router
+ * directly means:
+ *   - the copy comes from the same templates as scheduled notifications
+ *     (one voice, tiered milestone copy actually gets used),
+ *   - quiet hours and per-category opt-outs are respected,
+ *   - a NotificationLog row with the standard idempotency key is written, so
+ *     the next engine tick's dedup suppresses a duplicate scheduled send
+ *     (previously: milestone moments double-fired — once immediately with
+ *     generic copy, again from the scheduler minutes later).
+ *
+ * Never throws. Returns `{ sent }` plus a `skippedReason` when preflight
+ * suppressed the send (e.g. 'quiet_hours', 'category_disabled', 'no_device').
+ */
+export async function sendImmediateNotification(
+  reason: NotificationReason,
+  userId: string,
+  extraVars: Partial<TemplateVars> = {},
+  opts: { entityId?: string; entityType?: string } = {}
+): Promise<{ sent: boolean; logId?: string; skippedReason?: string }> {
+  try {
+    const ctx = await buildNotificationContext(userId);
+    if (!ctx) return { sent: false, skippedReason: 'no_context_or_device' };
+
+    const candidate = buildImmediateCandidate(reason, ctx, extraVars, {
+      entityId: opts.entityId,
+      entityType: opts.entityType
+    });
+    if (!candidate) return { sent: false, skippedReason: 'no_template' };
+
+    const decision = checkEligibility(candidate, ctx);
+    if (!decision.eligible) {
+      return { sent: false, skippedReason: decision.reason };
+    }
+
+    const result = await sendCandidate(candidate, ctx);
+    return { sent: result.sent, logId: result.logId || undefined };
+  } catch (err: unknown) {
+    console.warn('[sender] sendImmediateNotification failed', reason, userId, err);
+    return { sent: false, skippedReason: 'exception' };
   }
 }
 

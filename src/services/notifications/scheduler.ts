@@ -34,6 +34,16 @@ let receiptTickInFlight = false;
 // idempotent for the process lifetime.
 let schedulerRegistered = false;
 
+// Ring-buffer cursor over the eligible-user list. The original query took
+// the FIRST `schedulerBatchSize` users every tick with no rotation — fine at
+// small scale, but with more notifiable users than the batch size everyone
+// past the first page would NEVER be processed. The cursor advances by the
+// batch size each tick and wraps, so every user is evaluated within
+// ceil(total / batchSize) ticks regardless of scale. In-memory only: a
+// restart re-begins at the top, which is harmless (worst case a user waits
+// one extra cycle for their first evaluation).
+let batchCursor = 0;
+
 // ─── runEngineTick ───────────────────────────────────────────────────────────
 
 /**
@@ -57,21 +67,21 @@ export async function runEngineTick(): Promise<void> {
     // Distinct userIds that own at least one active device. Mongo has no join,
     // so we resolve device-userids first, then filter by User fields. Distinct
     // on `userId` collapses multi-device users to a single engine run.
+    // Id-only projections — cheap even at large user counts, and fetched in
+    // FULL so the ring cursor can rotate through EVERYONE over time.
     const deviceRows = await prisma.device.findMany({
       where: { isActive: true },
       distinct: ['userId'],
-      select: { userId: true },
-      take: NOTIFICATION_CONFIG.schedulerBatchSize
+      select: { userId: true }
     });
 
     const deviceUserIds = deviceRows.map((d) => d.userId).filter(Boolean);
     if (deviceUserIds.length === 0) return;
 
     // Filter to users who can actually receive notifications. Timezone is
-    // OPTIONAL — users without one (most of the existing base; the mobile
-    // client only began sending it recently) fall back to the server's local
-    // timezone downstream instead of being silently excluded from all
-    // notifications.
+    // OPTIONAL — users without one fall back to their most recent active
+    // device's timezone downstream (the mobile client reports it there),
+    // and finally to UTC, instead of being silently excluded.
     const users = await prisma.user.findMany({
       where: {
         id: { in: deviceUserIds },
@@ -79,11 +89,20 @@ export async function runEngineTick(): Promise<void> {
         archived: false
       },
       select: { id: true },
-      take: NOTIFICATION_CONFIG.schedulerBatchSize
+      orderBy: { id: 'asc' }
     });
 
-    const userIds = users.map((u) => u.id);
-    if (userIds.length === 0) return;
+    if (users.length === 0) return;
+
+    // Rotate a batch out of the full eligible list (see `batchCursor`):
+    // with more eligible users than the batch size, everyone still gets
+    // evaluated within ceil(total / batchSize) ticks.
+    const batch = Math.min(NOTIFICATION_CONFIG.schedulerBatchSize, users.length);
+    const userIds: string[] = [];
+    for (let i = 0; i < batch; i++) {
+      userIds.push(users[(batchCursor + i) % users.length].id);
+    }
+    batchCursor = (batchCursor + batch) % Math.max(users.length, 1);
 
     await runEngineBatch(userIds);
   } catch (err: unknown) {
@@ -110,6 +129,11 @@ async function runReceiptTick(): Promise<void> {
   } finally {
     receiptTickInFlight = false;
   }
+}
+
+/** Test hook: reset the ring cursor so tests are order-independent. */
+export function __resetSchedulerCursorForTests(): void {
+  batchCursor = 0;
 }
 
 // ─── initNotificationEngineScheduler ─────────────────────────────────────────

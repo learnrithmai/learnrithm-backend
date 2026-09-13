@@ -218,9 +218,18 @@ describe('runEngineForUser', () => {
     expect(mockSend.mock.calls[1][0].entityId).toBe('A');
   });
 
-  it('always allows at least one send even when the daily cap is reached', async () => {
-    const cA = candidate('A', 9);
-    mockGen.mockResolvedValue([cA]);
+  it('daily cap reached: non-urgent candidates are held, one urgent escapes, cap 0 sends nothing', async () => {
+    // Old behavior floored the quota at 1 for EVERYONE — a user who had opted
+    // down to maxPerDay 0 still got a daily notification. New contract:
+    //   cap reached (>0) → only a single URGENT reason (streak at-risk /
+    //   milestone) may fire; cap 0 → nothing at all.
+    const cDaily = candidate('A', 9);
+    const cUrgent: NotificationCandidate = {
+      ...candidate('B', 8),
+      type: NotificationType.STREAK_AT_RISK,
+      reason: NotificationReason.STREAK_AT_RISK,
+    };
+    mockGen.mockResolvedValue([cDaily, cUrgent]);
     mockRank.mockImplementation((kept: NotificationCandidate[]) => rankByPriority(kept));
     mockCtx.mockResolvedValue(
       makeCtx({ notificationsToday: 3, prefs: { maxPerDay: 3 } as NotificationPreferenceFlags })
@@ -228,9 +237,19 @@ describe('runEngineForUser', () => {
 
     const result = await runEngineForUser('u1');
 
-    // Floor of 1 → a single high-priority candidate still escapes.
+    // Only the urgent candidate escapes the exhausted cap.
     expect(result.sent).toBe(1);
     expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend.mock.calls[0][0].reason).toBe(NotificationReason.STREAK_AT_RISK);
+
+    // Cap of 0 means ZERO — not even urgent.
+    mockSend.mockClear();
+    mockCtx.mockResolvedValue(
+      makeCtx({ notificationsToday: 0, prefs: { maxPerDay: 0 } as NotificationPreferenceFlags })
+    );
+    const zero = await runEngineForUser('u1');
+    expect(zero.sent).toBe(0);
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('counts sent by success flag — a failed sendCandidate is not counted', async () => {
