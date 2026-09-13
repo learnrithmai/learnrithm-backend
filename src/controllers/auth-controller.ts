@@ -1,3 +1,4 @@
+import { getUserCountryFromRequest } from "@/utils/locationUtils";
 import prisma from "@/config/db/prisma";
 import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
@@ -109,6 +110,11 @@ export const registerUser = asyncWrapper(
         hashedPassword = await bcrypt.hash(password, 10);
       }
 
+      // When the client didn't send a country (e.g. a flow that skips the
+      // country picker), detect it from the request IP in the background —
+      // same non-blocking pattern as the Google/Apple OAuth paths.
+      const shouldDetectCountry = !country;
+
       const result = await prisma.$transaction(
         async (tx) => {
 
@@ -169,6 +175,22 @@ export const registerUser = asyncWrapper(
       ) as unknown as { createdUser: any; tokens: any };
 
       const { createdUser, tokens } = result;
+
+      // Background IP→country fill when the client didn't send one (see the
+      // shouldDetectCountry flag above). Non-blocking by design.
+      if (shouldDetectCountry) {
+        getUserCountryFromRequest(req)
+          .then((detectedCountry: string | null) => {
+            if (detectedCountry) {
+              prisma.user
+                .update({ where: { id: createdUser.id }, data: { country: detectedCountry } })
+                .catch((err: any) =>
+                  console.warn("[register] country update failed:", err.message)
+                );
+            }
+          })
+          .catch((err: any) => console.warn("[register] country detection failed:", err.message));
+      }
 
       // Build the client user object first, before any email sending
       const clientUser: ClientUserCookieSchemaType = {
