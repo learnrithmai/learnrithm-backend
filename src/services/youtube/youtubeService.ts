@@ -1,18 +1,29 @@
 /**
  * YouTube Service
  *
- * Integrates with YouTube Data API v3 to search for educational videos
- * based on course topics and subtopics.
+ * Finds educational videos for course topics and subtopics WITHOUT the
+ * YouTube Data API's daily quota (search there costs a flat 100 units per
+ * call — a 10,000/day project cap is ~100 searches before 429s).
+ *
+ * Search chain:
+ *   1. In-memory TTL cache — identical queries repeat heavily across users
+ *      and subtopics, so most lookups never leave the process.
+ *   2. yt-dlp CLI (`ytsearch` flat-playlist extraction) — self-contained
+ *      binary baked into the Docker image; no API key, no quota.
+ *   3. youtube-sr (npm YouTube scraper) — fallback when yt-dlp is missing,
+ *      outdated, or fails.
+ *
+ * The exported interface is identical to the old Data API implementation, so
+ * callers (course generation, onboarding samples, adaptive lessons) are
+ * unchanged.
  */
 
-import axios from 'axios';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { YouTube } from 'youtube-sr';
 import logger from '../../utils/chalkLogger';
 
-// YouTube Data API v3 endpoint
-const YOUTUBE_API_BASE_URL = 'https://www.googleapis.com/youtube/v3';
-
-// Get YouTube API key from environment variables
-const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
+const execFileAsync = promisify(execFile);
 
 interface YouTubeVideo {
   videoId: string;
@@ -27,9 +38,98 @@ interface YouTubeSearchResult {
   error?: string;
 }
 
+// ── In-memory query cache ────────────────────────────────────────────────────
+// Subtopic queries repeat across users; caching keeps scraper traffic (and
+// IP rate-limit exposure) proportional to UNIQUE queries, not request volume.
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
+const CACHE_MAX_ENTRIES = 500;
+const searchCache = new Map<string, { expiresAt: number; videos: YouTubeVideo[] }>();
+
+function cacheGet(key: string): YouTubeVideo[] | null {
+  const hit = searchCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    searchCache.delete(key);
+    return null;
+  }
+  return hit.videos;
+}
+
+function cacheSet(key: string, videos: YouTubeVideo[]): void {
+  if (searchCache.size >= CACHE_MAX_ENTRIES) {
+    // Map iterates in insertion order — drop the oldest entry.
+    const oldest = searchCache.keys().next().value;
+    if (oldest !== undefined) searchCache.delete(oldest);
+  }
+  searchCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, videos });
+}
+
+// Flat-playlist entries and scraper results don't always carry a thumbnail —
+// this URL is generated from the video ID and always resolves.
+function thumbnailFor(videoId: string, explicit?: string): string {
+  if (explicit && explicit.startsWith('http')) return explicit;
+  return `https://i.ytimg.com/vi/${videoId}/default.jpg`;
+}
+
+// ── Tier 1: yt-dlp ───────────────────────────────────────────────────────────
+const YT_DLP_TIMEOUT_MS = 20000;
+
+// Circuit breaker: one failure (timeout on a degraded network, missing binary,
+// YouTube-side change) opens the circuit for the cooldown window so every
+// subsequent search goes straight to youtube-sr instead of burning another
+// full timeout wait — course generation walks subtopics serially, so repeated
+// 20s stalls would otherwise add minutes. Any success closes it again.
+const YT_DLP_COOLDOWN_MS = 10 * 60 * 1000;
+let ytDlpSkipUntil = 0;
+
+async function searchWithYtDlp(query: string, maxResults: number): Promise<YouTubeVideo[]> {
+  const { stdout } = await execFileAsync(
+    'yt-dlp',
+    [
+      `ytsearch${maxResults}:${query}`,
+      '--dump-single-json',
+      '--flat-playlist',
+      '--quiet',
+      '--no-warnings',
+      '-4', // IPv4 only — avoids slow IPv6 fallback hangs
+      '--retries', '1',
+      '--socket-timeout', '10',
+    ],
+    { timeout: YT_DLP_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }
+  );
+
+  const data = JSON.parse(stdout);
+  const entries: any[] = Array.isArray(data) ? data : (data.entries ?? []);
+
+  return entries
+    .filter((e) => e?.id && isValidYouTubeVideoId(e.id))
+    .map((e) => ({
+      videoId: e.id as string,
+      title: (e.title ?? '') as string,
+      description: (e.description ?? '') as string,
+      thumbnail: thumbnailFor(e.id, e.thumbnails?.[e.thumbnails.length - 1]?.url),
+      channelTitle: (e.channel ?? e.uploader ?? e.uploader_id ?? '') as string,
+    }));
+}
+
+// ── Tier 2: youtube-sr ───────────────────────────────────────────────────────
+async function searchWithYoutubeSr(query: string, maxResults: number): Promise<YouTubeVideo[]> {
+  const results: any[] = await YouTube.search(query, { limit: maxResults, type: 'video' });
+
+  return results
+    .filter((v) => v?.id && isValidYouTubeVideoId(v.id))
+    .map((v) => ({
+      videoId: v.id as string,
+      title: (v.title ?? '') as string,
+      description: typeof v.description === 'string' ? v.description : '',
+      thumbnail: thumbnailFor(v.id, v.thumbnail?.url),
+      channelTitle: (v.channel?.name ?? '') as string,
+    }));
+}
+
 /**
  * Search YouTube for educational videos based on a query.
- * 
+ *
  * @param {string} query - Search query (e.g., "calculus derivatives explained")
  * @param {number} maxResults - Maximum number of results to return (default: 3)
  * @returns {Promise<YouTubeSearchResult>}
@@ -38,62 +138,62 @@ export async function searchYouTubeVideos(
   query: string,
   maxResults: number = 3
 ): Promise<YouTubeSearchResult> {
-  try {
-    if (!YOUTUBE_API_KEY) {
-      logger.warn('[YouTubeService] YouTube API key not configured');
-      return {
-        videos: [],
-        error: 'YouTube API key not configured',
-      };
-    }
-
-    logger.info(`[YouTubeService] Searching YouTube for: "${query}"`);
-
-    const response = await axios.get(`${YOUTUBE_API_BASE_URL}/search`, {
-      params: {
-        part: 'snippet',
-        q: query,
-        type: 'video',
-        maxResults: maxResults,
-        order: 'relevance',
-        videoEmbeddable: 'true',
-        key: YOUTUBE_API_KEY,
-      },
-      timeout: 10000, // 10 second timeout
-    });
-
-    const videos: YouTubeVideo[] = response.data.items.map((item: any) => ({
-      videoId: item.id.videoId,
-      title: item.snippet.title,
-      description: item.snippet.description,
-      thumbnail: item.snippet.thumbnails.default?.url || '',
-      channelTitle: item.snippet.channelTitle,
-    }));
-
-    logger.info(`[YouTubeService] Found ${videos.length} videos for query: "${query}"`);
-
-    return { videos };
-  } catch (error: any) {
-    logger.error(`[YouTubeService] Error searching YouTube:`, error.message);
-    
-    if (error.response?.status === 403) {
-      return {
-        videos: [],
-        error: 'YouTube API quota exceeded or invalid API key',
-      };
-    }
-    
-    return {
-      videos: [],
-      error: error.message || 'Failed to search YouTube',
-    };
+  const trimmed = query?.trim();
+  if (!trimmed) {
+    return { videos: [], error: 'Empty search query' };
   }
+
+  const cacheKey = `${maxResults}|${trimmed}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) {
+    logger.info(`[YouTubeService] Cache hit (${cached.length} videos) for: "${trimmed}"`);
+    return { videos: cached };
+  }
+
+  // Tier 1: yt-dlp (skipped while the circuit breaker is open)
+  if (Date.now() < ytDlpSkipUntil) {
+    logger.debug('[YouTubeService] yt-dlp in cooldown — using youtube-sr directly');
+  } else {
+    try {
+      const videos = await searchWithYtDlp(trimmed, maxResults);
+      if (videos.length > 0) {
+        logger.info(`[YouTubeService] yt-dlp found ${videos.length} videos for: "${trimmed}"`);
+        cacheSet(cacheKey, videos);
+        return { videos };
+      }
+      logger.warn(`[YouTubeService] yt-dlp returned no videos for: "${trimmed}"`);
+    } catch (err: any) {
+      // ENOENT = yt-dlp not installed on this host; anything else is a
+      // timeout/parse/scrape failure. Either way, open the circuit and let
+      // the fallback tier take over.
+      ytDlpSkipUntil = Date.now() + YT_DLP_COOLDOWN_MS;
+      logger.warn(
+        `[YouTubeService] yt-dlp failed (${err?.code ?? err?.message ?? 'unknown'}), ` +
+        `falling back to youtube-sr for the next ${YT_DLP_COOLDOWN_MS / 60000} minutes`
+      );
+    }
+  }
+
+  // Tier 2: youtube-sr
+  try {
+    const videos = await searchWithYoutubeSr(trimmed, maxResults);
+    if (videos.length > 0) {
+      logger.info(`[YouTubeService] youtube-sr found ${videos.length} videos for: "${trimmed}"`);
+      cacheSet(cacheKey, videos);
+      return { videos };
+    }
+    logger.warn(`[YouTubeService] youtube-sr returned no videos for: "${trimmed}"`);
+  } catch (err: any) {
+    logger.error(`[YouTubeService] youtube-sr failed: ${err?.message ?? err}`);
+  }
+
+  return { videos: [], error: 'All YouTube search backends failed' };
 }
 
 /**
  * Search for educational videos for a specific course subtopic.
  * Generates an optimized search query based on the subtopic title and course context.
- * 
+ *
  * @param {string} subtopicTitle - Title of the subtopic
  * @param {string} courseTitle - Title of the course for context
  * @param {string} educationLevel - Education level (e.g., "high school", "college")
@@ -134,7 +234,7 @@ export async function searchVideosForSubtopic(
 
 /**
  * Get the YouTube embed URL for a video ID.
- * 
+ *
  * @param {string} videoId - YouTube video ID
  * @returns {string} Embed URL
  */
@@ -144,7 +244,7 @@ export function getYouTubeEmbedUrl(videoId: string): string {
 
 /**
  * Validate a YouTube video ID.
- * 
+ *
  * @param {string} videoId - YouTube video ID to validate
  * @returns {boolean} True if valid, false otherwise
  */

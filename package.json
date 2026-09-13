@@ -81,6 +81,7 @@
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1",
     "winston": "^3.17.0",
+    "youtube-sr": "^4.3.12",
     "zeptomail": "^6.2.1",
     "zod": "^3.24.1",
     "zod_utilz": "^0.8.3"
