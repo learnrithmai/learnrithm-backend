@@ -511,7 +511,12 @@ export async function sendXpNotification(
  */
 export async function sendStreakExtendedNotification(
   userId: string,
-  payload: { newStreak: number; previousStreak: number; isMilestone: boolean }
+  payload: {
+    newStreak: number;
+    previousStreak: number;
+    isMilestone: boolean;
+    broke?: boolean;
+  }
 ): Promise<{ success: boolean; error?: string }> {
   try {
     if (!userId || typeof userId !== 'string') {
@@ -522,27 +527,46 @@ export async function sendStreakExtendedNotification(
     const previousStreak = Math.max(0, Math.floor(payload?.previousStreak ?? 0));
     const isMilestone = Boolean(payload?.isMilestone) && newStreak > 0;
 
+    // Lazy import — sender imports this module (sendToDevices), so a static
+    // top-level import would form a cycle. Loaded at call time only.
+    const { sendImmediateNotification } = await import(
+      './notifications/sender.js'
+    );
+    const { NotificationReason } = await import('@/notifications/constants.js');
+
+    // Streak BROKE — notify with the restore-window message (previously
+    // breaks were completely silent; the learner found out from the
+    // dashboard with no chance to restore inside the 48h window).
+    if (payload?.broke) {
+      const result = await sendImmediateNotification(
+        NotificationReason.STREAK_BROKEN,
+        userId,
+        { streak: previousStreak },
+        { entityType: 'streak' }
+      );
+      return { success: result.sent, error: result.skippedReason };
+    }
+
     // Idempotent same-day call → no advance → don't spam a notification.
     if (newStreak <= previousStreak) {
       return { success: false, error: 'Streak did not advance' };
     }
 
-    const title = isMilestone ? `${newStreak}-day streak` : 'Streak extended';
-    const body = isMilestone
-      ? `You reached a ${newStreak}-day streak. Nicely done.`
-      : `Your streak is now ${newStreak} days.`;
-
-    // Lazy import — notificationRouter imports from this module, so a static
-    // top-level import would form a cycle. Loaded at call time only.
-    const { sendNotification, NotificationType } = await import('./notificationRouter.js');
-    const result = await sendNotification(
-      NotificationType.STREAK_MILESTONE,
+    // Full engine pipeline: template copy, preferences, category opt-outs,
+    // quiet hours, dedup logging, multi-device delivery. (Previously this
+    // hardcoded off-voice copy, mislabeled plain extensions as
+    // STREAK_MILESTONE, bypassed prefs/quiet-hours, and wrote no log row —
+    // so the scheduler's dedup couldn't see it and double-fired.)
+    const reason = isMilestone
+      ? NotificationReason.STREAK_MILESTONE
+      : NotificationReason.STREAK_EXTENDED;
+    const result = await sendImmediateNotification(
+      reason,
       userId,
-      title,
-      body,
-      { type: isMilestone ? 'streak_milestone' : 'streak_extended', streak: newStreak }
+      { streak: newStreak },
+      { entityType: 'streak' }
     );
-    return { success: result.success, error: result.error };
+    return { success: result.sent, error: result.skippedReason };
   } catch (error) {
     return {
       success: false,

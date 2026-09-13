@@ -28,6 +28,7 @@ export enum NotificationType {
   // engagement (engine-driven: candidate → filter → rank → schedule → send)
   DAILY_LEARNING = 'daily_learning',
   STREAK_AT_RISK = 'streak_at_risk',
+  STREAK_BROKEN = 'streak_broken',
   STREAK_EXTENDED = 'streak_extended',
   STREAK_MILESTONE = 'streak_milestone',
   COURSE_CONTINUATION = 'course_continuation',
@@ -41,6 +42,7 @@ export enum NotificationType {
 export enum NotificationReason {
   DAILY_LEARNING_HABIT = 'DAILY_LEARNING_HABIT',
   STREAK_AT_RISK = 'STREAK_AT_RISK',
+  STREAK_BROKEN = 'STREAK_BROKEN',
   STREAK_EXTENDED = 'STREAK_EXTENDED',
   STREAK_MILESTONE = 'STREAK_MILESTONE',
   COURSE_CONTINUATION = 'COURSE_CONTINUATION',
@@ -127,6 +129,7 @@ export const TYPE_TO_PREFERENCE: Partial<Record<NotificationType, PreferenceFlag
   [NotificationType.ABANDONED_QUIZ]: 'quizReminders',
   [NotificationType.QUIZ_PERFORMANCE]: 'quizReminders',
   [NotificationType.STREAK_AT_RISK]: 'streakReminders',
+  [NotificationType.STREAK_BROKEN]: 'streakReminders',
   [NotificationType.STREAK_EXTENDED]: 'streakReminders',
   [NotificationType.STREAK_MILESTONE]: 'milestones',
   [NotificationType.REENGAGEMENT]: 'reengagement',
@@ -151,7 +154,11 @@ export const NOTIFICATION_CONFIG = {
   milestones: [1, 3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365, 500, 1000],
 
   /** Frequency protection defaults (spec Phase 13). Per-user overridable via prefs. */
-  defaultMaxPerDay: 3,
+  // Cap raised 3 → 20 (product decision, Sep 2026): 3/day was choking the
+  // personalized engine — a learner with a streak nudge, daily nudge, and one
+  // course/quiz event was already full. 20 keeps spam impossible while letting
+  // the engine actually personalize.
+  defaultMaxPerDay: 20,
   defaultMinHoursBetween: 3,
   defaultQuietHoursStart: 22, // 22:00 local
   defaultQuietHoursEnd: 8, // 08:00 local

@@ -237,12 +237,16 @@ export async function applyDailyTask(
     }),
   ]));
 
-  // Non-blocking streak push (milestone or simple extension).
-  if (streakAdvance && (streakAdvance.extended || streakAdvance.isMilestone)) {
+  // Non-blocking streak push (break, milestone, or simple extension).
+  if (
+    streakAdvance &&
+    (streakAdvance.extended || streakAdvance.isMilestone || streakAdvance.broke)
+  ) {
     sendStreakExtendedNotification(userId, {
       newStreak: streakAdvance.newStreak,
       previousStreak: streakAdvance.previousStreak,
       isMilestone: streakAdvance.isMilestone,
+      broke: streakAdvance.broke,
     }).catch((err) =>
       console.error("[applyDailyTask] streak notification failed:", err),
     );
