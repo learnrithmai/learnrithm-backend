@@ -25,8 +25,11 @@ interface GoogleOAuthConfig {
 }
 
 export const googleOAuthConfig: GoogleOAuthConfig = {
-  clientId: process.env.GOOGLE_CLIENT_ID || "290479659526-rf98v7p2fj24bglvso6br340gbvi7her.apps.googleusercontent.com",
-  clientSecret: process.env.GOOGLE_CLIENT_SECRET || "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",
+  // No hardcoded fallbacks: a stale fallback secret here silently paired with
+  // the current client ID and masked missing env config with Google
+  // "invalid_client" errors that were hard to trace. Env or nothing.
+  clientId: process.env.GOOGLE_CLIENT_ID || "",
+  clientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
   redirectUri: process.env.GOOGLE_REDIRECT_URI || "https://app.learnrithm.com/api/auth/google/callback",
 };
 
@@ -485,18 +488,27 @@ export const handleAppleCallback = asyncWrapper(
       try {
         log.info('🔐 Verifying Apple identity token...');
         const verifyStart = Date.now();
-        // Verify the identity token using Apple's public keys
-        const applePayload = await appleSignin.verifyIdToken(identityToken, {
-          audience: appleOAuthConfig.appId, // Your bundle identifier
-          ignoreExpiration: false,
-        });
-        log.info('✅ Apple identity token verified successfully:', {
-          sub: applePayload.sub?.substring(0, 10) + '...',
-          iss: applePayload.iss,
-          aud: applePayload.aud,
-          exp: new Date(Number(applePayload.exp) * 1000).toISOString(),
-          verificationTime: `${Date.now() - verifyStart}ms`
-        });
+        let applePayload;
+        try {
+          // Verify the identity token using Apple's public keys
+          applePayload = await appleSignin.verifyIdToken(identityToken, {
+            audience: appleOAuthConfig.appId, // Your bundle identifier
+            ignoreExpiration: false,
+          });
+          log.info('✅ Apple identity token verified successfully:', {
+            sub: applePayload.sub?.substring(0, 10) + '...',
+            iss: applePayload.iss,
+            aud: applePayload.aud,
+            exp: new Date(Number(applePayload.exp) * 1000).toISOString(),
+            verificationTime: `${Date.now() - verifyStart}ms`
+          });
+        } catch (verifyError: any) {
+          log.error('❌ Apple identity token verification failed:', verifyError);
+          return res.status(401).json({
+            error: 'Invalid Apple identity token',
+            details: verifyError.message
+          });
+        }
 
         // Verify that the sub (Apple user ID) matches what was sent from frontend
         if (applePayload.sub !== appleId) {
@@ -797,6 +809,20 @@ export const handleAppleCallback = asyncWrapper(
           userIp: req.metadata?.ip,
           userAgent: req.metadata?.userAgent,
         }).catch(err => log.warn('[Apple auth] Registration ad tracking failed:', err.message));
+
+        // Non-blocking country detection — the Apple path previously created
+        // users with country 'Unknown' and NEVER updated it (the Google
+        // blocks had this; Apple didn't).
+        getUserCountryFromRequest(req)
+          .then(detectedCountry => {
+            if (detectedCountry) {
+              log.info(`[Apple auth] Background country detection: ${detectedCountry}`);
+              prisma.user
+                .update({ where: { id: newUser.id }, data: { country: detectedCountry } })
+                .catch((err: any) => log.warn('[Apple auth] Country update failed:', err.message));
+            }
+          })
+          .catch((err: any) => log.warn('[Apple auth] Country detection failed:', err.message));
 
         // OPTIMIZATION: Make email services non-blocking - don't await them
         // Fire and forget - this saves 1-4 seconds from auth response time

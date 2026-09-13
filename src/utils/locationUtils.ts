@@ -40,22 +40,26 @@ export const detectCountryFromIP = async (ip: string): Promise<string | null> =>
   }
 
   try {
-    // Try multiple free IP geolocation APIs in order of preference
+    // Order matters — measured live Sep 2026:
+    //   ip-api.com  → 200 in ~200ms, reliable (45k/min free)
+    //   ipapi.co    → chronically 429 (rate-limited free tier) — burned 2.3s
+    //                  per attempt as the previous primary
+    //   ipwhois.app → 403 (dead); replaced by its maintained successor ipwho.is
     const apis = [
+      {
+        name: 'ip-api.com',
+        url: `http://ip-api.com/json/${ip}?fields=status,country`,
+        parse: (data: any) => (data.status === 'success' ? data.country : null),
+      },
+      {
+        name: 'ipwho.is',
+        url: `https://ipwho.is/${ip}`,
+        parse: (data: any) => (data.success ? data.country : null),
+      },
       {
         name: 'ipapi.co',
         url: `https://ipapi.co/${ip}/json/`,
         parse: (data: any) => data.country_name,
-      },
-      {
-        name: 'ip-api.com',
-        url: `http://ip-api.com/json/${ip}`,
-        parse: (data: any) => data.country,
-      },
-      {
-        name: 'ipwhois.app',
-        url: `https://ipwhois.app/${ip}/json/`,
-        parse: (data: any) => data.country,
       },
     ];
 
