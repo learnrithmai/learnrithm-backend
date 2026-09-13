@@ -38,6 +38,12 @@ COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 
+# yt-dlp — primary YouTube search backend (youtubeService.ts). Self-contained
+# static linux binary (no Python needed). Pinned to a known-good release; bump
+# occasionally so it keeps up with YouTube-side changes.
+ADD https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_linux /usr/local/bin/yt-dlp
+RUN chmod a+rx /usr/local/bin/yt-dlp
+
 # Express listens on 0.0.0.0:${PORT} (server.ts). Container defaultPort must match.
 EXPOSE 8080
 
