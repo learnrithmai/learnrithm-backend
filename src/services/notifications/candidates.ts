@@ -110,6 +110,7 @@ export function buildDeepLink(
       return `${SCHEME}dashboard`;
 
     case NotificationType.STREAK_AT_RISK:
+    case NotificationType.STREAK_BROKEN:
     case NotificationType.STREAK_EXTENDED:
     case NotificationType.STREAK_MILESTONE:
       return `${SCHEME}streak`;
@@ -240,6 +241,7 @@ export async function generateCandidates(
   const generators: Array<
     (ctx: NotificationContext) => Promise<NotificationCandidate | undefined>
   > = [
+    streakBrokenCandidate,
     streakAtRiskCandidate,
     milestoneCandidate,
     dailyCandidate,
@@ -292,6 +294,38 @@ export async function dailyCandidate(
     deepLink: ctx.activeCourseId
       ? buildDeepLink(NotificationType.COURSE_CONTINUATION, ctx.activeCourseId)
       : buildDeepLink(NotificationType.DAILY_LEARNING)
+  });
+}
+
+/**
+ * Streak-broken notice (restore window open).
+ *
+ * Fires when the streak actually broke and the user is still inside the
+ * 48h restore window — previously breaks were completely silent (the
+ * BROKEN status existed but nothing used it), so learners found out from
+ * the dashboard with no chance to restore. The streak var carried here is
+ * the length the streak HAD reached (it has already reset in UserProgress).
+ * Daily dedup means this lands at most once a day for the two window days.
+ */
+export async function streakBrokenCandidate(
+  ctx: NotificationContext
+): Promise<NotificationCandidate | undefined> {
+  if (ctx.streakStatus !== StreakStatus.BROKEN) return undefined;
+
+  const entry = findEntry(NotificationReason.STREAK_BROKEN);
+  if (!entry) return undefined;
+
+  // The broken length lives in UserProgress.lastBrokenStreak — surfaced on
+  // the context as longestStreak fallback when unavailable; the immediate
+  // send path (advance site) passes it explicitly as `streak`.
+  const vars: TemplateVars = { ...baseVars(ctx) };
+  if (typeof ctx.longestStreak === 'number' && !vars.streak) {
+    vars.streak = ctx.longestStreak;
+  }
+
+  return buildCandidate(entry, ctx, vars, {
+    entityType: 'streak',
+    deepLink: buildDeepLink(NotificationType.STREAK_BROKEN)
   });
 }
 

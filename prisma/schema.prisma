@@ -2233,7 +2233,7 @@ model NotificationPreference {
   quietHoursEnd             Int? // 0-23, user-local hour
   preferredLocalHour        Int? // learned/specified preferred study hour (0-23)
   minHoursBetweenNotifications Float? @default(3)
-  maxPerDay                 Int?     @default(3)
+  maxPerDay                 Int?     @default(20)
   timezone                  String? // IANA, mirrored from User for convenience
   createdAt                 DateTime @default(now())
   updatedAt                 DateTime @updatedAt

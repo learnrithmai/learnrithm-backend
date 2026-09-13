@@ -32,7 +32,7 @@ vi.mock('@/services/activityService', () => ({
 }));
 
 import prisma from '@/config/db/prisma';
-import { StreakStatus } from '@/notifications/constants';
+import { StreakStatus, NOTIFICATION_CONFIG } from '@/notifications/constants';
 import {
   countNotificationsToday,
   lastLearningAt,
@@ -177,7 +177,7 @@ describe('buildNotificationContext — fields', () => {
     expect(ctx?.prefs.enabled).toBe(true);
     expect(ctx?.prefs.learningReminders).toBe(false);
     expect(ctx?.prefs.courseReminders).toBe(true); // defaulted
-    expect(ctx?.prefs.maxPerDay).toBe(3); // NOTIFICATION_CONFIG.defaultMaxPerDay
+    expect(ctx?.prefs.maxPerDay).toBe(NOTIFICATION_CONFIG.defaultMaxPerDay);
   });
 
   it('falls back to default prefs when deviceService throws', async () => {
@@ -241,9 +241,26 @@ describe('deriveStreakStatus', () => {
         base({
           now: new Date('2026-01-15T12:00:00Z'),
           streakBrokenAt: new Date('2026-01-15T00:00:00Z'), // 12h ago
+          lastLearning: new Date('2026-01-14T10:00:00Z'), // hasn't returned since
         })
       )
     ).toBe(StreakStatus.BROKEN);
+  });
+
+  it('NOT broken once the learner has already returned (new streak underway)', () => {
+    // Real-world case: break happened yesterday, but the user is back today
+    // building a fresh streak. Sending "your streak ended" now would be stale
+    // and demoralizing exactly when they've re-engaged.
+    expect(
+      deriveStreakStatus(
+        base({
+          now: new Date('2026-01-15T12:00:00Z'),
+          streakBrokenAt: new Date('2026-01-14T22:00:00Z'), // 14h ago — inside window
+          lastLearning: new Date('2026-01-15T08:00:00Z'), // ...but learned today
+          currentStreak: 2,
+        })
+      )
+    ).toBe(StreakStatus.ACTIVE);
   });
 
   it('BROKEN takes precedence over PROTECTED/AT_RISK', () => {
@@ -292,7 +309,7 @@ describe('deriveStreakStatus', () => {
 describe('normalizePrefs', () => {
   it('returns defaults for null/undefined input', () => {
     expect(normalizePrefs(null).enabled).toBe(true);
-    expect(normalizePrefs(undefined).maxPerDay).toBe(3);
+    expect(normalizePrefs(undefined).maxPerDay).toBe(NOTIFICATION_CONFIG.defaultMaxPerDay);
   });
 
   it('preserves explicit values and fills gaps with defaults', () => {

@@ -34,6 +34,7 @@ import type { NotificationCandidate } from '@/notifications/types';
  */
 const URGENT_REASONS = new Set<string>([
   NotificationReason.STREAK_AT_RISK,
+  NotificationReason.STREAK_BROKEN, // 48h restore window — time-sensitive
   NotificationReason.STREAK_MILESTONE,
 ]);
 

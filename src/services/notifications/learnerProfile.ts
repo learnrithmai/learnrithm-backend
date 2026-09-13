@@ -125,17 +125,22 @@ export interface DeriveStreakStatusInput {
 export function deriveStreakStatus(input: DeriveStreakStatusInput): StreakStatus {
   const { streakBrokenAt, freezeCount, currentStreak, lastLearning, localDate, tz, now } = input;
 
-  // BROKEN: still inside the restore window (user can pay to revive it).
+  const learnedToday = lastLearning
+    ? localDayString(lastLearning, tz) === localDate
+    : false;
+
+  // BROKEN: still inside the restore window (user can pay to revive it) AND
+  // the learner hasn't already returned — once they log a new session day the
+  // new streak is underway and a "your streak ended" message would be stale
+  // (and demoralizing) exactly when they've just re-engaged.
   if (streakBrokenAt) {
     const windowMs = STREAK_RESTORE_WINDOW_HOURS * 3_600_000;
-    if (now.getTime() - streakBrokenAt.getTime() <= windowMs) {
+    const withinWindow = now.getTime() - streakBrokenAt.getTime() <= windowMs;
+    if (withinWindow && !learnedToday) {
       return StreakStatus.BROKEN;
     }
   }
 
-  const learnedToday = lastLearning
-    ? localDayString(lastLearning, tz) === localDate
-    : false;
   const wouldBreak = !learnedToday && currentStreak >= 1;
 
   if (wouldBreak && freezeCount > 0) return StreakStatus.PROTECTED;

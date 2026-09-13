@@ -97,6 +97,49 @@ export const STREAK_TEMPLATES: NotificationTemplateEntry[] = [
     ],
   },
 
+  // ─── Streak broken (restore window open) ─────────────────────────────────
+  {
+    id: 'streak.broken',
+    type: NotificationType.STREAK_BROKEN,
+    reason: NotificationReason.STREAK_BROKEN,
+    priority: 8,
+    variants: [
+      // restore hint — the 48h window makes this time-sensitive
+      (vars: TemplateVars) => {
+        const streak = vars.streak ?? 0;
+        if (streak >= 3) {
+          return {
+            title: `Your ${streak}-day streak ended`,
+            body: `It can be brought back within 2 days — after that it starts fresh. One session today is still worth logging.`,
+          };
+        }
+        return {
+          title: `Your streak ended`,
+          body: `It can be restored within 2 days. And either way, today's session still counts.`,
+        };
+      },
+      // plain acknowledgment — no pitch, just honesty + forward look
+      () => ({
+        title: `Streak reset`,
+        body: `Every streak ends somewhere. The next one starts with today's session.`,
+      }),
+      // perspective for long streaks
+      (vars: TemplateVars) => {
+        const streak = vars.streak ?? 0;
+        if (streak >= 30) {
+          return {
+            title: `A ${streak}-day run ended`,
+            body: `That run still counts — it's your longest yet to beat. Today starts the next one.`,
+          };
+        }
+        return {
+          title: `Streak reset`,
+          body: `Streaks are for momentum, not pressure. Pick it back up today.`,
+        };
+      },
+    ],
+  },
+
   // ─── Streak extended (same-day confirmation) ────────────────────────────
   {
     id: 'streak.extended',
