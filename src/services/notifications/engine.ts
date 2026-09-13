@@ -24,7 +24,18 @@ import {
 } from '@/services/notifications/eligibility';
 import { defaultRanker } from '@/services/notifications/ranker';
 import { sendCandidate } from '@/services/notifications/sender';
+import { NotificationReason } from '@/notifications/constants';
 import type { NotificationCandidate } from '@/notifications/types';
+
+/**
+ * Reasons allowed to exceed the user's soft daily cap by exactly one
+ * (mirrors `isUrgent` in eligibility): the streak-at-risk last-chance window
+ * and milestone moments. Never applies when the cap itself is 0.
+ */
+const URGENT_REASONS = new Set<string>([
+  NotificationReason.STREAK_AT_RISK,
+  NotificationReason.STREAK_MILESTONE,
+]);
 
 // ─── runEngineForUser ────────────────────────────────────────────────────────
 
@@ -100,14 +111,18 @@ export async function runEngineForUser(
       return { candidates: candidates.length, sent: 0 };
     }
 
-    // (5) Cap to the remaining daily quota. Floor at 1 so a single urgent
-    // candidate (e.g. STREAK_AT_RISK on the last chance window) still fires
-    // even if the user has already hit their soft daily cap.
-    const remaining = Math.max(
-      1,
-      (ctx.prefs?.maxPerDay ?? 0) - ctx.notificationsToday
-    );
-    const toSend = ranked.slice(0, remaining);
+    // (5) Cap to the remaining daily quota. A cap of 0 means ZERO — the old
+    // Math.max(1, …) floor forced at least one notification per day even for
+    // users who had opted down to none. At/over the cap, a single URGENT
+    // candidate (streak at-risk / milestone) may still fire — but never when
+    // the cap itself is 0.
+    const cap = ctx.prefs?.maxPerDay ?? 0;
+    const remaining = Math.max(0, cap - ctx.notificationsToday);
+    let toSend = ranked.slice(0, remaining);
+    if (toSend.length === 0 && remaining <= 0 && cap > 0) {
+      const urgent = ranked.find((c) => URGENT_REASONS.has(c.reason));
+      if (urgent) toSend = [urgent];
+    }
 
     // (6) Send. Sequential to respect the user's pacing; each send is
     // independent and isolated — one failure doesn't skip the rest.

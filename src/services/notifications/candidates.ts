@@ -60,10 +60,9 @@ const MS_PER_DAY = 86_400_000;
 /**
  * Aggregated template registry, searched by reason.
  *
- * Ordering is deliberate: `MILESTONE_TEMPLATES` is placed BEFORE
- * `STREAK_TEMPLATES` so its `streak.milestone` entry (reason STREAK_MILESTONE)
- * wins over the duplicate inside STREAK_TEMPLATES — the milestone module is
- * the dedicated, tier-scaled copy and should render for milestone candidates.
+ * `MILESTONE_TEMPLATES` is the single source of streak-milestone copy (tiered
+ * to the milestone ladder); STREAK_TEMPLATES no longer carries a duplicate
+ * entry — the old duplicate's tier gates sat between actual milestones.
  */
 const ALL_TEMPLATES: NotificationTemplateEntry[] = [
   ...MILESTONE_TEMPLATES,
@@ -199,6 +198,30 @@ function buildCandidate(
     entityType: opts.entityType,
     templateId
   };
+}
+
+/**
+ * Build a one-off candidate for an immediate (event-driven) notification —
+ * e.g. STREAK_EXTENDED the moment a learner logs today's session. Renders
+ * through the same template + variant machinery as scheduled candidates so
+ * immediate sends share the engine's voice, and carry the same shape so
+ * sendCandidate's idempotency/dedup logging applies.
+ */
+export function buildImmediateCandidate(
+  reason: NotificationReason,
+  ctx: NotificationContext,
+  extraVars: Partial<TemplateVars> = {},
+  opts: BuildCandidateOptions = {}
+): NotificationCandidate | undefined {
+  const entry = findEntry(reason);
+  if (!entry) return undefined;
+  const candidate = buildCandidate(entry, ctx, { ...baseVars(ctx), ...extraVars }, {
+    entityType: opts.entityType,
+    entityId: opts.entityId,
+    scheduledFor: ctx.now,
+    deepLink: opts.deepLink ?? buildDeepLink(entry.type, opts.entityId)
+  });
+  return candidate;
 }
 
 // ─── Orchestration ────────────────────────────────────────────────────────────

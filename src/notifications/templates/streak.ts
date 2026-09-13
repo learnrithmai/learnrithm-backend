@@ -40,9 +40,10 @@ export const STREAK_TEMPLATES: NotificationTemplateEntry[] = [
             body: `${streak} days and counting. One session today holds the line.`,
           };
         }
+        // "Still alive" reads overwrought for a 1–6 day streak — calm and plain.
         return {
-          title: `Your streak is still alive`,
-          body: `One session today is all it takes to keep your streak intact.`,
+          title: `Keep your streak going`,
+          body: `One session today keeps your streak intact.`,
         };
       },
 
@@ -79,7 +80,7 @@ export const STREAK_TEMPLATES: NotificationTemplateEntry[] = [
         if (streak > 0) {
           return {
             title: `Keep your streak going`,
-            body: `Day ${streak} is one session away from day ${streak + 1}.`,
+            body: `You're on day ${streak}. Today makes it ${streak + 1}.`,
           };
         }
         return {
@@ -127,67 +128,11 @@ export const STREAK_TEMPLATES: NotificationTemplateEntry[] = [
     ],
   },
 
-  // ─── Streak milestone (tiered recognition) ──────────────────────────────
-  {
-    id: 'streak.milestone',
-    type: NotificationType.STREAK_MILESTONE,
-    reason: NotificationReason.STREAK_MILESTONE,
-    priority: 7,
-    variants: [
-      // recognition
-      (vars: TemplateVars) => {
-        const { streak } = vars;
-        if (typeof streak !== 'number') {
-          return {
-            title: `Milestone reached`,
-            body: `A new milestone reached. Consistency is paying off.`,
-          };
-        }
-        return { title: `Milestone reached`, body: milestoneRecognition(streak) };
-      },
-      // identity
-      (vars: TemplateVars) => {
-        const { streak } = vars;
-        if (typeof streak !== 'number') {
-          return {
-            title: `Milestone reached`,
-            body: `A new milestone. Learning is becoming part of your routine.`,
-          };
-        }
-        return { title: `Milestone reached`, body: milestoneIdentity(streak) };
-      },
-      // forward-looking
-      (vars: TemplateVars) => {
-        const { streak } = vars;
-        if (typeof streak !== 'number') {
-          return {
-            title: `Milestone reached`,
-            body: `A new milestone. The next one starts with one session.`,
-          };
-        }
-        return { title: `Milestone reached`, body: milestoneForward(streak) };
-      },
-    ],
-  },
+  // ─── Streak milestone ─────────────────────────────────────────────────────
+  // NOTE: the milestone entry lives ONLY in templates/milestone.ts (tiered
+  // copy aligned to the milestone ladder). This module previously carried a
+  // duplicate entry whose tier helpers gated at 100/365 — thresholds that sit
+  // between actual milestones (the ladder is 3/7/14/30/60/90/180/365), so its
+  // "≥100" branch could only ever render at 180. Removed to keep one source
+  // of milestone copy.
 ];
-
-function milestoneRecognition(streak: number): string {
-  if (streak >= 365) return `${streak} days. That's a year of learning, give or take. Remarkable.`;
-  if (streak >= 100) return `${streak} days of learning. That's serious commitment.`;
-  if (streak >= 30) return `${streak} days. Your consistency is starting to show.`;
-  return `${streak} days. A real start.`;
-}
-
-function milestoneIdentity(streak: number): string {
-  if (streak >= 365) return `${streak} days in. Learning is clearly part of how you operate.`;
-  if (streak >= 100) return `${streak} days. Consistency like this turns into expertise.`;
-  if (streak >= 30) return `${streak} days of showing up. That's becoming a habit.`;
-  return `${streak} days in. The habit is taking shape.`;
-}
-
-function milestoneForward(streak: number): string {
-  if (streak >= 365) return `${streak} days and still going. The next session is where this continues.`;
-  if (streak >= 100) return `${streak} days done. The foundation only gets stronger from here.`;
-  if (streak >= 30) return `${streak} days in. You're well placed for the next stretch.`;
-  return `${streak} days done. The momentum is yours to keep.`;
-}

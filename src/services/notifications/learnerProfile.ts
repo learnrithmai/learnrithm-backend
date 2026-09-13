@@ -173,6 +173,9 @@ export async function buildNotificationContext(
     }
     if (!hasPushChannel) return null;
 
+    // Timezone: User.timezone is kept fresh by the expo-token registration
+    // route (the mobile client sends its IANA tz on every token refresh).
+    // UTC is the last resort only.
     const tz = user.timezone || 'UTC';
     const localDate = localDayString(now, tz);
     const localHour = computeLocalHour(now, tz);

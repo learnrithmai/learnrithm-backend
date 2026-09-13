@@ -280,37 +280,11 @@ export async function notifyQuizGenerated(
   }
 }
 
-/**
- * Daily streak reminder notification
- */
-export async function notifyStreakReminder(userId: string): Promise<void> {
-  await sendNotificationToUser(
-    userId,
-    "Don't break your streak! 🔥",
-    "You haven't studied today. Keep your momentum going!",
-    {
-      type: 'streak_reminder',
-    }
-  );
-}
-
-/**
- * Streak milestone notification
- */
-export async function notifyStreakMilestone(
-  userId: string,
-  days: number
-): Promise<void> {
-  await sendNotificationToUser(
-    userId,
-    `🔥 ${days} day streak!`,
-    "Incredible consistency! Keep it going!",
-    {
-      type: 'streak_milestone',
-      days,
-    }
-  );
-}
+// Removed: notifyStreakReminder / notifyStreakMilestone. They had zero callers
+// and carried exactly the voice the notification engine bans ("Don't break
+// your streak! 🔥" guilt copy). Streak notifications flow exclusively through
+// the engine (services/notifications) — see sendImmediateNotification for
+// event-driven streak moments.
 
 /**
  * Free plan limit approaching notification

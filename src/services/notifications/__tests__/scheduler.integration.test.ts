@@ -61,7 +61,7 @@ vi.mock('@/services/activityService', () => ({
 
 import prisma from '@/config/db/prisma';
 import { runEngineBatch } from '@/services/notifications/engine';
-import { runEngineTick } from '@/services/notifications/scheduler';
+import { runEngineTick, __resetSchedulerCursorForTests } from '@/services/notifications/scheduler';
 import { NOTIFICATION_CONFIG } from '@/notifications/constants';
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
@@ -74,6 +74,7 @@ const mockRunEngineBatch = runEngineBatch as unknown as ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  __resetSchedulerCursorForTests();
   mockRunEngineBatch.mockResolvedValue({ processed: 0, sent: 0 });
   mp.device.findMany.mockResolvedValue([]);
   mp.user.findMany.mockResolvedValue([]);
@@ -97,44 +98,66 @@ describe('runEngineTick — candidate selection (Phase 17/40/44)', () => {
 
     await runEngineTick();
 
-    // (a) device.findMany asked for distinct active-device userIds, paginated.
+    // (a) device.findMany asked for ALL distinct active-device userIds —
+    // id-only projection, no take. The ring cursor (not a query cap) limits
+    // per-tick work, so users beyond the first batch are still rotated
+    // through on later ticks instead of being starved forever.
     const deviceCall = mp.device.findMany.mock.calls[0][0];
     expect(deviceCall.where).toEqual({ isActive: true });
     expect(deviceCall.distinct).toEqual(['userId']);
     expect(deviceCall.select).toEqual({ userId: true });
-    expect(deviceCall.take).toBe(NOTIFICATION_CONFIG.schedulerBatchSize);
+    expect(deviceCall.take).toBeUndefined();
 
     // (b) user.findMany received the device-userids in `id.in` AND the engine-
-    // relevant filters (notificationsEnabled, not archived). Timezone is NOT
-    // required — the engine defaults null to UTC in buildNotificationContext.
+    // relevant filters (notificationsEnabled, not archived), ordered for a
+    // deterministic ring. Timezone is NOT required — the engine defaults
+    // null to UTC in buildNotificationContext (and the expo-token route
+    // backfills User.timezone from the client).
     const userCall = mp.user.findMany.mock.calls[0][0];
     expect(userCall.where.id.in).toEqual(['u1', 'u2', 'u3']);
     expect(userCall.where.notificationsEnabled).toBe(true);
     expect(userCall.where.timezone).toBeUndefined();
     expect(userCall.where.archived).toBe(false);
     expect(userCall.select).toEqual({ id: true });
-    expect(userCall.take).toBe(NOTIFICATION_CONFIG.schedulerBatchSize);
+    expect(userCall.orderBy).toEqual({ id: 'asc' });
+    expect(userCall.take).toBeUndefined();
 
     // (c) Only the qualifying user (u1) is handed to the engine.
     expect(mockRunEngineBatch).toHaveBeenCalledTimes(1);
     expect(mockRunEngineBatch).toHaveBeenCalledWith(['u1']);
   });
 
-  it('respects schedulerBatchSize pagination on both queries', async () => {
-    // Even if the device table returns the full batch, both findMany calls must
-    // cap at schedulerBatchSize — the user query cap prevents a runaway fan-out
-    // when the device index is much larger than the engine can chew per tick.
-    mp.device.findMany.mockResolvedValue([{ userId: 'u1' }]);
-    mp.user.findMany.mockResolvedValue([{ id: 'u1' }]);
+  it('rotates through users in schedulerBatchSize rings — nobody is starved', async () => {
+    // With MORE eligible users than schedulerBatchSize, each tick processes a
+    // different ring slice; over enough ticks everyone is processed and the
+    // cursor wraps. (The old behavior — `take` on both queries — meant users
+    // past the first batch were never evaluated at all.)
+    const total = NOTIFICATION_CONFIG.schedulerBatchSize + 7;
+    const all = Array.from({ length: total }, (_, i) => ({ id: `u${i}` }));
+    mp.device.findMany.mockResolvedValue(all.map((u) => ({ userId: u.id })));
+    mp.user.findMany.mockResolvedValue(all);
 
     await runEngineTick();
+    expect(mockRunEngineBatch).toHaveBeenCalledTimes(1);
+    const first = mockRunEngineBatch.mock.calls[0][0];
+    expect(first).toHaveLength(NOTIFICATION_CONFIG.schedulerBatchSize);
+    expect([...first]).toEqual(all.slice(0, NOTIFICATION_CONFIG.schedulerBatchSize).map((u) => u.id));
 
-    expect(mp.device.findMany.mock.calls[0][0].take).toBe(
-      NOTIFICATION_CONFIG.schedulerBatchSize
-    );
-    expect(mp.user.findMany.mock.calls[0][0].take).toBe(
-      NOTIFICATION_CONFIG.schedulerBatchSize
-    );
+    await runEngineTick();
+    const second = mockRunEngineBatch.mock.calls[1][0];
+    // Cursor advanced: the second tick picks up the remaining 7 and wraps
+    // around to the start for the rest of the batch.
+    expect(second).toHaveLength(NOTIFICATION_CONFIG.schedulerBatchSize);
+    expect(second[0]).toBe(`u${NOTIFICATION_CONFIG.schedulerBatchSize}`);
+    expect(new Set(second).size).toBe(NOTIFICATION_CONFIG.schedulerBatchSize);
+
+    // Full-cycle coverage: after enough ticks every user has been processed.
+    const seen = new Set<string>([...first, ...second]);
+    for (let t = 0; t < Math.ceil(total / NOTIFICATION_CONFIG.schedulerBatchSize); t++) {
+      await runEngineTick();
+      mockRunEngineBatch.mock.calls.at(-1)![0].forEach((id: string) => seen.add(id));
+    }
+    expect(seen.size).toBe(total);
   });
 
   it('skips users that appear in device rows but fail the user filter', async () => {

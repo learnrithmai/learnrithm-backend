@@ -64,8 +64,25 @@ router.post(
       ...(deviceId !== undefined ? { deviceId } : {}),
       ...(appVersion !== undefined ? { appVersion } : {}),
       ...(bundleId !== undefined ? { bundleId } : {}),
-      ...(typeof timezone === 'string' && timezone ? { timezone } : {}),
     });
+
+    // Persist the client's IANA timezone on the User. The notification
+    // engine's streak/daily logic keys on User.timezone — before this, the
+    // phone's timezone was sent on every registration and silently dropped
+    // (the Device model has no timezone field), so most users fell back to
+    // UTC and "today" in their notifications was wrong. Writing it here (on
+    // every registration, not just when null) also keeps it accurate when
+    // the learner travels. Best-effort: never fails the registration.
+    if (typeof timezone === 'string' && timezone.trim() !== '') {
+      prisma.user
+        .update({
+          where: { id: user.id },
+          data: { timezone: timezone.trim() },
+        })
+        .catch((err: unknown) =>
+          console.warn('[expo-token] timezone update failed', err)
+        );
+    }
 
     return res.status(200).json({
       success: true,

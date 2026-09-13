@@ -28,8 +28,8 @@
 import prisma from '@/config/db/prisma';
 import { advanceDayStreak } from '@/utils/streakEngine';
 import type { AdvanceStreakResult } from '@/utils/streakEngine';
-import { NotificationType, NotificationReason } from '@/notifications/constants';
-import * as notificationRouter from '@/services/notificationRouter';
+import { NotificationReason } from '@/notifications/constants';
+import { sendImmediateNotification } from '@/services/notifications/sender';
 
 // ─── Public API ──────────────────────────────────────────────────────────────
 
@@ -166,25 +166,23 @@ async function persistAdvance(
 function emitSideEffects(userId: string, result: AdvanceStreakResult, now: Date): void {
   const tasks: Promise<unknown>[] = [];
 
+  // Immediate lifecycle notifications go through the engine's full pipeline
+  // (templates, preferences, quiet hours, dedup logging) — NOT the raw push
+  // router. The router bypassed all of that: hardcoded off-voice copy, no
+  // NotificationLog row (so the scheduler's dedup couldn't see it and the
+  // milestone double-fired minutes later with different copy), and no
+  // quiet-hours / category-opt-out respect.
   if (result.isMilestone) {
     tasks.push(
-      sendNotification(
-        NotificationType.STREAK_MILESTONE,
-        userId,
-        `${result.newStreak}-day streak`,
-        `You've reached a ${result.newStreak}-day streak. Quiet work adds up.`,
-        { type: NotificationType.STREAK_MILESTONE, streak: result.newStreak }
-      )
+      sendImmediateNotification(NotificationReason.STREAK_MILESTONE, userId, {
+        streak: result.newStreak
+      }, { entityType: 'streak' })
     );
   } else if (result.extended) {
     tasks.push(
-      sendNotification(
-        NotificationType.STREAK_EXTENDED,
-        userId,
-        'Streak extended',
-        `Day ${result.newStreak}. One session at a time — it's adding up.`,
-        { type: NotificationType.STREAK_EXTENDED, streak: result.newStreak }
-      )
+      sendImmediateNotification(NotificationReason.STREAK_EXTENDED, userId, {
+        streak: result.newStreak
+      }, { entityType: 'streak' })
     );
   }
 
@@ -197,30 +195,6 @@ function emitSideEffects(userId: string, result: AdvanceStreakResult, now: Date)
       `[streakService] side effect failed for ${userId}:`,
       err instanceof Error ? err.message : err
     )
-  );
-}
-
-/**
- * Wrapper around the legacy notificationRouter. The router's own `NotificationType`
- * enum is a subset that does not yet include the engagement codes
- * (STREAK_EXTENDED / STREAK_AT_RISK). We pass the canonical type from
- * `@/notifications/constants` and cast for the router's nominal type; if the
- * router has no route for a type yet, the throw is caught by the caller's
- * `.catch(console.warn)` and the streak write is unaffected.
- */
-function sendNotification(
-  type: NotificationType,
-  userId: string,
-  title: string,
-  body: string,
-  data?: Record<string, unknown>
-): Promise<unknown> {
-  return notificationRouter.sendNotification(
-    type as unknown as notificationRouter.NotificationType,
-    userId,
-    title,
-    body,
-    data
   );
 }
 
