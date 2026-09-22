@@ -49,3 +49,5 @@ temp/
 
 # Eslint configuration and test
 eslint.config.js
+# Exam bank ingest download cache
+.cache/
