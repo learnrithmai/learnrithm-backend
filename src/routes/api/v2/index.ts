@@ -20,6 +20,7 @@ import aiRouter from "./ai";
 import chatRouter from "./chat";
 import uploadRouter from "./upload";
 import quizRouter from "./quiz";
+import examsRouter from "./exams";
 import courseRouter from "./course";
 import subscriptionsRouter from "./subscriptions";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
@@ -50,6 +51,7 @@ router.use("/health", healthRouter);
 router.use("/auth", authRouter);
 router.use("/oauth", oauthRouter);
 router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhooks
+router.use("/exams", examsRouter); // exam bank catalog (public — powers pre-signup exam picker)
 
 //* ---------- Protected routes ------------
 router.use("/user", user);

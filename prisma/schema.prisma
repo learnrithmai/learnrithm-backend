@@ -2377,3 +2377,57 @@ type AssignmentQuestionResult {
   gradingMethod   String
   studentAnswer   String?
 }
+
+// ─── Exam Question Bank (quiz mode — real past-exam questions) ─────────────
+// See docs/EXAM_BANK_INTEGRATION_PLAN.md. Additive-only; nothing existing
+// depends on these models.
+
+/// Catalog row per exam. Backend is the source of truth for the exam picker
+/// in both clients (replaces web-app static exam-data.ts).
+model ExamBankExam {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  slug      String   @unique // 'regents-algebra-i', 'gre', ...
+  name      String
+  category  String // 'undergraduate' | 'secondary' | 'language' | ...
+  region    String? // 'US', 'NG', 'TW', 'global'
+  /// [{ id, name }] — mirrors the web app's ExamSubject shape
+  subjects  Json
+  /// Years with ≥1 ingested question (kept in sync by the ingest pipeline)
+  years     String[]
+  source    String // 'nysed-regents' | 'moex-tw' | ...
+  /// License posture of the dataset these questions came from
+  license   String // 'us-state-released' | 'gov-open-data' | 'apache-2.0'
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([category])
+}
+
+/// One ingested question. Mirrors the canonical quiz question contract from
+/// services/quiz/quizGenerationService.ts plus provenance for dedup/license.
+model ExamBankQuestion {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  examSlug      String
+  subjectId     String?
+  year          String?
+  language      String   @default("en")
+  question      String
+  options       String[]
+  correctAnswer String
+  explanation   String?
+  difficulty    String   @default("medium")
+  /// Image-bearing questions (diagrams/graphs) — hosted URL
+  imageUrl      String?
+  sourceDataset String // 'nysed-regents' | 'moex-tw' | ...
+  /// Original dataset's id for this question, if any
+  sourceRef     String?
+  /// sha256(normalized question + options) — idempotent ingest dedup key
+  contentHash   String   @unique
+  timesAnswered BigInt   @default(0)
+  timesCorrect  BigInt   @default(0)
+  createdAt     DateTime @default(now())
+
+  @@index([examSlug, subjectId, year])
+  @@index([examSlug, year])
+}

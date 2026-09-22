@@ -29,10 +29,20 @@
     "test:coverage": "vitest --coverage",
     "test:openai": "node test-openai-key.js",
     "test:pdf": "node test-pdf-extraction.js",
+    "ingest:regents": "tsx --env-file .env.development.local src/services/examBank/ingest/regents.ts",
+    "ingest:hf": "tsx --env-file .env.development.local src/services/examBank/ingest/hfDataset.ts",
     "cf:deploy": "wrangler deploy",
     "cf:dev": "wrangler dev",
     "cf:tail": "wrangler tail",
-    "cf:typecheck": "tsc --noEmit -p cloudflare/tsconfig.json"
+    "cf:typecheck": "tsc --noEmit -p cloudflare/tsconfig.json",
+    "ingest:jamb": "tsx --env-file .env.development.local src/services/examBank/ingest/jamb.ts",
+    "ingest:nigeria": "tsx --env-file .env.development.local src/services/examBank/ingest/nigeria.ts",
+    "ingest:official": "tsx --env-file .env.development.local src/services/examBank/ingest/officialTests.ts",
+    "ingest:india-entrance": "tsx --env-file .env.development.local src/services/examBank/ingest/indiaEntrance.ts",
+    "ingest:india-boards": "tsx --env-file .env.development.local src/services/examBank/ingest/indiaBoards.ts",
+    "ingest:postutme": "tsx --env-file .env.development.local src/services/examBank/ingest/postutme.ts",
+    "ingest:gate-kcse": "tsx --env-file .env.development.local src/services/examBank/ingest/gateKcse.ts",
+    "ingest:enem": "tsx --env-file .env.development.local src/services/examBank/ingest/enem.ts"
   },
   "repository": {
     "type": "git",
