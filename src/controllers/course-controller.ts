@@ -22,6 +22,7 @@ import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { createTopicsForCourse } from "@/services/course/topicCreationService";
 import { notifyCourseGenerated } from "@/services/oneSignalService";
+import { notifyTelegramActivity } from "@/services/telegramActivityNotifier";
 import { emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiring';
 import { generateCourseSummary } from '@/services/course/adaptive/courseSummaryService';
 import { extractLessonTitles } from '@/controllers/adaptive-course-controller';
@@ -494,6 +495,9 @@ export const createCourse = async (req: Request, res: Response) => {
       entityType: "course",
       metadata: { title: course.title, mainTopic: course.mainTopic },
     }).catch((error) => logger.warn('[Course] activity event failed:', error));
+
+    // Non-blocking founder Telegram alert
+    notifyTelegramActivity('course_created', user.id, course.title).catch(() => {});
   }
 
   res.status(201).json({ success: true, course, message: "Course created successfully" });
