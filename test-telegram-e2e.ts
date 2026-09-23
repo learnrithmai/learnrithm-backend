@@ -186,6 +186,28 @@ async function main() {
   const expectedSignupsW = await usersIn(lagosWeek.start, lagosWeek.end);
   check('weekly: embeds verified signups (Lagos week)', weekly.includes(`This week: ${expectedSignupsW}`), true);
 
+  // Monthly + yearly builders: verified signups for the previous Lagos month/year.
+  const { buildMonthlyReportText, buildYearlyReportText } = await import('./src/services/telegramDigestService');
+  const monthly = await buildMonthlyReportText();
+  check('monthly: no streaks', /streak/i.test(monthly), false);
+  const lagosShifted2 = new Date(Date.now() + LAGOS);
+  const mm = lagosShifted2.getUTCMonth();
+  const yy = lagosShifted2.getUTCFullYear();
+  const monthWindow = {
+    start: new Date(Date.UTC(yy, mm - 1, 1) - LAGOS),
+    end: new Date(Date.UTC(yy, mm, 1) - LAGOS),
+  };
+  check('monthly: embeds verified signups (Lagos month)', monthly.includes(`This month: ${await usersIn(monthWindow.start, monthWindow.end)}`), true);
+  check('monthly: AI take well-formed or absent', !monthly.includes('AI take') || monthly.includes('<b>AI take</b>'), true);
+
+  const yearly = await buildYearlyReportText();
+  check('yearly: no streaks', /streak/i.test(yearly), false);
+  const yearWindow = {
+    start: new Date(Date.UTC(yy - 1, 0, 1) - LAGOS),
+    end: new Date(Date.UTC(yy, 0, 1) - LAGOS),
+  };
+  check('yearly: embeds verified signups (Lagos year)', yearly.includes(`This year: ${await usersIn(yearWindow.start, yearWindow.end)}`), true);
+
   const stats = await handleTelegramCommand('/stats');
   check('/stats: no streaks', /streak/i.test(stats.text), false);
   check('/stats: has money section', stats.text.includes('Money today'), true);
