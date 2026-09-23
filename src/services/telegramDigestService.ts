@@ -287,6 +287,181 @@ export async function sendWeeklyReport(): Promise<{ sent: boolean }> {
 }
 
 // ────────────────────────────────────────────────────────────────
+// Monthly report (fires the 1st at 09:03 Lagos; covers the month
+// just ended — previous Lagos calendar month)
+// ────────────────────────────────────────────────────────────────
+
+function monthLabel(year: number, monthIndex: number): string {
+  return new Date(Date.UTC(year, monthIndex, 1)).toLocaleDateString('en-GB', {
+    timeZone: 'UTC', month: 'long', year: 'numeric',
+  });
+}
+
+export async function buildMonthlyReportText(): Promise<string> {
+  // Current Lagos year/month (Lagos = UTC+1).
+  const shifted = new Date(Date.now() + LAGOS_OFFSET_MS);
+  const y = shifted.getUTCFullYear();
+  const m = shifted.getUTCMonth();
+  // Previous Lagos calendar month: [1st (prev month) 00:00 Lagos, 1st (this month) 00:00 Lagos).
+  const month = { start: new Date(Date.UTC(y, m - 1, 1) - LAGOS_OFFSET_MS), end: new Date(Date.UTC(y, m, 1) - LAGOS_OFFSET_MS) };
+  const prev = { start: new Date(Date.UTC(y, m - 2, 1) - LAGOS_OFFSET_MS), end: month.start };
+
+  const [
+    signupsM, signupsPrev,
+    activeM, activePrev,
+    coursesM, quizzesM,
+    total,
+    revenueM,
+    topCountries, topSources,
+  ] = await Promise.all([
+    signupsIn(month.start, month.end),
+    signupsIn(prev.start, prev.end),
+    activeUsersIn(month.start, month.end),
+    activeUsersIn(prev.start, prev.end),
+    eventCountIn(ACTIVITY_EVENT.courseCreated, month.start, month.end),
+    eventCountIn(ACTIVITY_EVENT.quizCompleted, month.start, month.end),
+    totalUsers(),
+    liveRevenue(month.start, month.end),
+    signupBreakdown('country', month.start, month.end),
+    signupBreakdown('howDidYouFindUs', month.start, month.end),
+  ]);
+
+  const totalPayments =
+    revenueM.paystack.paymentCount + revenueM.polar.paymentCount + revenueM.revenuecat.paymentCount;
+
+  const lines: string[] = [];
+  lines.push(`<b>Monthly report — ${monthLabel(m === 0 ? y - 1 : y, m - 1)}</b>`);
+  lines.push('');
+  lines.push('<b>New signups</b>');
+  lines.push(`This month: ${signupsM}`);
+  lines.push(`Previous month: ${signupsPrev} — ${trendPercent(signupsM, signupsPrev)}`);
+  lines.push('');
+  lines.push('<b>Active users (people who actually used the app)</b>');
+  lines.push(`This month: ${activeM}`);
+  lines.push(`Previous month: ${activePrev} — ${trendPercent(activeM, activePrev)}`);
+  lines.push('');
+  lines.push('<b>In the app</b>');
+  lines.push(`Courses created: ${coursesM}`);
+  lines.push(`Quizzes completed: ${quizzesM}`);
+  lines.push('');
+  lines.push('<b>Money this month</b>');
+  lines.push(...revenueSection(revenueM));
+  lines.push(`Payments: ${totalPayments}`);
+  lines.push('');
+  lines.push(await proLine());
+  lines.push('');
+  lines.push(`Total users: ${total.toLocaleString('en-US')}`);
+  lines.push('');
+  lines.push("<b>This month's signups</b>");
+  lines.push(`Top countries: ${breakdownLine(topCountries)}`);
+  lines.push(`How they found us: ${breakdownLine(topSources)}`);
+
+  const ai = await aiStatsCommentary(lines.join('\n'));
+  if (ai) {
+    lines.push('');
+    lines.push('<b>AI take</b>');
+    lines.push(escapeHtml(ai));
+  }
+
+  return lines.join('\n');
+}
+
+export async function sendMonthlyReport(): Promise<{ sent: boolean }> {
+  try {
+    const text = await buildMonthlyReportText();
+    const result = await sendTelegramMessage(text);
+    console.log(`[Telegram Digest] Monthly report ${result.sent ? '✅ sent' : `❌ ${result.error}`}`);
+    return result;
+  } catch (error: any) {
+    console.warn('[Telegram Digest] Monthly failed:', error?.message ?? error);
+    return { sent: false };
+  }
+}
+
+// ────────────────────────────────────────────────────────────────
+// Yearly report (fires Jan 1 at 09:03 Lagos; covers the year just
+// ended — previous Lagos calendar year)
+// ────────────────────────────────────────────────────────────────
+
+export async function buildYearlyReportText(): Promise<string> {
+  const shifted = new Date(Date.now() + LAGOS_OFFSET_MS);
+  const y = shifted.getUTCFullYear();
+  const year = { start: new Date(Date.UTC(y - 1, 0, 1) - LAGOS_OFFSET_MS), end: new Date(Date.UTC(y, 0, 1) - LAGOS_OFFSET_MS) };
+  const prev = { start: new Date(Date.UTC(y - 2, 0, 1) - LAGOS_OFFSET_MS), end: year.start };
+
+  const [
+    signupsYr, signupsPrev,
+    activeYr, activePrev,
+    coursesYr, quizzesYr,
+    total,
+    revenueYr,
+    topCountries, topSources,
+  ] = await Promise.all([
+    signupsIn(year.start, year.end),
+    signupsIn(prev.start, prev.end),
+    activeUsersIn(year.start, year.end),
+    activeUsersIn(prev.start, prev.end),
+    eventCountIn(ACTIVITY_EVENT.courseCreated, year.start, year.end),
+    eventCountIn(ACTIVITY_EVENT.quizCompleted, year.start, year.end),
+    totalUsers(),
+    liveRevenue(year.start, year.end),
+    signupBreakdown('country', year.start, year.end),
+    signupBreakdown('howDidYouFindUs', year.start, year.end),
+  ]);
+
+  const totalPayments =
+    revenueYr.paystack.paymentCount + revenueYr.polar.paymentCount + revenueYr.revenuecat.paymentCount;
+
+  const lines: string[] = [];
+  lines.push(`<b>Yearly report — ${y - 1}</b>`);
+  lines.push('');
+  lines.push('<b>New signups</b>');
+  lines.push(`This year: ${signupsYr}`);
+  lines.push(`Previous year: ${signupsPrev} — ${trendPercent(signupsYr, signupsPrev)}`);
+  lines.push('');
+  lines.push('<b>Active users (people who actually used the app)</b>');
+  lines.push(`This year: ${activeYr}`);
+  lines.push(`Previous year: ${activePrev} — ${trendPercent(activeYr, activePrev)}`);
+  lines.push('');
+  lines.push('<b>In the app</b>');
+  lines.push(`Courses created: ${coursesYr}`);
+  lines.push(`Quizzes completed: ${quizzesYr}`);
+  lines.push('');
+  lines.push('<b>Money this year</b>');
+  lines.push(...revenueSection(revenueYr));
+  lines.push(`Payments: ${totalPayments}`);
+  lines.push('');
+  lines.push(await proLine());
+  lines.push('');
+  lines.push(`Total users: ${total.toLocaleString('en-US')}`);
+  lines.push('');
+  lines.push("<b>This year's signups</b>");
+  lines.push(`Top countries: ${breakdownLine(topCountries)}`);
+  lines.push(`How they found us: ${breakdownLine(topSources)}`);
+
+  const ai = await aiStatsCommentary(lines.join('\n'));
+  if (ai) {
+    lines.push('');
+    lines.push('<b>AI take</b>');
+    lines.push(escapeHtml(ai));
+  }
+
+  return lines.join('\n');
+}
+
+export async function sendYearlyReport(): Promise<{ sent: boolean }> {
+  try {
+    const text = await buildYearlyReportText();
+    const result = await sendTelegramMessage(text);
+    console.log(`[Telegram Digest] Yearly report ${result.sent ? '✅ sent' : `❌ ${result.error}`}`);
+    return result;
+  } catch (error: any) {
+    console.warn('[Telegram Digest] Yearly failed:', error?.message ?? error);
+    return { sent: false };
+  }
+}
+
+// ────────────────────────────────────────────────────────────────
 // Scheduler registration (09:03 Africa/Lagos; UTC+1, no DST)
 // ────────────────────────────────────────────────────────────────
 
@@ -310,5 +485,15 @@ export function initTelegramDigestScheduler(): void {
     sendWeeklyReport().catch((err) => console.warn('[Telegram Digest] Weekly cron error:', err?.message ?? err));
   }, { timezone: 'Africa/Lagos' });
 
-  console.log('[Telegram Digest] ✅ Registered daily (23:59) + weekly (Mon 09:03) Africa/Lagos');
+  // 1st of each month 09:03 Lagos — previous calendar month.
+  cron.schedule('3 9 1 * *', () => {
+    sendMonthlyReport().catch((err) => console.warn('[Telegram Digest] Monthly cron error:', err?.message ?? err));
+  }, { timezone: 'Africa/Lagos' });
+
+  // January 1st 09:03 Lagos — previous calendar year.
+  cron.schedule('3 9 1 1 *', () => {
+    sendYearlyReport().catch((err) => console.warn('[Telegram Digest] Yearly cron error:', err?.message ?? err));
+  }, { timezone: 'Africa/Lagos' });
+
+  console.log('[Telegram Digest] ✅ Registered daily (23:59) + weekly (Mon 09:03) + monthly (1st 09:03) + yearly (Jan 1 09:03) Africa/Lagos');
 }
