@@ -15,6 +15,9 @@ import {
   generateBankQuiz,
   getExamCatalog,
 } from "@/services/examBank/bankService";
+import { recordEvent } from "@/services/activityService";
+import { ActivityEventType } from "@/notifications/constants";
+import { notifyTelegramActivity } from "@/services/telegramActivityNotifier";
 import logger from "@/utils/chalkLogger";
 
 interface GenerateFromBankBody {
@@ -89,6 +92,27 @@ export const generateFromBank = async (req: Request, res: Response) => {
       questionCount,
       shuffle,
     });
+
+    // Bank quizzes previously emitted NO activity signal — they were invisible
+    // to analytics (and the founder Telegram alerts) until submission. Record
+    // QUIZ_CREATED here so creation counts cover AI + bank quizzes alike.
+    const user = req.user as { id?: string } | undefined;
+    if (user?.id) {
+      const title = [
+        quiz?.topic ?? examSlug,
+        year,
+        subjectId,
+        "(exam bank)",
+      ].filter(Boolean).join(" · ");
+      void recordEvent({
+        userId: user.id,
+        eventType: ActivityEventType.QUIZ_CREATED,
+        entityType: "quiz",
+        entityId: examSlug,
+        metadata: { title, source: "exam_bank" },
+      }).catch(() => {});
+      notifyTelegramActivity("quiz_created", user.id, title).catch(() => {});
+    }
 
     return res.status(200).json({
       success: true,
