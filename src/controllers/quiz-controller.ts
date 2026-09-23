@@ -16,6 +16,7 @@ import prisma from "@/config/db/prisma";
 import { z } from "zod";
 import { sendEmail } from "@/utils/emailUtils";
 import { notifyQuizGenerated } from "@/services/oneSignalService";
+import { notifyTelegramActivity } from "@/services/telegramActivityNotifier";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { emitQuizEvidence } from "@/services/mastery/learningEventWiring";
@@ -217,6 +218,9 @@ export const createSession = async (req: Request, res: Response) => {
     entityType: "quiz",
     metadata: { title: created.title },
   }).catch((e) => console.warn("[quiz] activity event failed:", e));
+
+  // Non-blocking founder Telegram alert
+  notifyTelegramActivity('quiz_created', user.id, created.title).catch(() => {});
 
   res.status(201).json({
     success: true,
