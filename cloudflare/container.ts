@@ -49,6 +49,11 @@ export const FORWARD_ENV: readonly string[] = [
   "META_COMPLETE_REGISTRATION_EVENT_ID", "META_PURCHASE_EVENT_ID", "META_INITIATE_CHECKOUT_EVENT_ID",
   "TIKTOK_PIXEL_ID", "TIKTOK_ACCESS_TOKEN",
   "APPSFLYER_API_TOKEN", "APPSFLYER_APP_ID",
+  // Telegram founder signup notifications
+  "TELEGRAM_BOT_TOKEN", "TELEGRAM_SIGNUP_CHAT_ID", "TELEGRAM_WEBHOOK_SECRET",
+  // RevenueCat v2 secret key (sk_...) + project id — enables LIVE aggregate
+  // revenue/subscription metrics from RevenueCat in Telegram reports.
+  "REVENUECAT_V2_SECRET_KEY", "REVENUECAT_PROJECT_ID",
 ];
 
 /**

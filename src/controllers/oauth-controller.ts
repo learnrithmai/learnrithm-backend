@@ -9,6 +9,7 @@ import { createOrUpdateContact } from "@/services/brevoService";
 import { convertKitService } from "@/services/convertkit.service";
 import { getUserCountryFromRequest } from "@/utils/locationUtils";
 import { dispatchRegistrationEvent } from "@/services/adTracking";
+import { notifyTelegramSignup } from "@/services/telegramSignupNotifier";
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
 import appleSignin from "apple-signin-auth";
@@ -162,6 +163,9 @@ export const handleGoogleCallback = asyncWrapper(
           userIp: req.metadata?.ip,
           userAgent: req.metadata?.userAgent,
         }).catch(err => log.warn('[Google OAuth] Registration ad tracking failed:', err.message));
+
+        // Non-blocking Telegram signup notification to the founder
+        notifyTelegramSignup(newUser.id).catch(() => {});
 
         // Non-blocking country detection - update user country in background
         getUserCountryFromRequest(req)
@@ -810,6 +814,9 @@ export const handleAppleCallback = asyncWrapper(
           userAgent: req.metadata?.userAgent,
         }).catch(err => log.warn('[Apple auth] Registration ad tracking failed:', err.message));
 
+        // Non-blocking Telegram signup notification to the founder
+        notifyTelegramSignup(newUser.id).catch(() => {});
+
         // Non-blocking country detection — the Apple path previously created
         // users with country 'Unknown' and NEVER updated it (the Google
         // blocks had this; Apple didn't).
@@ -963,6 +970,9 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
           ...(detectedCountry && { country: detectedCountry }),
         } as any,
       });
+
+      // Non-blocking Telegram signup notification to the founder
+      notifyTelegramSignup(newUser.id).catch(() => {});
 
       // Send welcome email
       await createOrUpdateContact({

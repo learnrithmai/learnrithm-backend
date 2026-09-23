@@ -12,6 +12,7 @@ import { paystackService } from '@/utils/paystackUtils';
 import type { Prisma } from '@prisma/client';
 import { notifyWelcomePro } from '@/services/oneSignalService';
 import { applyUserEntitlement } from '@/utils/paymentUtils';
+import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -262,7 +263,7 @@ async function handlePaymentSuccess(data: PaystackWebhookBody['data']): Promise<
       // not guaranteed to be a Prisma user id, so the email lookup is authoritative.
       const user = await prisma.user.findUnique({
         where: { email: customer.email },
-        select: { id: true },
+        select: { id: true, name: true, country: true },
       });
 
       if (!user) {
@@ -296,8 +297,33 @@ async function handlePaymentSuccess(data: PaystackWebhookBody['data']): Promise<
       );
 
       log.info(`Payment success processed for subscription ${subscriptionCode}`);
+
+      // Non-blocking founder Telegram alert
+      notifyTelegramPurchase({
+        eventType: 'purchase',
+        platform: 'Paystack',
+        user: {
+          id: user?.id ?? (metadata.userId as string) ?? customer.email,
+          name: user?.name,
+          email: customer.email,
+          country: user?.country,
+        },
+        amount: amount ? paystackService.convertFromKobo(amount) : undefined,
+        currency: 'NGN',
+        product: (metadata.planType as string) || 'monthly',
+      }).catch(() => {});
     } else {
       log.info(`Regular payment processed for transaction ${id}, amount: ${amount}`);
+
+      // Non-blocking founder Telegram alert (one-off payment)
+      notifyTelegramPurchase({
+        eventType: 'purchase',
+        platform: 'Paystack',
+        user: { id: String(id), email: customer.email },
+        amount: amount ? paystackService.convertFromKobo(amount) : undefined,
+        currency: 'NGN',
+        product: 'one-time payment',
+      }).catch(() => {});
     }
   } catch (error) {
     log.error('Failed to handle payment success:', String(error));
@@ -376,7 +402,7 @@ async function handleSubscriptionCancellation(data: PaystackWebhookBody['data'])
     // Resolve the user id from email — applyUserEntitlement writes by id.
     const user = await prisma.user.findUnique({
       where: { email: customer.email },
-      select: { id: true },
+      select: { id: true, name: true, country: true },
     });
 
     if (!user) {
@@ -399,6 +425,19 @@ async function handleSubscriptionCancellation(data: PaystackWebhookBody['data'])
     log.info(
       `[EMAIL_STUB] sendSubscriptionCancellationEmail → ${customer.email}, plan=${subscription?.product}`,
     );
+
+    // Non-blocking founder Telegram alert
+    notifyTelegramPurchase({
+      eventType: 'cancellation',
+      platform: 'Paystack',
+      user: {
+        id: user?.id ?? customer.email,
+        name: user?.name,
+        email: customer.email,
+        country: user?.country,
+      },
+      product: subscription?.product ?? undefined,
+    }).catch(() => {});
   } catch (error) {
     log.error('Failed to handle subscription cancellation:', String(error));
     throw error;
@@ -572,19 +611,27 @@ async function processWebhookEvent(webhookData: PaystackWebhookBody): Promise<vo
   const { event, data } = webhookData;
 
   try {
-    // Idempotency check
+    // Idempotency check.
+    // BUG FIX (2026-09-23): the key was just the event NAME (e.g. "charge.success"),
+    // so after the first-ever charge.success every later one was skipped as
+    // "already processed" — purchases silently dropped. Key on the event's
+    // unique identifier instead so retries dedupe but distinct events process.
+    const dedupeKey = `paystack:${event}:${String(
+      (data as any)?.id ?? (data as any)?.reference ?? (data as any)?.subscription_code ?? event,
+    )}`;
+
     const existingEvent = await prisma.webhookEvent.findUnique({
-      where: { eventId: event },
+      where: { eventId: dedupeKey },
     });
 
     if (existingEvent && existingEvent.processed) {
-      log.info(`Event ${event} already processed, skipping`);
+      log.info(`Event ${dedupeKey} already processed, skipping`);
       return;
     }
 
     // Upsert the event for tracking
     await prisma.webhookEvent.upsert({
-      where: { eventId: event },
+      where: { eventId: dedupeKey },
       update: {
         processed: false,
         rawPayload: webhookData as any,
@@ -592,7 +639,7 @@ async function processWebhookEvent(webhookData: PaystackWebhookBody): Promise<vo
         lastError: null,
       },
       create: {
-        eventId: event,
+        eventId: dedupeKey,
         eventType: event,
         rawPayload: webhookData as any,
         processed: false,

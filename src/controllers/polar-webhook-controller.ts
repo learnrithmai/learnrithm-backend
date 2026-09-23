@@ -4,6 +4,7 @@ import log from '@/utils/chalkLogger';
 import { notifyWelcomePro } from '@/services/oneSignalService';
 import { applyUserEntitlement } from '../utils/paymentUtils';
 import { claimWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEvents';
+import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
 
 interface PolarWebhookEvent {
     type: string;
@@ -193,6 +194,17 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
     });
 
     log.success(`Order paid processed for ${email} - Plan: ${planType}`);
+
+    // Non-blocking founder Telegram alert
+    notifyTelegramPurchase({
+        eventType: 'purchase',
+        platform: 'Polar',
+        user: { id: user.id, name: user.name, email: user.email, country: user.country },
+        amount: amount ? Number(amount) / 100 : undefined,
+        currency: (data.currency || 'USD').toUpperCase(),
+        product: productName,
+        planType,
+    }).catch(() => {});
 }
 
 async function handleOrderRefunded(event: PolarWebhookEvent): Promise<void> {
@@ -222,6 +234,15 @@ async function handleOrderRefunded(event: PolarWebhookEvent): Promise<void> {
     await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'expired' });
 
     log.success(`Order refunded processed for ${email} - Plan reverted to free`);
+
+    // Non-blocking founder Telegram alert
+    notifyTelegramPurchase({
+        eventType: 'refund',
+        platform: 'Polar',
+        user: { id: user.id, name: user.name, email: user.email, country: user.country },
+        amount: data.amount ? Number(data.amount) / 100 : undefined,
+        currency: data.currency ? String(data.currency).toUpperCase() : undefined,
+    }).catch(() => {});
 }
 
 async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void> {
@@ -446,6 +467,14 @@ async function handleSubscriptionCanceled(event: PolarWebhookEvent): Promise<voi
     await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'canceled' });
 
     log.success(`Subscription canceled for ${email} - Plan reverted to free`);
+
+    // Non-blocking founder Telegram alert
+    notifyTelegramPurchase({
+        eventType: 'cancellation',
+        platform: 'Polar',
+        user: { id: user.id, name: user.name, email: user.email, country: user.country },
+        product: getProductName(data),
+    }).catch(() => {});
 }
 
 export const polarWebhookHandler = async (req: Request, res: Response): Promise<void> => {

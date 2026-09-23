@@ -15,6 +15,7 @@ import { isValidObjectId } from '@/utils/userUtils';
 import { dispatchPurchaseEvent, dispatchStartTrialEvent, dispatchAddToCartEvent } from '@/services/adTracking';
 import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import { sendAppsFlyerSubscription } from '@/services/adTracking/appsflyerService';
+import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
 import {
   sendExpoProUpgradeNotification,
   sendExpoSubscriptionCancellationNotification,
@@ -257,7 +258,11 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
     environment,
     cancel_reason,
     expiration_reason,
-  } = event;
+    // Store country (ISO-2) when the receipt provides it — used for founder alerts.
+    country_code,
+    // "trial" while the current period is a trial (incl. at cancellation time).
+    period_type,
+  } = event as any;
 
   // RevenueCat sends `entitlement_ids: null` (not undefined) for some events
   // (e.g. INITIAL_PURCHASE). Destructure defaults only cover undefined, so a null
@@ -432,6 +437,22 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         log.error(`[RevenueCat Webhook] AppsFlyer tracking failed:`, err);
       });
 
+      // Non-blocking founder Telegram alert for this money event
+      notifyTelegramPurchase({
+        eventType: isTrialStart ? 'trial_start'
+          : type === 'TRIAL_CONVERSION' ? 'trial_conversion'
+          : type === 'RENEWAL' ? 'renewal'
+          : type === 'UNCANCELLATION' ? 'uncancellation'
+          : 'purchase',
+        platform: 'RevenueCat',
+        user: { id: user.id, name: user.name, email: user.email, country: user.country },
+        amount: purchaseAmount,
+        currency: currency,
+        product: product_id || 'Pro Subscription',
+        planType,
+        countryCode: country_code ?? null,
+      }).catch(() => {});
+
       break;
     }
 
@@ -461,6 +482,18 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       });
       log.info(`[RevenueCat Webhook] ⚠️ Subscription cancelled (reason: ${cancel_reason}) for user: ${user.id}`);
 
+      // Non-blocking founder Telegram alert
+      const cancelledDuringTrial =
+        period_type === 'trial' || Boolean(product_id && product_id.toLowerCase().includes('trial'));
+      notifyTelegramPurchase({
+        eventType: isRefund ? 'refund' : cancelledDuringTrial ? 'trial_cancellation' : 'cancellation',
+        platform: 'RevenueCat',
+        user: { id: user.id, name: user.name, email: user.email, country: user.country },
+        reason: cancel_reason || 'UNKNOWN',
+        product: product_id,
+        countryCode: country_code ?? null,
+      }).catch(() => {});
+
       // Send cancellation notification (non-blocking)
       if (!isRefund) {
         sendExpoSubscriptionCancellationNotification(user.id, currentUser?.subscriptionExpiresAt || undefined).catch(err => {
@@ -484,6 +517,13 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       });
       log.info(`[RevenueCat Webhook] ❌ Subscription expired for user: ${user.id}`);
 
+      // Non-blocking founder Telegram alert
+      notifyTelegramPurchase({
+        eventType: 'expiration',
+        platform: 'RevenueCat',
+        user: { id: user.id, name: user.name, email: user.email, country: user.country },
+      }).catch(() => {});
+
       // Send expiration notification to encourage renewal (non-blocking)
       sendExpoSubscriptionExpirationNotification(user.id).catch(err => {
         log.error(`[RevenueCat Webhook] Expiration notification failed:`, err);
@@ -502,6 +542,13 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         },
       });
       log.info(`[RevenueCat Webhook] 💳 Billing issue for user: ${user.id}`);
+
+      // Non-blocking founder Telegram alert
+      notifyTelegramPurchase({
+        eventType: 'billing_issue',
+        platform: 'RevenueCat',
+        user: { id: user.id, name: user.name, email: user.email, country: user.country },
+      }).catch(() => {});
 
       // Send billing issue notification to prompt payment update (non-blocking)
       sendExpoBillingIssueNotification(user.id).catch(err => {
