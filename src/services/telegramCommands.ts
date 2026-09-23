@@ -14,6 +14,7 @@
 
 import prisma from '@/config/db/prisma';
 import { sendTelegramMessage, escapeHtml } from './telegramBot';
+import { aiStatsCommentary } from './telegramInsights';
 import { formatAmount } from './telegramPurchaseNotifier';
 import { liveRevenue, revenueCatEntitlement, LiveRevenueReport } from './telegramLiveRevenue';
 import {
@@ -111,6 +112,15 @@ async function buildStatsText(): Promise<string> {
   }
   lines.push('');
   lines.push(`Checked at ${now.toISOString().replace('T', ' ').slice(0, 16)} UTC`);
+
+  // AI take — optional; the reply ships without it if OpenAI is unavailable.
+  const ai = await aiStatsCommentary(lines.join('\n'));
+  if (ai) {
+    lines.push('');
+    lines.push('<b>AI take</b>');
+    lines.push(escapeHtml(ai));
+  }
+
   return lines.join('\n');
 }
 
