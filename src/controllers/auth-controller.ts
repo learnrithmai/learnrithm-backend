@@ -30,6 +30,7 @@ import { convertKitService } from "@/services/convertkit.service";
 import { pinoLog as logger } from "@/config/logging/pinoConfig";
 import { isAccountDeleted, getDeletionInfo } from "@/middleware/auth/deletedAccountCheck";
 import { dispatchRegistrationEvent } from "@/services/adTracking";
+import { notifyTelegramSignup } from "@/services/telegramSignupNotifier";
 import {
   ForgotPasswordBody,
   LoginBody,
@@ -275,6 +276,9 @@ export const registerUser = asyncWrapper(
             });
             // Don't throw - allow signup to complete even if ad tracking fails
           });
+
+          // Non-blocking Telegram signup notification to the founder
+          notifyTelegramSignup(createdUser.id).catch(() => {});
 
           // Prepare user object for emails
           const userObject = {

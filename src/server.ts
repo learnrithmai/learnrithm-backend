@@ -33,6 +33,7 @@ import apiV2Routes from "@routes/api/v2";
 import paymentRoutes from "@routes/api/v2/payment";
 import paystackRoutes from "@routes/api/v2/paystack";
 import revenuecatRoutes from "./routes/webhooks/revenuecat";
+import telegramWebhookRoutes from "./routes/webhooks/telegram";
 import { errorHandler } from "./middleware/errorHandler";
 import {
   sentryUserContextMiddleware,
@@ -50,6 +51,7 @@ import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscrip
 import { startReconciliationJob } from "./jobs/reconcile";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
+import { initTelegramDigestScheduler } from "./services/telegramDigestService";
 import { initPartnerServices } from "./services/partner";
 import { initAssignmentReminderScheduler } from "./services/scheduler/assignmentReminderService";
 import { initStreakReminderScheduler } from "./services/scheduler/streakReminderService";
@@ -140,6 +142,7 @@ app.use(sentryUserContextMiddleware);
 app.use("/v2/payment", paymentRoutes); // Direct mount for Polar webhooks (Polar calls /v2/payment/polar/webhook)
 app.use("/v2/payment/paystack", paystackRoutes); // Direct mount for Paystack webhooks (bypasses auth)
 app.use("/api/webhooks/revenuecat", express.json(), revenuecatRoutes); // RevenueCat webhooks (bypasses auth)
+app.use("/api/webhooks/telegram", express.json(), telegramWebhookRoutes); // Telegram bot commands (secret-token auth, bypasses JWT)
 app.use("/api/v2", apiV2Routes);
 
 // ADD SENTRY ERROR HANDLER - BEFORE GLOBAL ERROR HANDLER
@@ -191,6 +194,10 @@ async function initializeSchedulersAsync(): Promise<void> {
       {
         name: "Analytics System",
         initFunction: initAnalyticsSystem
+      },
+      {
+        name: "Telegram Founder Digests",
+        initFunction: initTelegramDigestScheduler
       },
       {
         name: "Partner Services",

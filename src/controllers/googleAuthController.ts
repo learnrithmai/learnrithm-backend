@@ -9,6 +9,7 @@ import { getUserCountryFromRequest } from '@/utils/locationUtils';
 import { createOrUpdateContact } from '@/services/brevoService';
 import { convertKitService } from '@/services/convertkit.service';
 import { dispatchRegistrationEvent } from '@/services/adTracking';
+import { notifyTelegramSignup } from '@/services/telegramSignupNotifier';
 
 /**
  * Native Google Sign-In authentication
@@ -150,6 +151,9 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
       userIp: req.metadata?.ip,
       userAgent: req.metadata?.userAgent,
     }).catch(err => log.warn('[Google native auth] Registration ad tracking failed:', err.message));
+
+    // Non-blocking Telegram signup notification to the founder
+    notifyTelegramSignup(newUser.id).catch(() => {});
 
     log.info('✅ New user created:', { userId: newUser.id, email: newUser.email });
 
@@ -513,6 +517,10 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
         userIp: req.metadata?.ip,
         userAgent: req.metadata?.userAgent,
       }).catch(err => log.warn('[Google OAuth] Registration ad tracking failed:', err.message));
+
+      // Non-blocking Telegram signup notification to the founder
+      notifyTelegramSignup(newUser.id).catch(() => {});
+
       log.info('✅ New user created:', { userId: user.id, email: user.email });
 
       // Non-blocking email services - sync contact to Brevo and ConvertKit in background
