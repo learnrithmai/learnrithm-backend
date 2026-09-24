@@ -77,6 +77,20 @@ class PaystackService {
   }
 
   // ── Amount conversion helpers ────────────────────────────────────
+  /**
+   * Currency-aware minor-unit → major-unit conversion.
+   * Paystack reports amounts in the currency's minor units (kobo for NGN,
+   * cents for USD/GHS/ZAR/KES). See the module-level `convertFromMinorUnits`.
+   */
+  convertFromMinorUnits(amountInMinorUnits: number, currency?: string | null): number {
+    return convertFromMinorUnits(amountInMinorUnits, currency);
+  }
+
+  /**
+   * @deprecated NGN-only alias kept for older call sites — use
+   * `convertFromMinorUnits(amount, currency)` so USD/GHS/etc. charges convert
+   * with their own subunit.
+   */
   convertFromKobo(amountInKobo: number): number {
     return amountInKobo / 100;
   }
@@ -87,3 +101,33 @@ class PaystackService {
 }
 
 export const paystackService = new PaystackService();
+
+// ── Currency-aware conversion (module-level, unit-testable) ─────────
+
+/**
+ * Minor units per major unit for currencies Paystack supports. NGN uses
+ * kobo, USD/GHS/ZAR/KES use cents — all ×100 today, but the map makes the
+ * per-currency subunit explicit and extensible (the live account transacts
+ * in both NGN and USD: plans PLN_eyvleu5pikwqa55, PLN_fy2fwmvqy3z0ffl, …).
+ */
+export const PAYSTACK_CURRENCY_SUBUNITS: Record<string, number> = {
+  NGN: 100,
+  USD: 100,
+  GHS: 100,
+  ZAR: 100,
+  KES: 100,
+};
+
+/**
+ * Convert a Paystack amount in minor units (kobo/cents/…) to major units
+ * using the transaction's own currency. Unknown currencies default to the
+ * 100-subunit convention Paystack uses across its supported set.
+ */
+export function convertFromMinorUnits(
+  amount: number,
+  currency?: string | null,
+): number {
+  const code = (currency || 'NGN').trim().toUpperCase();
+  const subunits = PAYSTACK_CURRENCY_SUBUNITS[code] ?? 100;
+  return amount / subunits;
+}

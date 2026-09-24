@@ -5,6 +5,7 @@ import { notifyWelcomePro } from '@/services/oneSignalService';
 import { applyUserEntitlement } from '../utils/paymentUtils';
 import { claimWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEvents';
 import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
+import { buildPolarOrderInvoice } from '@/utils/webhookInvoiceUtils';
 
 interface PolarWebhookEvent {
     type: string;
@@ -13,10 +14,16 @@ interface PolarWebhookEvent {
         status?: string;
         amount?: number;
         currency?: string;
+        // Polar v1 payloads use camelCase (`createdAt`); some older/raw
+        // payloads still send snake_case (`created_at`). getPurchasedAt
+        // accepts either.
+        createdAt?: string;
+        created_at?: string;
         recurring_interval?: string;
         product?: {
             id: string;
             name: string;
+            recurring_interval?: string | null;
         };
         customer?: {
             id: string;
@@ -54,6 +61,22 @@ function getProductName(data: PolarWebhookEvent['data']): string {
     return data.product?.name || 'Pro Plan';
 }
 
+/**
+ * Purchase timestamp: Polar v1 sends `createdAt` (camelCase); older payloads
+ * send `created_at`. Previously only the snake_case key was read, so every
+ * row silently fell back to `now` at webhook-processing time.
+ */
+function getPurchasedAt(data: PolarWebhookEvent['data']): Date {
+    const raw = data.createdAt ?? data.created_at;
+    if (typeof raw === 'string' && raw) {
+        const parsed = new Date(raw);
+        if (!Number.isNaN(parsed.getTime())) {
+            return parsed;
+        }
+    }
+    return new Date();
+}
+
 function getPlanType(productName: string, recurringInterval?: string): 'charged_monthly' | 'charged_yearly' {
     if (recurringInterval) {
         return recurringInterval === 'month' ? 'charged_monthly' : 'charged_yearly';
@@ -68,8 +91,13 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
     const data = event.data;
     const email = getUserEmail(data);
     const productName = getProductName(data);
-    const amount = data.total_amount || data.amount || 0;
-    const subscriptionData = data.subscription;
+    // Commission/alert base: NET amount (`amount`, tax-exclusive) falling back
+    // to gross `total_amount`. Commissions and founder alerts previously used
+    // the tax-inclusive total (order -0027: amount 2250 + tax 450 = total
+    // 2700), overstating payouts by ~20%. The dashboard INVOICE
+    // (buildPolarOrderInvoice) intentionally keeps the gross charged amount —
+    // it reports revenue actually collected, not commission base.
+    const amount = data.amount || data.total_amount || 0;
 
     if (!email) {
         log.warning('No email found in order.paid');
@@ -77,53 +105,64 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
     }
 
     const user = await prisma.user.findUnique({ where: { email } });
+
+    // INVOICE FIRST, for every paid order (one-time AND subscription, known
+    // user AND unknown payer). Previously this early-returned when no User row
+    // matched the payer email, which silently dropped 10 paid orders worth
+    // $839.11 (adriana@adripagency.com $660 etc.) from the dashboard. The
+    // builder enforces cents→dollars, uppercase currency, initial/renewal
+    // billing reasons and ISO period dates; its deterministic id makes
+    // Polar retries idempotent (upsert instead of duplicate).
+    const invoice = buildPolarOrderInvoice(data, user ? { id: user.id, email: user.email } : null);
+    if (invoice) {
+        // `id` is the upsert key — it must NOT appear in the update payload
+        // (Prisma rejects unknown/immutable args → validation error → 500).
+        const { id: invoiceId, ...invoiceUpdate } = invoice as unknown as Record<string, unknown>;
+        try {
+            await prisma.subscriptionInvoice.upsert({
+                where: { id: invoiceId as any },
+                update: invoiceUpdate as any,
+                create: invoice as any,
+            });
+        } catch (invoiceError) {
+            // Revenue-record failure must not 500 the webhook and trigger a
+            // Polar retry that re-runs entitlement side effects.
+            log.error(`Invoice upsert failed for ${invoiceId}:`, invoiceError);
+        }
+        log.info(
+            `Invoice ${invoice.id} upserted for ${invoice.email} — $${invoice.amount} ${invoice.currency} (${invoice.billingReason})`,
+        );
+    } else {
+        log.warning(`order.paid: could not build invoice for ${email} (missing attribution fields)`);
+    }
+
     if (!user) {
-        log.warning(`User not found: ${email}`);
+        // No User row for this payer — the invoice above still records the
+        // revenue, but there is no account to grant entitlements to.
+        log.warning(`User not found: ${email} — invoice recorded, entitlements skipped`);
+        notifyTelegramPurchase({
+            eventType: 'purchase',
+            platform: 'Polar',
+            user: { id: '', email },
+            amount: amount ? Number(amount) / 100 : undefined,
+            currency: (data.currency || 'USD').toUpperCase(),
+            product: productName,
+        }).catch(() => {});
         return;
     }
 
-    // Create/update invoice record
-    const invoiceData = {
-        id: data.invoice_number || data.id,
-        subscriptionId: data.subscription_id || data.id,
-        userId: user.id,
-        email: user.email,
-        status: 'paid',
-        product: productName,
-        billingReason: data.billing_reason || 'subscription_payment',
-        amount: amount / 100, // Convert cents to dollars
-        currency: (data.currency || 'USD').toUpperCase(),
-        subscriptionStartAt: subscriptionData?.current_period_start || data.current_period_start || new Date().toISOString(),
-        subscriptionEndAt: subscriptionData?.current_period_end || data.current_period_end || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-    };
-
-    await prisma.subscriptionInvoice.upsert({
-        where: { id: invoiceData.id },
-        update: {
-            subscriptionId: invoiceData.subscriptionId,
-            userId: invoiceData.userId,
-            email: invoiceData.email,
-            status: invoiceData.status,
-            product: invoiceData.product,
-            billingReason: invoiceData.billingReason,
-            amount: invoiceData.amount,
-            currency: invoiceData.currency,
-            subscriptionStartAt: invoiceData.subscriptionStartAt,
-            subscriptionEndAt: invoiceData.subscriptionEndAt
-        },
-        create: invoiceData
-    });
-
     // Update user plan based on recurring interval
-    const recurringInterval = data.recurring_interval ?? (subscriptionData?.id ? 'year' : 'month');
+    const subscriptionData = data.subscription;
+    const recurringInterval =
+        data.recurring_interval ?? data.product?.recurring_interval ?? (subscriptionData?.id ? 'year' : 'month');
     const planType = getPlanType(productName, recurringInterval);
     await applyUserEntitlement(user.id, {
         isPro: true,
         plan: planType,
         status: 'active',
         productId: data.product?.id ?? null,
-        expiresAt: data.current_period_end ? new Date(data.current_period_end) : null,
-        purchasedAt: data.created_at ? new Date(data.created_at as string) : new Date(),
+        expiresAt: data.current_period_end || data.subscription?.current_period_end ? new Date(data.current_period_end || data.subscription?.current_period_end!) : null,
+        purchasedAt: getPurchasedAt(data),
     });
 
     // Referral system logic (B-5: idempotent — a retried order.paid must NOT double-pay)
@@ -152,7 +191,8 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
                     if (!owned) {
                         log.info(`Referral payout for order ${data.id} already claimed — skipping (idempotent)`);
                     } else {
-                        // Calculate 60% commission from the total amount (amount is already in dollars)
+                        // Calculate 60% commission from the NET amount (cents → dollars;
+                        // tax-exclusive base — see the `amount` derivation above)
                         const referralAmount = amount ? Number(amount) * 0.6 / 100 : 0; // 60% of the subscription price
 
                         await prisma.partner.update({
@@ -221,14 +261,27 @@ async function handleOrderRefunded(event: PolarWebhookEvent): Promise<void> {
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
         log.warning(`User not found: ${email}`);
-        return;
     }
 
+    // Mark matching invoices refunded — by subscription (recurring orders)
+    // AND by invoice id / order id (one-time orders carry no subscription_id,
+    // so the subscriptionId-only update used to leave them looking "paid").
     if (data.subscription_id) {
         await prisma.subscriptionInvoice.updateMany({
             where: { subscriptionId: data.subscription_id },
             data: { status: 'refunded' }
         });
+    }
+    const refundInvoiceId = (data.invoice_number || data.id) as string | undefined;
+    if (refundInvoiceId) {
+        await prisma.subscriptionInvoice.updateMany({
+            where: { id: { equals: refundInvoiceId as any } },
+            data: { status: 'refunded' }
+        }).catch(() => {}); // best-effort — Json-typed id may not match
+    }
+
+    if (!user) {
+        return;
     }
 
     await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'expired' });
@@ -302,8 +355,8 @@ async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void
         plan: planType,
         status: 'active',
         productId: data.product?.id ?? null,
-        expiresAt: data.current_period_end ? new Date(data.current_period_end) : null,
-        purchasedAt: data.created_at ? new Date(data.created_at as string) : new Date(),
+        expiresAt: data.current_period_end || data.subscription?.current_period_end ? new Date(data.current_period_end || data.subscription?.current_period_end!) : null,
+        purchasedAt: getPurchasedAt(data),
     });
 
     // Referral system logic for subscription creation
@@ -319,17 +372,34 @@ async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void
                 });
 
                 if (referrer) {
-                    // For subscription creation, we might not have the amount directly
-                    // We can either set a default amount or skip until first payment
-                    // Let's increment the referred users count for now
-                    await prisma.partner.update({
-                        where: { id: referrer.id },
-                        data: {
-                            totalReferredUsers: Number(referrer.totalReferredUsers) + 1,
-                        },
+                    // Atomically claim this subscription's referral count via the
+                    // WebhookEvent unique constraint — the same pattern the order
+                    // payout uses. Polar retries subscription.created with the SAME
+                    // data.id, which previously double-incremented
+                    // totalReferredUsers on every retry.
+                    const referralEventId = `polar_referral_subcreated_${data.id}`;
+                    const owned = await claimWebhookEvent(referralEventId, 'polar:referral_subcreated', {
+                        subscriptionId: data.id,
+                        userId: user.id,
+                        partnerId: referrer.id,
                     });
 
-                    log.success(`Referral user count updated for partner ${referrer.id}`);
+                    if (!owned) {
+                        log.info(`Referral count for subscription ${data.id} already claimed — skipping (idempotent)`);
+                    } else {
+                        // For subscription creation, we might not have the amount directly
+                        // We can either set a default amount or skip until first payment
+                        // Let's increment the referred users count for now
+                        await prisma.partner.update({
+                            where: { id: referrer.id },
+                            data: {
+                                totalReferredUsers: Number(referrer.totalReferredUsers) + 1,
+                            },
+                        });
+
+                        await markWebhookEventProcessed(referralEventId, true);
+                        log.success(`Referral user count updated for partner ${referrer.id}`);
+                    }
                 }
             } catch (err: unknown) {
                 log.error("Error processing partner referral:", err instanceof Error ? err.message : String(err));
@@ -408,8 +478,8 @@ async function handleSubscriptionUpdated(event: PolarWebhookEvent): Promise<void
             plan: planType,
             status: 'active',
             productId: data.product?.id ?? null,
-            expiresAt: data.current_period_end ? new Date(data.current_period_end) : null,
-            purchasedAt: data.created_at ? new Date(data.created_at as string) : new Date(),
+            expiresAt: data.current_period_end || data.subscription?.current_period_end ? new Date(data.current_period_end || data.subscription?.current_period_end!) : null,
+            purchasedAt: getPurchasedAt(data),
         });
 
         // Fire-and-forget: welcome to Pro notification
@@ -441,13 +511,20 @@ async function handleSubscriptionCanceled(event: PolarWebhookEvent): Promise<voi
         return;
     }
 
+    // Only overwrite the expiry when Polar actually sent one. The previous
+    // `|| new Date().toISOString()` fallback destroyed the real remaining
+    // access window on every cancel without a period end (live row 8cb6731f
+    // ended up with renewsAt === createdAt). The column is nullable, so an
+    // absent period end writes null instead of a fabricated date.
+    const canceledUpdate: { status: string; subscriptionRenewsAt?: string } = { status: 'canceled' };
+    if (data.current_period_end) {
+        canceledUpdate.subscriptionRenewsAt = data.current_period_end;
+    }
+
     // Use upsert to handle case where subscription might not exist yet
     await prisma.subscription.upsert({
         where: { id: data.id },
-        update: {
-            status: 'canceled',
-            subscriptionRenewsAt: data.current_period_end || new Date().toISOString()
-        },
+        update: canceledUpdate,
         create: {
             id: data.id,
             userId: user.id,
@@ -459,7 +536,7 @@ async function handleSubscriptionCanceled(event: PolarWebhookEvent): Promise<voi
             trialEndsAt: data.trial_end || null,
             subscriptionCreatedAt: new Date().toISOString(),
             subscriptionStartAt: data.current_period_start || new Date().toISOString(),
-            subscriptionRenewsAt: data.current_period_end || new Date().toISOString()
+            subscriptionRenewsAt: data.current_period_end || null
         }
     });
 
@@ -475,6 +552,133 @@ async function handleSubscriptionCanceled(event: PolarWebhookEvent): Promise<voi
         user: { id: user.id, name: user.name, email: user.email, country: user.country },
         product: getProductName(data),
     }).catch(() => {});
+}
+
+/**
+ * subscription.cycled — a billing period renewed successfully (the co-firing
+ * order.paid carries the payment and grants entitlement). Pure renewal
+ * CONFIRMATION: flip the row back to 'active' and push the renewal date out.
+ * Deliberately does NOT re-grant entitlements or re-send welcome-Pro
+ * notifications — order.paid owns that. 11 live occurrences were previously
+ * dropped as "not processed".
+ */
+async function handleSubscriptionCycled(event: PolarWebhookEvent): Promise<void> {
+    log.info('Processing subscription.cycled');
+
+    const data = event.data;
+    const email = getUserEmail(data);
+
+    if (!email) {
+        log.warning('No email found in subscription.cycled');
+        return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+        log.warning(`User not found: ${email}`);
+        return;
+    }
+
+    // Only write the dates Polar actually sent — never fabricate them (the
+    // cancel handler's `|| now()` overwrite destroyed real expiry data).
+    const cycledUpdate: { status: string; subscriptionRenewsAt?: string; subscriptionStartAt?: string } = {
+        status: 'active',
+    };
+    if (data.current_period_end) {
+        cycledUpdate.subscriptionRenewsAt = data.current_period_end;
+    }
+    if (data.current_period_start) {
+        cycledUpdate.subscriptionStartAt = data.current_period_start;
+    }
+
+    // Upsert: the row can lag behind (e.g. subscription.created never
+    // processed). Idempotent — a retried cycled event writes the same values.
+    await prisma.subscription.upsert({
+        where: { id: data.id },
+        update: cycledUpdate,
+        create: {
+            id: data.id,
+            userId: user.id,
+            email: user.email,
+            cardBrand: null,
+            cardLastFour: null,
+            status: 'active',
+            product: getProductName(data),
+            trialEndsAt: data.trial_end || null,
+            subscriptionCreatedAt: new Date().toISOString(),
+            subscriptionStartAt: data.current_period_start || new Date().toISOString(),
+            subscriptionRenewsAt: data.current_period_end || null,
+        },
+    });
+
+    log.success(`Subscription cycled for ${email} — renews at ${data.current_period_end || 'unknown'}`);
+}
+
+/**
+ * subscription.revoked — access revoked (chargeback, refund or provider
+ * termination). Co-fires with subscription.canceled, so everything here must
+ * be idempotent: the subscription upsert and applyUserEntitlement with the
+ * same values are both naturally idempotent. Entitlement is only downgraded
+ * once the paid period has actually ENDED — a revoke issued mid-period keeps
+ * access until current_period_end, matching how Polar treats revocation.
+ */
+async function handleSubscriptionRevoked(event: PolarWebhookEvent): Promise<void> {
+    log.info('Processing subscription.revoked');
+
+    const data = event.data;
+    const email = getUserEmail(data);
+
+    if (!email) {
+        log.warning('No email found in subscription.revoked');
+        return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) {
+        log.warning(`User not found: ${email}`);
+        return;
+    }
+
+    const revokedUpdate: { status: string; subscriptionRenewsAt?: string } = { status: 'revoked' };
+    if (data.current_period_end) {
+        revokedUpdate.subscriptionRenewsAt = data.current_period_end;
+    }
+
+    await prisma.subscription.upsert({
+        where: { id: data.id },
+        update: revokedUpdate,
+        create: {
+            id: data.id,
+            userId: user.id,
+            email: user.email,
+            cardBrand: null,
+            cardLastFour: null,
+            status: 'revoked',
+            product: getProductName(data),
+            trialEndsAt: data.trial_end || null,
+            subscriptionCreatedAt: new Date().toISOString(),
+            subscriptionStartAt: data.current_period_start || new Date().toISOString(),
+            subscriptionRenewsAt: data.current_period_end || null,
+        },
+    });
+
+    // Revoke entitlement only when the paid period is over (or unknown) —
+    // an absent/invalid period end cannot be proven to still be owed.
+    const periodEndMs = data.current_period_end ? new Date(data.current_period_end).getTime() : NaN;
+    const periodEnded = !Number.isFinite(periodEndMs) || periodEndMs <= Date.now();
+
+    if (periodEnded) {
+        // EntitlementUpdate.status has no 'revoked' member — 'canceled' is the
+        // closest supported downgrade state (the Subscription ROW above keeps
+        // the exact 'revoked' status for reporting).
+        await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'canceled' });
+        log.success(`Subscription revoked for ${email} — entitlement removed`);
+    } else {
+        log.info(`Subscription revoked for ${email} — access kept until ${data.current_period_end}`);
+    }
+
+    // No Telegram alert: subscription.canceled co-fires with this event and
+    // already notifies the founder (avoids duplicate pings).
 }
 
 export const polarWebhookHandler = async (req: Request, res: Response): Promise<void> => {
@@ -505,6 +709,12 @@ export const polarWebhookHandler = async (req: Request, res: Response): Promise<
                 break;
             case 'subscription.canceled':
                 await handleSubscriptionCanceled(event);
+                break;
+            case 'subscription.cycled':
+                await handleSubscriptionCycled(event);
+                break;
+            case 'subscription.revoked':
+                await handleSubscriptionRevoked(event);
                 break;
             default:
                 log.info(`Event ${event.type} not processed`);

@@ -1,5 +1,6 @@
 import prisma from "@/config/db/prisma";
 import { SubscriptionInvoice } from "@/types/prisma";
+import { normalizeSubscriptionStatus } from "./paymentUtils";
 
 type SubscriptionProfile = {
   subscriptionId: string;
@@ -62,7 +63,12 @@ export const getUserSubscriptions = async (subscriptions: SubscriptionInvoice[])
 
 
 export const getCurrentSubscription = async (subscriptions: SubscriptionInvoice[]): Promise<SubscriptionProfile | undefined> => {
-  const currentSubscription = subscriptions.find((sub) => sub.status === "paid" || sub.status === "on_trial");
+  // Status routed through normalizeSubscriptionStatus (canonicalizes Paystack's
+  // double-L 'cancelled' → 'canceled' etc.) so spelling variants can't slip past
+  // the check. 'on_trial' has no writer anymore but is kept for legacy rows.
+  const currentSubscription = subscriptions.find((sub) =>
+    ["paid", "on_trial"].includes(normalizeSubscriptionStatus(sub.status))
+  );
 
   // If no current subscription, return undefined
   if (!currentSubscription) return undefined;

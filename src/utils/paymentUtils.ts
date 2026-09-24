@@ -10,6 +10,56 @@ export type SafeUser = Pick<User,
   | "subscriptionExpiresAt" | "subscriptionPurchasedAt"
 >;
 
+// ─── Subscription status / plan normalization ─────────────────────────────────
+// The `Subscription.status` column mixes provider spellings: Paystack webhooks
+// historically wrote double-L "cancelled" while Polar's enum is single-L
+// "canceled". Canonicalize to Polar's spelling before any comparison so a
+// cancelled sub is never mistaken for an active one (and vice versa).
+export function normalizeSubscriptionStatus(status: string | null | undefined): string {
+  if (!status) return '';
+  const s = status.trim().toLowerCase();
+  return s === 'cancelled' ? 'canceled' : s;
+}
+
+/** Canonical plan value for comparisons: trimmed + lowercased, 'free' when absent. */
+export function normalizePlanValue(plan: string | null | undefined): string {
+  if (!plan) return 'free';
+  return plan.trim().toLowerCase();
+}
+
+/** Subscription.status values that grant Pro access (post-normalization). */
+const ACTIVE_WEB_SUBSCRIPTION_STATUSES = new Set(['active', 'trialing']);
+
+/** Parse a date-ish value defensively; null when absent or unparseable (NaN guard). */
+function toDate(value: string | Date | null | undefined): Date | null {
+  if (value === null || value === undefined || value === '') return null;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Does this Subscription row grant Pro for the user?
+ *
+ * Join: userId OR email match — Paystack subscription.create rows historically
+ * wrote `userId: customer.email`, so an id-only join makes paid subs invisible.
+ *
+ * Gating: requires an active status AND a *verifiable future* renewal date.
+ * A missing/unparseable subscriptionRenewsAt can NOT verify entitlement and
+ * must NOT read as active-forever (BUG B).
+ */
+function isGrantingWebSubscription(sub: Subscription, user: SafeUser): boolean {
+  const joined = sub.userId === user.id || sub.email === user.email;
+  if (!joined) return false;
+
+  if (!ACTIVE_WEB_SUBSCRIPTION_STATUSES.has(normalizeSubscriptionStatus(sub.status))) {
+    return false;
+  }
+
+  const renewsAt = toDate(sub.subscriptionRenewsAt);
+  if (!renewsAt) return false; // missing/garbage renewsAt → cannot verify → not pro
+  return renewsAt.getTime() > Date.now();
+}
+
 // Types for unified subscription checking
 type SubscriptionSource = "revenuecat" | "polar" | "paystack" | "none";
 type UnifiedSubscriptionStatus = {
@@ -199,8 +249,8 @@ export async function getUnifiedSubscriptionStatus(
   };
 
   // Track whether the RevenueCat entitlement was *explicitly expired* at decision
-  // time. If it was, the legacy `plan` field is stale and MUST NOT re-grant pro
-  // (B-3: expiry is enforced on the read side, not only via the EXPIRATION webhook).
+  // time — surfaced in the free-status reason for debuggability. (Its old second
+  // job, blocking the legacy `plan` re-grant, is gone: that fallback is removed.)
   let rcExpired = false;
 
   try {
@@ -219,9 +269,15 @@ export async function getUnifiedSubscriptionStatus(
       logger.info(`[UnifiedSubscription] User ${user.email} has active RevenueCat subscription`);
 
       // B-3: Check expiry at decision time. If the RC entitlement is in the past,
-      // it is NOT pro — fall through to other providers, but do NOT use the stale
-      // `plan` field as a fallback (handled below via rcExpired).
-      if (user.subscriptionExpiresAt && new Date(user.subscriptionExpiresAt) < new Date()) {
+      // it is NOT pro — fall through to other providers.
+      // DECISION: isPro=true with a NULL (or unparseable→null) expiry stays Pro:
+      // RC webhook grants always set subscriptionExpiresAt, so null-expiry +
+      // isPro=true is an intentional manual/lifetime/promo grant (e.g.
+      // rc_promo_pro_lifetime). The unearned "Pro" users ride only the legacy
+      // plan fallback below and have isPro null/false — removing that fallback
+      // fixes them without touching legitimate grants.
+      const rcExpiresAt = toDate(user.subscriptionExpiresAt);
+      if (rcExpiresAt && rcExpiresAt.getTime() < Date.now()) {
         logger.warning(`[UnifiedSubscription] RevenueCat subscription expired for ${user.email}`);
         rcExpired = true;
         // Fall through to check other providers
@@ -231,7 +287,7 @@ export async function getUnifiedSubscriptionStatus(
           isPro: true,
           source: "revenuecat",
           plan: user.subscriptionPlan || user.plan || "pro",
-          expiresAt: user.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt) : null,
+          expiresAt: rcExpiresAt,
           status: user.subscriptionStatus || "active",
           details: {
             provider: "RevenueCat",
@@ -247,11 +303,16 @@ export async function getUnifiedSubscriptionStatus(
     // 2. Check Polar/Paystack (web-based subscriptions)
     // Self-sufficient: if the caller did not pre-fetch, query Prisma now.
     // (paymentUtils already imports `prisma`; the old circular-dep caveat is gone.)
+    // Fetch by userId OR email: legacy Paystack subscription.create rows wrote
+    // `userId: customer.email`, so an id-only query never sees them.
     let activeSubscriptions = subscriptions;
     if (!activeSubscriptions) {
       try {
         activeSubscriptions = await prisma.subscription.findMany({
-          where: { userId: user.id, status: { in: ['active', 'trialing'] } },
+          where: {
+            OR: [{ userId: user.id }, { email: user.email }],
+            status: { in: ['active', 'trialing'] },
+          },
         });
       } catch (err) {
         logger.error(
@@ -262,13 +323,10 @@ export async function getUnifiedSubscriptionStatus(
       }
     }
 
-    // Find active subscriptions from web providers
-    const webSubscriptions = activeSubscriptions.filter(
-      (sub) =>
-        sub.userId === user.id &&
-        sub.email === user.email &&
-        (sub.status === "active" || sub.status === "trialing") &&
-        (!sub.subscriptionRenewsAt || new Date(sub.subscriptionRenewsAt) > new Date())
+    // Find active subscriptions from web providers (join + status + verifiable
+    // future renewal date — see isGrantingWebSubscription).
+    const webSubscriptions = activeSubscriptions.filter((sub) =>
+      isGrantingWebSubscription(sub, user)
     );
 
     if (webSubscriptions.length > 0) {
@@ -298,26 +356,24 @@ export async function getUnifiedSubscriptionStatus(
       };
     }
 
-    // 3. Check user.plan field (legacy/fallback)
-    // B-3: skip this fallback when the RC entitlement was expired at decision
-    // time — the `plan` column is stale in that case and must not re-grant pro.
-    if (!rcExpired && user.plan && user.plan !== "free") {
-      logger.info(`[UnifiedSubscription] User ${user.email} has plan: ${user.plan}`);
-
-      return {
-        isPro: true,
-        source: "none", // Legacy plan without specific provider
-        plan: user.plan,
-        expiresAt: null,
-        status: "active",
-        details: {
-          provider: "Legacy plan field",
-          note: "Plan exists but no active subscription record found",
-        },
-      };
-    }
-
-    return defaultStatus;
+    // 3. No legacy `plan`-only fallback.
+    // AUDIT: the old `user.plan !== 'free' → Pro` fallback granted Pro with no
+    // expiry and no provider; 56 users read as Pro through it with zero payment
+    // evidence (no revenuecatUserId, no subscriptionExpiresAt, no Subscription
+    // row) — 85% of all "Pro" reads were unearned. Pro now requires either an
+    // RC entitlement (branch 1) or an active web Subscription row (branch 2).
+    // Everything else — including a stale `plan` column — is FREE.
+    logger.debug(
+      `[UnifiedSubscription] No verified subscription for ${user.email} (plan=${user.plan}); returning free`,
+    );
+    return {
+      ...defaultStatus,
+      details: {
+        reason: rcExpired
+          ? 'RevenueCat entitlement expired and no active web subscription found'
+          : defaultStatus.details.reason,
+      },
+    };
   } catch (error) {
     logger.error(`[UnifiedSubscription] Error checking subscription for ${user.email}:`, error);
     return defaultStatus;
@@ -374,13 +430,7 @@ export async function getSubscriptionDetails(
   let latestWebSubscription: string | null = null;
 
   if (subscriptions) {
-    const activeWeb = subscriptions.filter(
-      (sub) =>
-        sub.userId === user.id &&
-        sub.email === user.email &&
-        (sub.status === "active" || sub.status === "trialing") &&
-        (!sub.subscriptionRenewsAt || new Date(sub.subscriptionRenewsAt) > new Date())
-    );
+    const activeWeb = subscriptions.filter((sub) => isGrantingWebSubscription(sub, user));
 
     webActive = activeWeb.length > 0;
     webCount = activeWeb.length;
