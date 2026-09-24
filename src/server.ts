@@ -49,6 +49,8 @@ import {
 import { initInactiveUserEmailScheduler } from "./services/scheduler/inactiveUserEmailService";
 import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscriptionFollowUpService";
 import { startReconciliationJob } from "./jobs/reconcile";
+import { initExpirySweepScheduler } from "./jobs/expirySweep";
+import { polarRawBodyCapture } from "./middleware/webhookSecurity";
 import { initParentSubscriptionReminderScheduler } from "./services/scheduler/parentSubscriptionReminderService";
 import { initAnalyticsSystem } from "./services/analytics";
 import { initTelegramDigestScheduler } from "./services/telegramDigestService";
@@ -99,6 +101,13 @@ app.use(rateLimiterMiddleware);
 // Parse urlencoded and json request bodies
 // Increased limits to handle AI-generated course content which can be very large
 app.use(express.urlencoded({ limit: "10mb", extended: true }));
+// Polar webhooks are Standard-Webhooks signed over the RAW body — capture it
+// BEFORE the global JSON parser consumes the stream (capture parses + marks
+// req._body so the parser below skips cleanly). Must stay above express.json().
+// Both reachable paths are covered: the direct /v2 mount and the /api/v2 one.
+app.use("/v2/payment/polar/webhook", polarRawBodyCapture);
+app.use("/api/v2/payment/polar/webhook", polarRawBodyCapture);
+
 app.use(express.json({ limit: "10mb" }));
 
 // Middleware for cookies
@@ -206,6 +215,10 @@ async function initializeSchedulersAsync(): Promise<void> {
       {
         name: "Subscription Reconciliation",
         initFunction: startReconciliationJob
+      },
+      {
+        name: "Expired Pro Sweep",
+        initFunction: initExpirySweepScheduler
       },
       {
         name: "Daily Assignment Generator",

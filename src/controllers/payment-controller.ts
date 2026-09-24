@@ -26,21 +26,41 @@ interface PolarCheckoutResponse {
   status: string;
 }
 
-// Paystack plan configuration – mirrors Frontend/src/config/data/consts.ts
-const PAYSTACK_PLANS: Record<
+// Paystack plan configuration.
+//
+// Plan codes and prices verified against the LIVE Paystack account
+// (GET https://api.paystack.co/plan, 2026-09-23) — the previous defaults
+// (PLN_monthly_learnrithm / PLN_yearly_learnrithm) do not exist and their
+// amounts were 100x too low (₦25/₦250 vs the real ₦2,500/₦25,000):
+//   Monthly  ₦2,500   (250000 kobo)   PLN_eyvleu5pikwqa55  interval "monthly"
+//   Weekly   ₦5,000   (500000 kobo)   PLN_6qy7kewbeasov6d  interval "weekly"
+//   Yearly   ₦25,000  (2500000 kobo)  PLN_vyzugnhn5hionq5  interval "annually"
+// (Other live plans — inactive "Discount" weekly ₦10,000 PLN_e6id9c8qf27rrj7
+// and USD test plans — are not purchasable here.)
+//
+// Codes are env-overridable (e.g. a staging Paystack account); amounts are
+// informational for tracking — Paystack charges the plan's own amount when
+// `plan` is passed to transaction/initialize.
+export const PAYSTACK_PLANS: Record<
   string,
   { planCode: string; amount: number; interval: string }
 > = {
   monthly: {
     planCode:
-      process.env.PAYSTACK_MONTHLY_PLAN_CODE || "PLN_monthly_learnrithm",
-    amount: 2500, // NGN kobo
+      process.env.PAYSTACK_MONTHLY_PLAN_CODE || "PLN_eyvleu5pikwqa55",
+    amount: 250000, // NGN kobo → ₦2,500/month
     interval: "monthly",
+  },
+  weekly: {
+    planCode:
+      process.env.PAYSTACK_WEEKLY_PLAN_CODE || "PLN_6qy7kewbeasov6d",
+    amount: 500000, // NGN kobo → ₦5,000/week
+    interval: "weekly",
   },
   yearly: {
     planCode:
-      process.env.PAYSTACK_YEARLY_PLAN_CODE || "PLN_yearly_learnrithm",
-    amount: 25000, // NGN kobo
+      process.env.PAYSTACK_YEARLY_PLAN_CODE || "PLN_vyzugnhn5hionq5",
+    amount: 2500000, // NGN kobo → ₦25,000/year
     interval: "annually",
   },
 };
@@ -179,7 +199,7 @@ export const createPaystackCheckout = async (
   const user = req.user as { id: string; email: string };
   const { planType } = req.body as { planType?: string };
 
-  if (!planType || !["monthly", "yearly"].includes(planType)) {
+  if (!planType || !["monthly", "weekly", "yearly"].includes(planType)) {
     res.status(400).json({ error: "Invalid plan type provided" });
     return;
   }

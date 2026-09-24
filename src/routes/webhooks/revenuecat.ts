@@ -23,8 +23,95 @@ import {
   sendExpoBillingIssueNotification
 } from '@/services/expoNotificationService';
 import { enqueueWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEvents';
+import {
+  buildRevenueCatInvoice,
+  buildRevenueCatEventId,
+  decideRevenueCatAdTracking,
+  estimatePriceFromProductId,
+  resolveRevenueCatPlanType,
+  type RevenueCatProductMeta,
+} from '@/utils/webhookInvoiceUtils';
 
 const router = Router();
+
+// ---------------------------------------------------------------------------
+// Authoritative product → duration cache (plan detection fix)
+// ---------------------------------------------------------------------------
+//
+// Live store ids ("000003", "africa", "learnrithmai_.:learnrithm2026", …)
+// carry NO period keywords, so the old product-name heuristic mis-filed real
+// weekly/yearly products as charged_monthly (live: a P1W product stored
+// charged_monthly). The RevenueCat v2 products API is authoritative — every
+// product exposes `store_identifier` + `subscription.duration` in ISO-8601
+// ('P1W' | 'P1M' | 'P1Y'). We fetch lazily and cache for 1h; any failure
+// degrades to the legacy name heuristic and NEVER throws into the webhook.
+
+const REVENUECAT_PRODUCTS_TTL_MS = 60 * 60 * 1000;
+
+let revenueCatProductCache: Map<string, RevenueCatProductMeta> | null = null;
+let revenueCatProductCacheAt = 0;
+let revenueCatProductCacheInFlight: Promise<Map<string, RevenueCatProductMeta>> | null = null;
+
+/** Product catalog keyed by store_identifier (= webhook `product_id`). */
+async function getRevenueCatProductDurations(): Promise<Map<string, RevenueCatProductMeta>> {
+  if (revenueCatProductCache && Date.now() - revenueCatProductCacheAt < REVENUECAT_PRODUCTS_TTL_MS) {
+    return revenueCatProductCache;
+  }
+  if (revenueCatProductCacheInFlight) return revenueCatProductCacheInFlight;
+
+  revenueCatProductCacheInFlight = (async () => {
+    const entries = new Map<string, RevenueCatProductMeta>();
+    try {
+      const projectId = process.env.REVENUECAT_PROJECT_ID;
+      const secretKey = process.env.REVENUECAT_V2_SECRET_KEY;
+      if (!projectId || !secretKey) {
+        throw new Error('REVENUECAT_PROJECT_ID / REVENUECAT_V2_SECRET_KEY not set');
+      }
+
+      let cursor: string | undefined;
+      do {
+        const url = new URL(
+          `https://api.revenuecat.com/v2/projects/${encodeURIComponent(projectId)}/products`,
+        );
+        url.searchParams.set('limit', '100');
+        if (cursor) url.searchParams.set('starting_after', cursor);
+        const resp = await fetch(url, {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        if (!resp.ok) throw new Error(`products API responded ${resp.status}`);
+        const body: any = await resp.json();
+        for (const item of body?.items ?? []) {
+          if (typeof item?.store_identifier !== 'string' || !item.store_identifier) continue;
+          entries.set(item.store_identifier, {
+            duration: item.subscription?.duration ?? null,
+            displayName: typeof item.display_name === 'string' ? item.display_name : null,
+          });
+        }
+        cursor = typeof body?.next_cursor === 'string' ? body.next_cursor : undefined;
+      } while (cursor);
+
+      log.info(
+        `[RevenueCat Webhook] Loaded ${entries.size} product durations from the RC products API`,
+      );
+    } catch (err) {
+      // Degrade, never throw: webhook processing falls back to the legacy
+      // product-name heuristic until the TTL expires and we retry.
+      log.warn(
+        `[RevenueCat Webhook] Product duration fetch failed — falling back to name heuristic:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+    revenueCatProductCache = entries;
+    revenueCatProductCacheAt = Date.now();
+    return entries;
+  })();
+
+  try {
+    return await revenueCatProductCacheInFlight;
+  } finally {
+    revenueCatProductCacheInFlight = null;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -52,6 +139,11 @@ interface RevenueCatEvent {
   currency?: string;
   transaction_id?: string;
   store?: string;
+  // PRODUCT_CHANGE carries the post-change product in new_product_id
+  new_product_id?: string;
+  // TRANSFER events carry the source/target app_user_id arrays
+  transferred_from?: string[] | null;
+  transferred_to?: string[] | null;
   // Additional fields that may be present
   [key: string]: any;
 }
@@ -194,28 +286,6 @@ async function sendPaywallRecoveryNotification(
 }
 
 /**
- * Extract price from product ID
- * This is a simple fallback - in production, fetch actual prices from your product catalog
- */
-function extractPriceFromProductId(productId: string | undefined): number | undefined {
-  if (!productId) return undefined;
-
-  const productIdLower = productId.toLowerCase();
-
-  // Simple pattern matching based on common naming conventions
-  if (productIdLower.includes('weekly') || productIdLower.includes('week')) {
-    return 4.99; // Example weekly price
-  } else if (productIdLower.includes('monthly') || productIdLower.includes('month')) {
-    return 9.99; // Example monthly price
-  } else if (productIdLower.includes('annual') || productIdLower.includes('yearly') || productIdLower.includes('year')) {
-    return 79.99; // Example annual price
-  }
-
-  // Default fallback
-  return 9.99;
-}
-
-/**
  * Verify the request came from RevenueCat by checking the Authorization header.
  * In the RevenueCat dashboard, set an Authorization header value (a secret string).
  * Store that same string in REVENUECAT_WEBHOOK_AUTH_HEADER env var.
@@ -237,6 +307,110 @@ function verifyRevenueCatWebhook(req: Request, res: Response, next: NextFunction
   next();
 }
 
+/** Coerce an RC id array field (`transferred_from`/`transferred_to`) — RC may
+ *  also send null instead of an array, which would crash `.filter`/spread. */
+function normalizeIdArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    : [];
+}
+
+/** Find DB users matching any of the given RC ids (revenuecatUserId OR ObjectId
+ *  id). Returns deduplicated rows — used by the TRANSFER linking logic. */
+async function findUsersByRevenueCatIds(
+  ids: string[],
+): Promise<{ id: string; revenuecatUserId: string | null }[]> {
+  const users: { id: string; revenuecatUserId: string | null }[] = [];
+  const seen = new Set<string>();
+  for (const rcId of ids) {
+    // Always query 'revenuecatUserId' (string field, accepts any format
+    // including $RCAnonymousID:…); only query 'id' for valid ObjectIds.
+    const orConditions: any[] = [{ revenuecatUserId: rcId }];
+    if (isValidObjectId(rcId)) {
+      orConditions.push({ id: rcId });
+    }
+    const matches = await prisma.user.findMany({
+      where: { OR: orConditions },
+      select: { id: true, revenuecatUserId: true },
+    });
+    for (const u of matches) {
+      if (!seen.has(u.id)) {
+        seen.add(u.id);
+        users.push(u);
+      }
+    }
+  }
+  return users;
+}
+
+/**
+ * TRANSFER linking (conservative). RC TRANSFER events carry
+ * `transferred_from[]` / `transferred_to[]` app_user_id arrays — typically an
+ * anonymous id merging into a logged-in id. Future events arrive under the
+ * transferred_to id, so we make exactly that id resolvable:
+ *   - a user row already matching a transferred_to id → nothing to do (future
+ *     events already resolve); log only.
+ *   - exactly ONE user row matches a transferred_from id, NO row matches a
+ *     transferred_to id, and there is a single unambiguous to-id → repoint
+ *     that row's revenuecatUserId at the transferred_to id.
+ * Anything ambiguous (0 or 2+ candidates, multiple to-ids) is logged and left
+ * alone — we never guess which account owns the subscription. Never throws.
+ */
+async function handleRevenueCatTransfer(event: RevenueCatEvent): Promise<void> {
+  try {
+    const transferredFrom = normalizeIdArray(event.transferred_from);
+    const transferredTo = normalizeIdArray(event.transferred_to);
+
+    if (transferredFrom.length === 0 || transferredTo.length === 0) {
+      log.info(
+        '[RevenueCat Webhook] TRANSFER without transferred_from/transferred_to arrays — nothing to link',
+      );
+      return;
+    }
+
+    const [fromUsers, toUsers] = await Promise.all([
+      findUsersByRevenueCatIds(transferredFrom),
+      findUsersByRevenueCatIds(transferredTo),
+    ]);
+
+    if (toUsers.length > 1) {
+      log.warn(
+        `[RevenueCat Webhook] TRANSFER ambiguous — ${toUsers.length} users match transferred_to ${JSON.stringify(transferredTo)}; skipping link`,
+      );
+      return;
+    }
+    if (toUsers.length === 1) {
+      log.info(
+        `[RevenueCat Webhook] TRANSFER: transferred_to already resolves to user ${toUsers[0].id} — no link needed`,
+      );
+      return;
+    }
+
+    if (transferredTo.length > 1) {
+      log.warn(
+        `[RevenueCat Webhook] TRANSFER ambiguous — multiple transferred_to ids ${JSON.stringify(transferredTo)}; skipping link`,
+      );
+      return;
+    }
+    if (fromUsers.length !== 1) {
+      log.warn(
+        `[RevenueCat Webhook] TRANSFER — ${fromUsers.length} users match transferred_from ${JSON.stringify(transferredFrom)} (need exactly 1); skipping link`,
+      );
+      return;
+    }
+
+    await prisma.user.update({
+      where: { id: fromUsers[0].id },
+      data: { revenuecatUserId: transferredTo[0] },
+    });
+    log.info(
+      `[RevenueCat Webhook] 🔗 TRANSFER linked user ${fromUsers[0].id}: revenuecatUserId ${fromUsers[0].revenuecatUserId} → ${transferredTo[0]}`,
+    );
+  } catch (err) {
+    log.error('[RevenueCat Webhook] TRANSFER linking failed:', err);
+  }
+}
+
 /**
  * Core handler: updates User subscription state in the database
  * based on the RevenueCat event type.
@@ -244,15 +418,25 @@ function verifyRevenueCatWebhook(req: Request, res: Response, next: NextFunction
  * RevenueCat identifies users by app_user_id (which you set when calling
  * Purchases.logIn() or Purchases.configure() in the frontend).
  * This should match the user's ID in your own database.
+ *
+ * Returns:
+ *   - 'processed'       → side effects ran, mark the WebhookEvent processed.
+ *   - 'skipped'         → intentionally ignored (sandbox-in-prod), mark processed.
+ *   - 'user_unresolved' → app_user_id matches no DB user; do NOT mark
+ *                         processed so a future replay (TRANSFER link, user
+ *                         linking their RC id) can pick the event up.
  */
-async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
+async function handleRevenueCatEvent(
+  event: RevenueCatEvent,
+): Promise<'processed' | 'skipped' | 'user_unresolved'> {
   const {
     type,
     app_user_id,
     original_app_user_id,
-    aliases = [],
+    aliases: rawAliases = [],
     entitlement_ids: rawEntitlementIds = [],
     product_id,
+    new_product_id,
     expiration_at_ms,
     purchased_at_ms,
     environment,
@@ -270,12 +454,15 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
   const entitlement_ids: string[] = Array.isArray(rawEntitlementIds)
     ? rawEntitlementIds
     : [];
+  // Same for `aliases: null` (destructuring defaults don't cover null — the
+  // spread below would throw).
+  const aliases: string[] = Array.isArray(rawAliases) ? rawAliases : [];
 
   // Skip sandbox events in production to avoid polluting data.
   // Remove this check if you want to process sandbox events too.
   if (environment === 'SANDBOX' && process.env.NODE_ENV === 'production') {
     log.info(`[RevenueCat Webhook] Skipping SANDBOX event in production: ${type}`);
-    return;
+    return 'skipped';
   }
 
   // ADDITIONAL LOGGING: Always log environment for debugging
@@ -310,11 +497,21 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
   }
 
   if (!user) {
+    // TRANSFER is the one event type that can CREATE user linkage — run its
+    // conservative linking before bailing (the "anonymous purchaser logs in
+    // later" flow). It is also safe/no-op when it cannot link exactly one row.
+    if (type === 'TRANSFER') {
+      await handleRevenueCatTransfer(event);
+    }
     log.warn(`[RevenueCat Webhook] No user found for app_user_id: ${app_user_id}, aliases: ${aliases.join(', ')}`);
     log.warn(`[RevenueCat Webhook] Candidate IDs searched: ${JSON.stringify(candidateUserIds)}`);
     log.warn(`[RevenueCat Webhook] Event details: type=${type}, entitlement_ids=${JSON.stringify(entitlement_ids)}`);
-    // Still return success so RevenueCat doesn't keep retrying for unknown users
-    return;
+    // Still return success so RevenueCat doesn't keep retrying for unknown users,
+    // but signal 'user_unresolved' so the caller leaves the WebhookEvent row
+    // processed=false — a future replay (after TRANSFER linking or the user
+    // logging in and matching) can then pick this money event up instead of it
+    // being marked processed forever.
+    return 'user_unresolved';
   }
 
   log.info(`[RevenueCat Webhook] Processing event: ${type} for user: ${user.id}`);
@@ -324,23 +521,24 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
   switch (type) {
     case 'INITIAL_PURCHASE':
     case 'TRIAL_CONVERSION': // paid conversion after trial → fires CompletePayment
+    case 'NON_TRIAL_CONVERSION': // direct paid conversion (no trial) — previously unhandled
+    case 'PRODUCT_CHANGE': // upgrade/downgrade mid-cycle — previously unhandled
     case 'RENEWAL':
     case 'UNCANCELLATION':
     case 'SUBSCRIPTION_EXTENDED':
     case 'NON_RENEWING_PURCHASE': {
-      // Determine plan type from product_id
-      // This helps unify RevenueCat with Polar/Paystack subscription handling
-      let planType: string = 'charged_monthly'; // Default
-      if (product_id) {
-        const productId = product_id.toLowerCase();
-        if (productId.includes('annual') || productId.includes('yearly') || productId.includes('year')) {
-          planType = 'charged_yearly';
-        } else if (productId.includes('weekly') || productId.includes('week')) {
-          planType = 'charged_weekly';
-        } else {
-          planType = 'charged_monthly'; // Default to monthly
-        }
-      }
+      // Determine plan type from the AUTHORITATIVE RC products API
+      // (`subscription.duration`), falling back to the display name and then
+      // the legacy product-id keyword heuristic. Live store ids ("000003" =
+      // P1Y yearly, "00002" = P1W weekly, "africa" = weekly-Africa) contain
+      // no period keywords, so keyword-only detection mis-filed them as
+      // charged_monthly. PRODUCT_CHANGE carries the post-change product in
+      // new_product_id when product_id is absent.
+      const effectiveProductId = product_id || new_product_id;
+      const productMeta = effectiveProductId
+        ? (await getRevenueCatProductDurations()).get(effectiveProductId)
+        : undefined;
+      const planType: string = resolveRevenueCatPlanType(effectiveProductId, productMeta);
 
       // User has an active subscription — grant pro access.
       // NOTE: RevenueCat commonly sends `entitlement_ids: null` / `[]` on
@@ -357,7 +555,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         data: {
           isPro: true,
           subscriptionStatus: 'active',
-          subscriptionPlan: product_id || null,
+          subscriptionPlan: effectiveProductId || null,
           subscriptionExpiresAt: expiration_at_ms ? new Date(expiration_at_ms) : null,
           subscriptionPurchasedAt: purchased_at_ms ? new Date(purchased_at_ms) : null,
           revenuecatEntitlements: entitlement_ids,
@@ -368,6 +566,37 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       });
       log.info(`[RevenueCat Webhook] ✅ Granted pro access to user: ${user.id} (Plan: ${planType}, Event: ${type})`);
 
+      // ── PAID INVOICE (F5 fix) ─────────────────────────────────────────────
+      // The RC webhook used to update user state only — no SubscriptionInvoice
+      // was ever written, so ALL app-store/play-store revenue was invisible to
+      // the dashboard's sales APIs. The builder maps RC's price fields (already
+      // in MAJOR units of `event.currency`) and product/offering/country to the
+      // dashboard's plan naming, uses ISO period dates, and derives a
+      // deterministic invoice id (`rc_<event.id|transaction_id>`) so the
+      // upsert is idempotent across RC retries. Free trials / $0 promo grants
+      // intentionally produce NO invoice (amount 0 would only add noise).
+      try {
+        const invoice = buildRevenueCatInvoice(event, { id: user.id, email: user.email });
+        if (invoice) {
+          // `id` is the upsert key — it must NOT appear in the update payload.
+          const { id: invoiceId, ...invoiceUpdate } = invoice as unknown as Record<string, unknown>;
+          await prisma.subscriptionInvoice.upsert({
+            where: { id: invoiceId as any },
+            update: invoiceUpdate as any,
+            create: invoice as any,
+          });
+          log.info(
+            `[RevenueCat Webhook] 🧾 Invoice ${invoice.id} upserted for ${invoice.email} — ${invoice.amount} ${invoice.currency} (${invoice.product}, ${invoice.billingReason})`,
+          );
+        } else {
+          log.info(`[RevenueCat Webhook] No invoice for ${type} (trial or $0 event)`);
+        }
+      } catch (invoiceError) {
+        // Non-fatal: the entitlement grant above already succeeded; a broken
+        // invoice write must not trigger an RC retry that re-runs side effects.
+        log.error(`[RevenueCat Webhook] Invoice upsert failed:`, invoiceError);
+      }
+
       // 🎉 Send the Pro-upgrade celebration via the single canonical Expo path.
       // (Previously this dual-sent through OneSignal AND Expo, so users with both
       // channels registered got TWO notifications for one upgrade. OneSignal is
@@ -376,23 +605,36 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         log.error(`[RevenueCat Webhook] Expo notification failed:`, err);
       });
 
-      // Fire ad conversion tracking events (non-blocking)
-      // Use real price from RevenueCat webhook if available, otherwise fallback to product ID estimation
-      const purchaseAmount = (event as any).price_in_purchased_currency || extractPriceFromProductId(product_id) || 9.99;
-      const currency = (event as any).currency || 'USD';
+      // Fire ad conversion tracking events (non-blocking).
+      // `decideRevenueCatAdTracking` owns the trial/price branching:
+      //   - the price is nullish-coalesced so a genuine $0 trial STAYS $0 (the
+      //     old `|| estimate || 9.99` chain fabricated a $9.99 CompletePayment
+      //     on Meta/TikTok/X for every free trial), and
+      //   - trials are detected from RC's `period_type: 'trial'` — no live
+      //     product id contains the word "trial".
+      // StartTrial (TikTok-only) fires for $0 trial periods; CompletePayment
+      // fires ONLY for real paid amounts (> 0) — $0 non-trial noise (e.g.
+      // sandbox renewals) fires nothing.
+      const decision = decideRevenueCatAdTracking({
+        eventType: type,
+        productId: effectiveProductId,
+        periodType: period_type,
+        price: event.price_in_purchased_currency,
+        currency: event.currency,
+      });
+      const purchaseAmount = decision.amount;
+      const currency = decision.currency;
       const transactionId = (event as any).transaction_id;
       const orderId = transactionId || `${type}_${app_user_id}_${Date.now()}`;
 
-      const isTrial = product_id?.toLowerCase().includes('trial');
+      const isTrial = decision.isTrial;
       const isRenewal = type === 'RENEWAL';
+      const isTrialStart = decision.isTrialStart;
 
-      // Trial-vs-purchase logic for ad platforms:
-      // a trial INITIAL_PURCHASE reports price 0 — sending CompletePayment would
-      // log a $0 conversion AND double-fire the purchase intent. Send StartTrial
-      // (TikTok-only) instead; CompletePayment fires for paid/converting events.
-      const isTrialStart = type === 'INITIAL_PURCHASE' && isTrial && !isRenewal;
-
-      if (isTrialStart) {
+      if (decision.sendStartTrial) {
+        // Trial INITIAL_PURCHASE reports price 0 — sending CompletePayment would
+        // log a $0/fabricated conversion AND double-fire the purchase intent.
+        // StartTrial (TikTok-only) instead.
         dispatchStartTrialEvent({
           userId: user.id,
           amount: purchaseAmount,
@@ -402,7 +644,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         }).catch(err => {
           log.error(`[RevenueCat Webhook] StartTrial tracking failed:`, err);
         });
-      } else {
+      } else if (decision.sendCompletePayment) {
         // Dispatch to all ad platforms (Meta, TikTok, X)
         // This runs asynchronously and won't block the webhook response
         dispatchPurchaseEvent({
@@ -410,7 +652,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
           amount: purchaseAmount,
           currency: currency,
           orderId,
-          productName: product_id || 'Pro Subscription',
+          productName: effectiveProductId || 'Pro Subscription',
           userEmail: user.email,
           userPhone: user.phoneNumber || undefined,
           // Note: IP and user agent not available in webhook context
@@ -419,6 +661,10 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
           // Log errors but don't fail the webhook
           log.error(`[RevenueCat Webhook] Ad tracking failed:`, err);
         });
+      } else {
+        log.info(
+          `[RevenueCat Webhook] Skipping ad-platform dispatch for ${type} — resolved amount ${purchaseAmount} ${currency} (no real payment)`,
+        );
       }
 
       // Send AppsFlyer subscription event (server-to-server)
@@ -428,7 +674,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         amount: purchaseAmount,
         currency: currency,
         orderId,
-        productName: product_id || 'Pro Subscription',
+        productName: effectiveProductId || 'Pro Subscription',
         userEmail: user.email,
         isTrial,
         isRenewal,
@@ -448,7 +694,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
         user: { id: user.id, name: user.name, email: user.email, country: user.country },
         amount: purchaseAmount,
         currency: currency,
-        product: product_id || 'Pro Subscription',
+        product: effectiveProductId || 'Pro Subscription',
         planType,
         countryCode: country_code ?? null,
       }).catch(() => {});
@@ -483,8 +729,11 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       log.info(`[RevenueCat Webhook] ⚠️ Subscription cancelled (reason: ${cancel_reason}) for user: ${user.id}`);
 
       // Non-blocking founder Telegram alert
+      // Trial detection mirrors decideRevenueCatAdTracking: RC's period_type
+      // ('trial' | 'normal' | 'intro' — live payloads also send 'TRIAL') is
+      // authoritative; the product-id keyword check never matched any live id.
       const cancelledDuringTrial =
-        period_type === 'trial' || Boolean(product_id && product_id.toLowerCase().includes('trial'));
+        String(period_type ?? '').trim().toLowerCase() === 'trial';
       notifyTelegramPurchase({
         eventType: isRefund ? 'refund' : cancelledDuringTrial ? 'trial_cancellation' : 'cancellation',
         platform: 'RevenueCat',
@@ -559,8 +808,12 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
     }
 
     case 'TRANSFER': {
-      // Subscription transferred to another user ID — handle if you support account merging
-      log.info(`[RevenueCat Webhook] 🔄 Transfer event received (no action taken)`);
+      // Subscription history moved between app_user_ids (e.g. an anonymous id
+      // merging into a logged-in id). handleRevenueCatTransfer conservatively
+      // links the resolved user row to the transferred_to id so future events
+      // resolve; it also runs on the no-user path above, which is the more
+      // common shape for transfers into not-yet-known users.
+      await handleRevenueCatTransfer(event);
       break;
     }
 
@@ -583,7 +836,7 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       dispatchAddToCartEvent({
         userId: user.id,
         userEmail: user.email,
-        ...(product_id ? { value: extractPriceFromProductId(product_id), currency: 'USD', productId: product_id } : {}),
+        ...(product_id ? { value: estimatePriceFromProductId(product_id), currency: 'USD', productId: product_id } : {}),
       }).catch(err => {
         log.error('[RevenueCat Webhook] AddToCart tracking failed:', err);
       });
@@ -649,24 +902,13 @@ async function handleRevenueCatEvent(event: RevenueCatEvent): Promise<void> {
       }
     }
   }
+
+  return 'processed';
 }
 
 // ---------------------------------------------------------------------------
 // Express handler (exported)
 // ---------------------------------------------------------------------------
-
-/**
- * Build a deterministic event id for a RevenueCat event.
- * RC does not send a top-level id, so we compose one from the stable identifying
- * fields. Retries carry the SAME payload, so they produce the SAME id → the
- * WebhookEvent unique constraint makes retries idempotent.
- */
-function buildRevenueCatEventId(event: RevenueCatEvent): string {
-  const tx = event.transaction_id || 'notx';
-  const ts = event.purchased_at_ms || event.expiration_at_ms || 0;
-  const appUserId = event.app_user_id || event.original_app_user_id || 'anon';
-  return `rc_${event.type}_${appUserId}_${tx}_${ts}`;
-}
 
 /**
  * POST /api/webhooks/revenuecat
@@ -722,7 +964,19 @@ router.post('/', verifyRevenueCatWebhook as any, async (req: Request, res: Respo
 
   // 4. Process asynchronously (the 200 is already sent) and record the outcome.
   try {
-    await handleRevenueCatEvent(event);
+    const outcome = await handleRevenueCatEvent(event);
+    if (outcome === 'user_unresolved') {
+      // CRITICAL: do NOT mark processed. The app_user_id matches no DB user
+      // (e.g. $RCAnonymousID:… purchasers — live paying customers) — the row
+      // stays processed=false so a future replay (after TRANSFER linking or
+      // the user logging in with a matching id) can pick the event up instead
+      // of it being marked processed forever. RC already got its 200 above,
+      // so it will not hammer us either way.
+      log.warn(
+        `[RevenueCat Webhook] Event ${eventId} (${event.type}, app_user_id: ${event.app_user_id}) references an unknown user — left unprocessed (WebhookEvent.processed=false) for future replay`,
+      );
+      return;
+    }
     await markWebhookEventProcessed(eventId, true);
     log.info(`[RevenueCat Webhook] Event ${eventId} processed successfully`);
   } catch (error) {

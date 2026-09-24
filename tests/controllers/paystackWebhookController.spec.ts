@@ -9,7 +9,7 @@ const { applyEntitlementSpy, notifyWelcomeProSpy, prismaMock } = vi.hoisted(() =
   prismaMock: {
     user: { findUnique: vi.fn(), update: vi.fn() },
     subscription: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    subscriptionInvoice: { create: vi.fn() },
+    subscriptionInvoice: { create: vi.fn(), upsert: vi.fn(), findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     webhookEvent: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
   },
 }));
@@ -25,6 +25,7 @@ vi.mock('../../src/config/db/prisma', () => ({ prisma: prismaMock, default: pris
 
 vi.mock('../../src/utils/paystackUtils', () => ({
   paystackService: {
+    convertFromMinorUnits: vi.fn((v: number) => v / 100),
     convertFromKobo: vi.fn((v: number) => v / 100),
     generateManageLink: vi.fn().mockResolvedValue({ data: { link: 'https://manage.example.com' } }),
   },
@@ -62,6 +63,10 @@ describe('paystackWebhookHandler – entitlement wiring (B-1)', () => {
     prismaMock.subscription.create.mockResolvedValue({ id: 'SUB_abc', subscriptionStartAt: new Date(), subscriptionRenewsAt: new Date() });
     prismaMock.subscription.update.mockResolvedValue({ id: 'SUB_abc' });
     prismaMock.subscriptionInvoice.create.mockResolvedValue({});
+    prismaMock.subscriptionInvoice.upsert.mockResolvedValue({});
+    prismaMock.subscriptionInvoice.findFirst.mockResolvedValue(null);
+    prismaMock.subscriptionInvoice.update.mockResolvedValue({});
+    prismaMock.subscriptionInvoice.updateMany.mockResolvedValue({ count: 0 });
   });
 
   describe('subscription.create (grant)', () => {
@@ -108,14 +113,13 @@ describe('paystackWebhookHandler – entitlement wiring (B-1)', () => {
     });
   });
 
-  describe('invoice.payment_succeeded (grant)', () => {
-    it('calls applyUserEntitlement with isPro:true from metadata.planType', async () => {
+  describe('charge.success (grant)', () => {
+    it('calls applyUserEntitlement with isPro:true from plan.interval (server truth)', async () => {
       const req = {
         body: {
-          event: 'invoice.payment_succeeded',
+          event: 'charge.success',
           data: {
             id: 456,
-            subscription_code: 'SUB_def',
             customer: { id: 2, email: 'pro@example.com' },
             plan: {
               id: 2,
