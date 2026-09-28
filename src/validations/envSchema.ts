@@ -30,7 +30,7 @@ export const envSchema = z.object({
   OPENAI_API_KEY: z.string().default("sk-test-key"), // Temporarily made optional with default
   OPENAI_MODEL: z.string().optional(),
   OPENAI_BASE_URL: z.string().optional(), // Optional custom OpenAI base URL
-  RESPAN_API_KEY: z.string().optional(), // Made optional
+  RESPAN_API_KEY: z.string().optional(), // Respan LLM tracing key (logging-only; NOT the gateway)
 
   // Brevo configuration
   BREVO_API_KEY: z.string().optional().describe('Brevo API key for email marketing integration'),
@@ -49,7 +49,7 @@ export const envSchema = z.object({
   ONESIGNAL_APP_ID: z.string().optional().describe('OneSignal App ID for push notifications'),
 
   // Environment
-  NODE_ENV: z.enum(["development", "production"]).default("development"),
+  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   ALLOWED_ORIGINS: z.preprocess((val) => {
     if (typeof val === "string") {
       try {

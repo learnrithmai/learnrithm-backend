@@ -1,7 +1,8 @@
-import OpenAI from "openai";
+// Type-only: the runtime client is loaded via dynamic import in getOpenAI()
+// (see the comment there — a top-of-file require would defeat Respan tracing).
+import type OpenAI from "openai";
 import { openaiConfig, getCompletionTokenLimit } from "../../config/openai/openaiConfig";
 import logger from "../../utils/chalkLogger";
-import { ENV } from "../../validations/envSchema";
 import { monitoredAICall, trackTokenUsage, monitorAIStreaming } from "../../utils/aiServiceMonitoring";
 
 // ---------------------------------------------------------------------------
@@ -186,15 +187,33 @@ If asked about origin/creator: reply exactly: "I am an AI assistant created by t
 // ---------------------------------------------------------------------------
 
 class OpenAIService {
-  private openai: OpenAI;
+  private _openai: OpenAI | null = null;
   private model: string;
 
   constructor() {
-    this.openai = new OpenAI({
-      apiKey: openaiConfig.apiKey,
-      baseURL: openaiConfig.baseUrl,
-    });
     this.model = openaiConfig.model;
+  }
+
+  /**
+   * The OpenAI client, created lazily on first use via dynamic import.
+   *
+   * It MUST be loaded this way for Respan tracing to see our calls: openai v4
+   * ships separate CJS and ESM builds (two distinct client classes). Respan
+   * patches the ESM one directly, while a static `import OpenAI from "openai"`
+   * compiles to a top-of-file CJS require that executes when this module loads
+   * — before boot-time tracing initializes — and that module instance is never
+   * patched. First use always happens after boot, so the dynamic import
+   * resolves the already-instrumented ESM build.
+   */
+  private async getOpenAI(): Promise<OpenAI> {
+    if (!this._openai) {
+      const { default: OpenAIClient } = await import("openai");
+      this._openai = new OpenAIClient({
+        apiKey: openaiConfig.apiKey,
+        baseURL: openaiConfig.baseUrl,
+      });
+    }
+    return this._openai;
   }
 
   // -----------------------------------------------------------------------
@@ -268,16 +287,8 @@ class OpenAIService {
             params.response_format = { type: "json_object" };
           }
 
-          // Add customer_credentials for Respan gateway
-          if (openaiConfig.baseUrl && openaiConfig.baseUrl.includes("respan.ai")) {
-            (params as any).customer_credentials = {
-              openai: {
-                api_key: ENV.OPENAI_API_KEY,
-              },
-            };
-          }
-
-          const response = await this.openai.chat.completions.create(params, {
+          const openai = await this.getOpenAI();
+          const response = await openai.chat.completions.create(params, {
             timeout: timeoutMs,
           });
 
@@ -381,16 +392,8 @@ class OpenAIService {
         stream: true,
       };
 
-      // Add customer_credentials for Respan gateway
-      if (openaiConfig.baseUrl && openaiConfig.baseUrl.includes("respan.ai")) {
-        streamParams.customer_credentials = {
-          openai: {
-            api_key: ENV.OPENAI_API_KEY,
-          },
-        };
-      }
-
-      const stream = await this.openai.chat.completions.create(streamParams);
+      const openai = await this.getOpenAI();
+      const stream = await openai.chat.completions.create(streamParams);
 
       let fullText = "";
 

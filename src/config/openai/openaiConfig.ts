@@ -47,9 +47,11 @@ const getModelMaxTokens = (model: string): number => {
 };
 
 export const openaiConfig = {
-  apiKey: ENV.RESPAN_API_KEY || ENV.OPENAI_API_KEY,
+  apiKey: ENV.OPENAI_API_KEY,
   model: ENV.OPENAI_MODEL || "gpt-4o-mini",
   temperature: 0.7,
   maxTokens: ENV.OPENAI_MODEL ? getModelMaxTokens(ENV.OPENAI_MODEL) : 120000, // Model-specific limits
-  baseUrl: ENV.OPENAI_BASE_URL || (ENV.RESPAN_API_KEY ? "https://api.respan.ai/api/" : undefined),
+  // Optional generic proxy override. Respan is tracing-only now (see src/config/respan.ts)
+  // and must never appear here.
+  baseUrl: ENV.OPENAI_BASE_URL || undefined,
 };

@@ -16,7 +16,10 @@
  * Streaming responses are preserved for real-time UX.
  */
 
-import { ChatOpenAI } from "@langchain/openai";
+// Type-only: the runtime import is deferred to LangChainChatService.getChatModel()
+// (loading it here would capture an uninstrumented openai client — see the
+// comment there).
+import type { ChatOpenAI } from "@langchain/openai";
 import {
   ChatPromptTemplate,
   MessagesPlaceholder,
@@ -24,6 +27,7 @@ import {
 import { RunnableWithMessageHistory } from "@langchain/core/runnables";
 import { createMongoDBHistory } from "./langchain-memory-service";
 import { openaiConfig } from "../../config/openai/openaiConfig";
+import { getRespanLangChainCallbacks } from "../../config/respan";
 import openaiService from "../openai/openaiService";
 import logger from "../../utils/chalkLogger";
 
@@ -64,7 +68,8 @@ export interface LangChainChatConfig {
 // ─── Service ─────────────────────────────────────────────────
 
 export class LangChainChatService {
-  private chatModel: ChatOpenAI;
+  private chatModel: ChatOpenAI | null = null;
+  private modelConfig: Record<string, unknown>;
   private promptTemplate: ChatPromptTemplate;
   private maxHistoryTokens: number;
 
@@ -89,7 +94,7 @@ export class LangChainChatService {
       modelConfig.temperature = openaiConfig.temperature;
     }
 
-    this.chatModel = new ChatOpenAI(modelConfig);
+    this.modelConfig = modelConfig;
     this.maxHistoryTokens =
       config?.maxHistoryTokens ?? DEFAULT_MAX_HISTORY_TOKENS;
 
@@ -101,6 +106,21 @@ export class LangChainChatService {
     ]);
   }
 
+  /**
+   * ChatOpenAI is loaded via dynamic import on first use: @langchain/openai's
+   * CJS build requires the `openai` package at its own module load, which
+   * happens during boot BEFORE Respan tracing initializes — a client class
+   * captured that early is never instrumented, so chat calls would silently
+   * produce no spans. First use is always post-boot.
+   */
+  private async getChatModel(): Promise<ChatOpenAI> {
+    if (!this.chatModel) {
+      const { ChatOpenAI: ChatOpenAIClient } = await import("@langchain/openai");
+      this.chatModel = new ChatOpenAIClient(this.modelConfig as never);
+    }
+    return this.chatModel;
+  }
+
   // ── Private helpers ──────────────────────────────────────
 
   /**
@@ -108,7 +128,8 @@ export class LangChainChatService {
    * `RunnableWithMessageHistory` handles loading + saving messages.
    */
   private async _createRunnableWithHistory(config: LangChainChatConfig) {
-    const chain = this.promptTemplate.pipe(this.chatModel);
+    const chatModel = await this.getChatModel();
+    const chain = this.promptTemplate.pipe(chatModel);
     const sessionId = `${config.userId}_${config.conversationId}`;
 
     const runnableWithHistory = new RunnableWithMessageHistory({
@@ -168,7 +189,13 @@ export class LangChainChatService {
     try {
       const stream = await runnable.stream(
         { system_prompt: systemPrompt, input },
-        { configurable: { sessionId } },
+        {
+          configurable: { sessionId },
+          // Respan tracing (empty array when tracing is off — LangChain's
+          // nested openai v6 client is invisible to the openai instrumentor,
+          // so its runs are traced via this callback handler instead).
+          callbacks: getRespanLangChainCallbacks() as never,
+        },
       );
 
       for await (const chunk of stream) {

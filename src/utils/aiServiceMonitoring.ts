@@ -10,7 +10,7 @@ const AI_WARNING_THRESHOLD_MS = 5000; // 5 seconds
 /**
  * AI Service Types
  */
-export type AIServiceType = 'openai' | 'langchain' | 'respan';
+export type AIServiceType = 'openai' | 'langchain';
 export type AIOperationType =
   | 'chat_completion'
   | 'stream_chat'
