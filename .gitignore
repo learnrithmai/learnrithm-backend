@@ -51,3 +51,6 @@ temp/
 eslint.config.js
 # Exam bank ingest download cache
 .cache/
+
+# Respan backfill resume state (local)
+.respan-backfill-state.json

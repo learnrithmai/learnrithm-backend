@@ -7,6 +7,7 @@ dotenv.config();
 import { initializeSentry } from "./config/sentry";
 import * as Sentry from "@sentry/node";
 initializeSentry();
+import { initRespan } from "./config/respan";
 
 import express, { Application, Request, Response } from "express";
 import passport from "passport";
@@ -251,6 +252,10 @@ async function startServer() {
     logger.database("Database Info", `Name: ${ENV.DB_NAME}`);
     logger.database("Database Info", `Host: ${ENV.DB_HOST}:${ENV.DB_PORT}`);
     logger.database("Database Info", `User: ${ENV.DB_USER}`);
+
+    // Respan LLM tracing — logging only, never in the request path.
+    // No-op without RESPAN_API_KEY; failures are swallowed inside.
+    await initRespan();
 
     // Determine port
     const port = process.env.PORT || 8080;

@@ -4,7 +4,7 @@
  *
  * Adds a short plain-English "AI take" to the daily digest and weekly report:
  * 2–3 sentences on what the numbers mean and one thing worth doing. Uses the
- * backend's existing OpenAI config (Respan proxy aware). Small by design —
+ * backend's existing OpenAI config. Small by design —
  * one cheap completion, hard timeout, and if anything fails the digest simply
  * ships without the AI line (this module never throws).
  */
