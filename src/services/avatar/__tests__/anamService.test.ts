@@ -1,0 +1,131 @@
+import { describe, it, expect } from "vitest";
+import { buildTutorSystemPrompt, TUTOR_INITIAL_MESSAGE, trimTheory } from "../anamService";
+
+const lesson = {
+  id: "lesson-0-1",
+  title: "Introduction to Vectors",
+  content: "# Vectors\nA vector has magnitude and direction…".repeat(400),
+  objective: "Add and subtract vectors graphically",
+  concepts: ["vector", "magnitude", "direction"],
+  keyTakeaways: ["Vectors combine both magnitude and direction", "Use tip-to-tail for addition"],
+};
+
+const learner = {
+  teachingHint: "Student struggles with abstraction — use concrete examples.",
+  strengths: [{ concept: "algebra" }],
+  weaknesses: [{ concept: "geometry proofs" }],
+};
+
+describe("trimTheory", () => {
+  it("caps theory at the word budget and never drops the whole text for short lessons", () => {
+    const trimmed = trimTheory("one two three", 2500);
+    expect(trimmed).toBe("one two three");
+  });
+  it("truncates very long theory to the budget", () => {
+    const trimmed = trimTheory(lesson.content, 2500);
+    expect(trimmed.split(/\s+/).length).toBeLessThanOrEqual(2501);
+    expect(trimmed.endsWith("…")).toBe(true);
+  });
+});
+
+describe("buildTutorSystemPrompt", () => {
+  const prompt = buildTutorSystemPrompt({
+    lesson,
+    courseMeta: { subject: "Mathematics", educationLevel: "Senior Secondary", country: "Nigeria" },
+    learnerContext: learner,
+  });
+
+  it("embeds the lesson title and trimmed theory", () => {
+    expect(prompt).toContain("Introduction to Vectors");
+    expect(prompt).toContain("magnitude and direction");
+  });
+  it("embeds objective, concepts and takeaways", () => {
+    expect(prompt).toContain("Add and subtract vectors graphically");
+    expect(prompt).toContain("vector");
+    expect(prompt).toContain("tip-to-tail");
+  });
+  it("embeds the learner context and course meta", () => {
+    expect(prompt).toContain("concrete examples");
+    expect(prompt).toContain("Senior Secondary");
+    expect(prompt).toContain("Nigeria");
+  });
+  it("states the tutoring rules", () => {
+    expect(prompt.toLowerCase()).toContain("do not read the lesson aloud");
+    expect(prompt.toLowerCase()).toContain("check understanding");
+  });
+});
+
+describe("TUTOR_INITIAL_MESSAGE", () => {
+  it("greets with the lesson title", () => {
+    expect(TUTOR_INITIAL_MESSAGE(lesson.title)).toContain("Introduction to Vectors");
+  });
+});
+
+import { vi, beforeEach, afterEach } from "vitest";
+import { mintTutorSessionToken } from "../anamService";
+
+// Env + fetch stubs live in beforeEach/afterEach — `vi.unstubAllGlobals()` inside
+// a test would ALSO undo the ANAM_API_KEY env stub for the next test.
+describe("mintTutorSessionToken", () => {
+  beforeEach(() => {
+    vi.stubEnv("ANAM_API_KEY", "test-anam-key");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("POSTs the expected body with a portrait cara-4 persona and credit-capped duration", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ sessionToken: "jwt-abc" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const token = await mintTutorSessionToken({
+      systemPrompt: "PROMPT",
+      initialMessage: "HELLO",
+      reservedCredits: 4,
+    });
+
+    expect(token).toBe("jwt-abc");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://api.anam.ai/v1/auth/session-token");
+    expect(init.headers.Authorization).toBe("Bearer test-anam-key");
+    const body = JSON.parse(init.body);
+    expect(body.personaConfig.avatarModel).toBe("cara-4");
+    expect(body.personaConfig.systemPrompt).toBe("PROMPT");
+    expect(body.personaConfig.initialMessage).toBe("HELLO");
+    expect(body.sessionOptions).toEqual({
+      videoWidth: 768,
+      videoHeight: 1152,
+      videoQuality: "auto",
+      maxSessionLengthSeconds: 240,
+    });
+  });
+
+  it("throws a typed error when Anam rejects", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ message: "Concurrent session limit reached" }),
+    }));
+    await expect(mintTutorSessionToken({ systemPrompt: "P", initialMessage: "I", reservedCredits: 1 }))
+      .rejects.toThrow(/Anam session-token failed \(429\)/);
+  });
+
+  it("includes clientLabel (top level) when sessionId is passed, omits it otherwise", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ sessionToken: "jwt-abc" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await mintTutorSessionToken({ systemPrompt: "P", initialMessage: "I", reservedCredits: 2, sessionId: "sess-uuid-1" });
+    await mintTutorSessionToken({ systemPrompt: "P", initialMessage: "I", reservedCredits: 2 });
+
+    const withLabel = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const withoutLabel = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(withLabel.clientLabel).toBe("sess-uuid-1");
+    expect("clientLabel" in withoutLabel).toBe(false);
+  });
+});

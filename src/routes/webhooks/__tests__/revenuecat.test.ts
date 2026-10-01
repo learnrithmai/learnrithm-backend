@@ -28,6 +28,7 @@ import {
   estimatePriceFromProductId,
   type RevenueCatProductMeta,
 } from '@/utils/webhookInvoiceUtils';
+import { decideAvatarCreditGrant, decideAvatarCreditClawback } from '../revenuecat';
 
 // ─── buildRevenueCatEventId ──────────────────────────────────────────────────
 
@@ -322,5 +323,51 @@ describe('estimatePriceFromProductId (legacy fallback, moved verbatim)', () => {
     expect(estimatePriceFromProductId('learnrithmai_.:yearly')).toBe(79.99);
     expect(estimatePriceFromProductId('00002')).toBe(9.99); // default
     expect(estimatePriceFromProductId(undefined)).toBeUndefined();
+  });
+});
+
+// ─── decideAvatarCreditGrant / decideAvatarCreditClawback (Unit E) ───────────
+//
+// Pure credit-policy decisions exported from the route module (same
+// pure-helper pattern as webhookInvoiceUtils — no prisma, no notify paths):
+//   - NON_RENEWING_PURCHASE of a credits_<n> store product → pack grant,
+//   - first non-trial INITIAL_PURCHASE (a real subscription payment) →
+//     one-time welcome grant (idempotence via hasLedgerEntry in the handler),
+//   - REFUND of a credits_<n> product → claw back that many credits
+//     (subscription refunds claw back nothing).
+
+describe('decideAvatarCreditGrant', () => {
+  it('maps a credit-pack consumable to a pack grant', () => {
+    expect(decideAvatarCreditGrant('NON_RENEWING_PURCHASE', 'credits_10', false))
+      .toEqual({ kind: 'pack', amount: 10 });
+  });
+  it('maps a first non-trial INITIAL_PURCHASE to a welcome grant', () => {
+    expect(decideAvatarCreditGrant('INITIAL_PURCHASE', 'monthlyafrica', false))
+      .toEqual({ kind: 'welcome', amount: 10 });
+  });
+  it('ignores trial starts and renewals', () => {
+    expect(decideAvatarCreditGrant('INITIAL_PURCHASE', 'monthlyafrica', true)).toBeNull();
+    expect(decideAvatarCreditGrant('RENEWAL', 'credits_10', false)).toBeNull();
+  });
+  it('ignores non-credit consumables', () => {
+    expect(decideAvatarCreditGrant('NON_RENEWING_PURCHASE', 'some_other_pack', false)).toBeNull();
+  });
+});
+
+describe('decideAvatarCreditClawback', () => {
+  it('maps a refunded credit pack to its clawback amount', () => {
+    expect(decideAvatarCreditClawback('REFUND', 'credits_10')).toBe(10);
+  });
+  it('ignores subscription refunds and non-credit products', () => {
+    expect(decideAvatarCreditClawback('REFUND', 'monthlyafrica')).toBeNull();
+    expect(decideAvatarCreditClawback('REFUND', null)).toBeNull();
+  });
+  // The live App Store product is `Credits_10` (capital C — ASC ids are
+  // immutable); matching is case-insensitive so it behaves exactly like
+  // credits_10 for grants AND clawbacks.
+  it('matches credit pack ids case-insensitively (App Store Credits_10)', () => {
+    expect(decideAvatarCreditGrant('NON_RENEWING_PURCHASE', 'Credits_10', false))
+      .toEqual({ kind: 'pack', amount: 10 });
+    expect(decideAvatarCreditClawback('REFUND', 'Credits_10')).toBe(10);
   });
 });
