@@ -18,6 +18,7 @@ import paymentRouter from "./payment";
 import streakRouter from "./streak";
 import aiRouter from "./ai";
 import chatRouter from "./chat";
+import avatarRouter from "./avatar";
 import uploadRouter from "./upload";
 import quizRouter from "./quiz";
 import examsRouter from "./exams";
@@ -64,6 +65,7 @@ router.use("/notifications/admin", frontendSessionAuth, notificationsAdminRouter
 router.use("/mastery-debug", masteryDebugRouter);
 router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
+router.use("/avatar", frontendSessionAuth, avatarRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);
 router.use("/quiz", quizRouter);
 router.use("/quiz-flow", frontendSessionAuth, quizFlowRouter);

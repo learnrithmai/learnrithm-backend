@@ -2431,3 +2431,37 @@ model ExamBankQuestion {
   @@index([examSlug, subjectId, year])
   @@index([examSlug, year])
 }
+
+// ─── Avatar tutor credits (1 credit = 1 minute of live tutor session) ──────
+// Additive-only. UserCreditBalance.balance is a cache; CreditLedger is
+// append-only truth.
+
+/// Prepaid avatar-tutor minutes: 1 credit = 1 minute of live tutor session.
+/// `balance` is a derived cache — CreditLedger is the source of truth.
+model UserCreditBalance {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId        String    @unique
+  balance       Int       @default(0)
+  /// Informational: date of the last grant. One-time grants are deduped via
+  /// CreditLedger `reason` (e.g. 'welcome'), not by this field.
+  lastGrantedAt DateTime?
+  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime  @default(now())
+}
+
+/// Append-only ledger of credit movements. Never updated or deleted.
+model CreditLedger {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String
+  /// GRANT | PURCHASE | CONSUME | ADJUST
+  type         String
+  /// Positive for grants/purchases/refunds, negative for consumption.
+  amount       Int
+  /// Balance after applying this entry (audit convenience).
+  balanceAfter Int
+  /// Provenance: 'welcome' | 'rc:credits_10' | 'session:<uuid>' | 'refund:<uuid>' | 'seed'
+  reason       String?
+  createdAt    DateTime @default(now())
+
+  @@index([userId, createdAt])
+}

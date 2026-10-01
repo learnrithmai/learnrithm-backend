@@ -31,6 +31,7 @@ import {
   resolveRevenueCatPlanType,
   type RevenueCatProductMeta,
 } from '@/utils/webhookInvoiceUtils';
+import { grantCredits, hasLedgerEntry, clawbackCredits } from '@/services/avatar/creditService';
 
 const router = Router();
 
@@ -315,6 +316,48 @@ function normalizeIdArray(value: unknown): string[] {
     : [];
 }
 
+// ---------------------------------------------------------------------------
+// Avatar-tutor credit policy (Unit E) — pure decisions, no side effects
+// ---------------------------------------------------------------------------
+//
+// Kept beside the route (and exported) for the same reason the plan/trial
+// branching lives in webhookInvoiceUtils: the decision is unit-testable in
+// isolation while handleRevenueCatEvent owns the ledger side effects.
+//
+// Store product ids for avatar credit consumables follow `credits_<n>` (e.g.
+// credits_10 = a 10-credit pack). Subscription products (monthlyafrica, 00002,
+// …) never match, so they keep flowing through the subscription logic below.
+
+/** Grant decision for the avatar credit ledger. */
+export type AvatarCreditGrant =
+  | { kind: 'pack'; amount: number }
+  | { kind: 'welcome'; amount: 10 };
+
+/** Pure decision: does this RC event grant avatar credits?
+ *  Product ids are matched case-insensitively: the App Store product
+ *  `Credits_10` (capital C, immutable ASC id) must grant the same as
+ *  `credits_10` — any credits-prefixed id is ours by construction. */
+export function decideAvatarCreditGrant(
+  type: string,
+  productId: string | null | undefined,
+  isTrialStart: boolean,
+): AvatarCreditGrant | null {
+  const m = /^credits_(\d+)$/.exec(String(productId ?? '').toLowerCase());
+  if (type === 'NON_RENEWING_PURCHASE' && m) return { kind: 'pack', amount: parseInt(m[1]!, 10) };
+  if (type === 'INITIAL_PURCHASE' && !isTrialStart) return { kind: 'welcome', amount: 10 };
+  return null;
+}
+
+/** Pure decision: does this RC event claw back credit-pack credits (store refund)? */
+export function decideAvatarCreditClawback(
+  type: string,
+  productId: string | null | undefined,
+): number | null {
+  const m = /^credits_(\d+)$/.exec(String(productId ?? '').toLowerCase());
+  if (type === 'REFUND' && m) return parseInt(m[1]!, 10);
+  return null;
+}
+
 /** Find DB users matching any of the given RC ids (revenuecatUserId OR ObjectId
  *  id). Returns deduplicated rows — used by the TRANSFER linking logic. */
 async function findUsersByRevenueCatIds(
@@ -527,6 +570,60 @@ async function handleRevenueCatEvent(
     case 'UNCANCELLATION':
     case 'SUBSCRIPTION_EXTENDED':
     case 'NON_RENEWING_PURCHASE': {
+      // ── AVATAR CREDITS (Unit E) ───────────────────────────────────────────
+      // Credit packs (`credits_<n>` consumables) and first-time subscribers
+      // earn avatar-tutor credits. Runs BEFORE the subscription logic:
+      //   - pack: grant + early-return — a consumable is NOT a subscription,
+      //     so the isPro/subscriptionStatus writes below must not apply.
+      //   - welcome: grant once (ledger-guarded), then FALL THROUGH so the
+      //     existing INITIAL_PURCHASE handling (isPro, invoice, tracking)
+      //     still runs.
+      // `isTrialStart` below mirrors decideRevenueCatAdTracking's computation
+      // (the util's own `isTrialStart` is only derived further down, after the
+      // plan-type resolution): trial starts earn no welcome credits.
+      {
+        const avatarTrialStart =
+          type === 'INITIAL_PURCHASE' &&
+          String(period_type ?? '').trim().toLowerCase() === 'trial';
+        const grant = decideAvatarCreditGrant(type, product_id, avatarTrialStart);
+        if (grant) {
+          try {
+            if (grant.kind === 'pack') {
+              await grantCredits({
+                userId: user.id,
+                amount: grant.amount,
+                type: 'PURCHASE',
+                reason: `rc:${product_id}`,
+              });
+              log.info(`[RC Webhook] Granted ${grant.amount} avatar credits to user ${user.id} (${product_id})`);
+              return 'processed';
+            }
+            if (grant.kind === 'welcome') {
+              // One-time only — RC retries and multi-platform first purchases
+              // must not stack welcome grants.
+              const alreadyWelcomed = await hasLedgerEntry(user.id, 'GRANT', 'welcome');
+              if (!alreadyWelcomed) {
+                await grantCredits({
+                  userId: user.id,
+                  amount: grant.amount,
+                  type: 'GRANT',
+                  reason: 'welcome',
+                });
+                log.info(`[RC Webhook] Granted ${grant.amount} welcome avatar credits to user ${user.id}`);
+              }
+            }
+          } catch (creditError) {
+            // Non-fatal, matching the invoice-upsert guard below: a credit
+            // failure must never break the webhook flow (a throw here would
+            // mark the event processed=false and re-run every side effect on
+            // replay). Pack grants still early-return so the consumable is
+            // never mis-processed as a subscription.
+            log.error(`[RevenueCat Webhook] Avatar credit grant failed:`, creditError);
+            if (grant.kind === 'pack') return 'processed';
+          }
+        }
+      }
+
       // Determine plan type from the AUTHORITATIVE RC products API
       // (`subscription.duration`), falling back to the display name and then
       // the legacy product-id keyword heuristic. Live store ids ("000003" =
@@ -779,6 +876,32 @@ async function handleRevenueCatEvent(
       });
 
       break;
+    }
+
+    case 'REFUND': {
+      // Store refund (Apple/Google). Previously this fell through to the
+      // default "unhandled" branch; now it claws back credit-pack credits —
+      // a refunded `credits_<n>` pack must return its credits to us. The
+      // ledger service floors the balance at 0 and records any shortfall
+      // (credits already spent) as auditable debt. Subscription refunds
+      // match no credit product → no clawback; access revocation for those
+      // stays with CANCELLATION (cancel_reason CUSTOMER_SUPPORT) / EXPIRATION.
+      const clawbackAmount = decideAvatarCreditClawback(type, product_id);
+      if (clawbackAmount != null) {
+        try {
+          const { removed, shortfall } = await clawbackCredits({
+            userId: user.id,
+            amount: clawbackAmount,
+            reason: `rc-refund:${product_id}`,
+          });
+          log.warn(`[RC Webhook] Refund clawback user ${user.id}: removed ${removed}, shortfall ${shortfall} (${product_id})`);
+        } catch (creditError) {
+          // Non-fatal: a credit-ledger failure must never break the webhook
+          // flow (same guard style as the invoice upsert above).
+          log.error(`[RevenueCat Webhook] Refund clawback failed:`, creditError);
+        }
+      }
+      return 'processed';
     }
 
     case 'BILLING_ISSUE': {
