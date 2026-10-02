@@ -96,16 +96,30 @@ describe("settleTutorSessionHandler", () => {
   const user = { id: "u1", email: "e@x.com" };
 
   it("refunds unused minutes from the RESERVATION row's server timestamp, clamped", async () => {
-    // reservation minted 3.5 min ago for 10 credits → used = ceil(3.5) = 4 → refund 6
-    // (non-integral margin on purpose — 3.000 min sits on a ceil boundary and flakes)
+    // reservation minted 3.6 min ago for 10 credits → billable = 3.6min − 30s
+    // grace ≈ 3.1 min → used 4 → refund 6
+    // (3.5 min would sit exactly ON the grace boundary — 180.0s billable — and flake)
     (findReservation as any).mockResolvedValue({
-      id: "l1", amount: -10, createdAt: new Date(Date.now() - 3.5 * 60 * 1000), reason: "session:s1",
+      id: "l1", amount: -10, createdAt: new Date(Date.now() - 3.6 * 60 * 1000), reason: "session:s1",
     });
     (hasLedgerEntry as any).mockResolvedValue(false);
     const r = res();
     await settleTutorSessionHandler(reqWith(user, { sessionId: "s1" }), r);
     expect(grantCredits).toHaveBeenCalledWith(expect.objectContaining({ amount: 6, type: "ADJUST", reason: "refund:s1" }));
     expect(r.body).toMatchObject({ success: true, refunded: 6, minutesUsed: 4 });
+  });
+
+  it("charges nothing for sessions that end within the 30s connection grace (crashes/quick bail-outs)", async () => {
+    // 10s elapsed → inside grace → full refund. A failed connect must never
+    // cost the user a credit (live incident 2026-10-02: 3.4s = 1 credit).
+    (findReservation as any).mockResolvedValue({
+      id: "l1", amount: -10, createdAt: new Date(Date.now() - 10 * 1000), reason: "session:s3",
+    });
+    (hasLedgerEntry as any).mockResolvedValue(false);
+    const r = res();
+    await settleTutorSessionHandler(reqWith(user, { sessionId: "s3" }), r);
+    expect(grantCredits).toHaveBeenCalledWith(expect.objectContaining({ amount: 10, type: "ADJUST", reason: "refund:s3" }));
+    expect(r.body).toMatchObject({ success: true, refunded: 10, minutesUsed: 0 });
   });
 
   it("404s for an unknown sessionId — no refunds without a real reservation", async () => {

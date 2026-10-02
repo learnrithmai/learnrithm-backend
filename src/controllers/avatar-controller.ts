@@ -183,7 +183,14 @@ export const settleTutorSessionHandler = async (req: Request, res: Response): Pr
   }
 
   const reserved = -reservation.amount;
-  const minutesUsed = Math.min(reserved, Math.ceil((Date.now() - reservation.createdAt.getTime()) / 60000));
+  // 30-second connection grace: mint → WebRTC handshake → first video takes
+  // 5-10s, and connect failures settle within seconds — charging ceil(elapsed)
+  // burned a full credit on a 3.4s failed connect (observed live 2026-10-02).
+  // The first 30s of wall time are on us; full sessions still bill every
+  // reserved minute.
+  const SETTLE_GRACE_MS = 30_000;
+  const billableMs = Math.max(0, Date.now() - reservation.createdAt.getTime() - SETTLE_GRACE_MS);
+  const minutesUsed = Math.min(reserved, Math.ceil(billableMs / 60000));
   const refund = reserved - minutesUsed; // ∈ [0, reserved] by construction
   if (refund > 0) {
     await grantCredits({ userId: user.id, amount: refund, type: "ADJUST", reason: `refund:${sessionId}` });

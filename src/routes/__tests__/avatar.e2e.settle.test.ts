@@ -335,7 +335,7 @@ describe('Avatar tutor settle — E2E (real routes · real middleware · real Mo
 
     const { sessionId, reservedCredits } = await mintAndBackdate(
       { user, course, bearer },
-      3.5 * 60_000,
+      3.6 * 60_000, // NOT 3.5 — that lands exactly on the 30s-grace ceil boundary and flakes
     );
     expect(reservedCredits).toBe(10);
     // Mint dropped the balance to 0.
@@ -348,7 +348,7 @@ describe('Avatar tutor settle — E2E (real routes · real middleware · real Mo
 
     const res = await settle(bearer, sessionId);
 
-    // ceil(3.5 min) = 4 minutes used → 10 − 4 = 6 refunded.
+    // 3.6 min elapsed − 30s connection grace ≈ 3.1 billable → ceil 4 → 10 − 4 = 6 refunded.
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ success: true, minutesUsed: 4, refunded: 6 });
     expect(await balanceOf(user.id)).toBe(6);

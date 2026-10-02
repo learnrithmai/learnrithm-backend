@@ -465,13 +465,16 @@ async function handleRevenueCatTransfer(event: RevenueCatEvent): Promise<void> {
  * Returns:
  *   - 'processed'       → side effects ran, mark the WebhookEvent processed.
  *   - 'skipped'         → intentionally ignored (sandbox-in-prod), mark processed.
+ *   - 'retryable'       → a side effect failed mid-flight (e.g. avatar credit
+ *                         grant); lastError is already recorded — do NOT mark
+ *                         processed so a replay can complete it.
  *   - 'user_unresolved' → app_user_id matches no DB user; do NOT mark
  *                         processed so a future replay (TRANSFER link, user
  *                         linking their RC id) can pick the event up.
  */
 async function handleRevenueCatEvent(
   event: RevenueCatEvent,
-): Promise<'processed' | 'skipped' | 'user_unresolved'> {
+): Promise<'processed' | 'skipped' | 'retryable' | 'user_unresolved'> {
   const {
     type,
     app_user_id,
@@ -613,13 +616,16 @@ async function handleRevenueCatEvent(
               }
             }
           } catch (creditError) {
-            // Non-fatal, matching the invoice-upsert guard below: a credit
-            // failure must never break the webhook flow (a throw here would
-            // mark the event processed=false and re-run every side effect on
-            // replay). Pack grants still early-return so the consumable is
-            // never mis-processed as a subscription.
+            // A FAILED pack grant must NOT be marked processed — that would
+            // silently eat a real purchase (observed live 2026-10-02: paid
+            // credits_3, event processed=true, ledger empty, error visible
+            // only on stdout). Record the failure on the WebhookEvent row and
+            // leave it unprocessed so a replay can complete the grant.
+            const msg = creditError instanceof Error ? creditError.message : String(creditError);
             log.error(`[RevenueCat Webhook] Avatar credit grant failed:`, creditError);
-            if (grant.kind === 'pack') return 'processed';
+            await markWebhookEventProcessed(buildRevenueCatEventId(event), false, `avatar grant failed: ${msg}`)
+              .catch(() => {});
+            if (grant.kind === 'pack') return 'retryable';
           }
         }
       }
@@ -1088,6 +1094,14 @@ router.post('/', verifyRevenueCatWebhook as any, async (req: Request, res: Respo
   // 4. Process asynchronously (the 200 is already sent) and record the outcome.
   try {
     const outcome = await handleRevenueCatEvent(event);
+    if (outcome === 'retryable') {
+      // A side effect failed after the fact (lastError already recorded on
+      // the row). Leave processed=false so a replay can complete the grant.
+      log.warn(
+        `[RevenueCat Webhook] Event ${eventId} (${event.type}) had a partial failure — left unprocessed for replay`,
+      );
+      return;
+    }
     if (outcome === 'user_unresolved') {
       // CRITICAL: do NOT mark processed. The app_user_id matches no DB user
       // (e.g. $RCAnonymousID:… purchasers — live paying customers) — the row

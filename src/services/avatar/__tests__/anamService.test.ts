@@ -62,13 +62,19 @@ describe("TUTOR_INITIAL_MESSAGE", () => {
 });
 
 import { vi, beforeEach, afterEach } from "vitest";
-import { mintTutorSessionToken } from "../anamService";
+import { mintTutorSessionToken, resetPersonaCacheForTests } from "../anamService";
 
 // Env + fetch stubs live in beforeEach/afterEach — `vi.unstubAllGlobals()` inside
 // a test would ALSO undo the ANAM_API_KEY env stub for the next test.
 describe("mintTutorSessionToken", () => {
   beforeEach(() => {
     vi.stubEnv("ANAM_API_KEY", "test-anam-key");
+    // Default every test to the stock ephemeral persona — the dev env file
+    // carries a real ANAM_TUTOR_PERSONA_ID which must not leak into tests
+    // (the persona tests below override this stub themselves).
+    vi.stubEnv("ANAM_TUTOR_PERSONA_ID", "");
+    // The persona fetch cache would otherwise leak between cases.
+    resetPersonaCacheForTests();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -92,15 +98,94 @@ describe("mintTutorSessionToken", () => {
     expect(url).toBe("https://api.anam.ai/v1/auth/session-token");
     expect(init.headers.Authorization).toBe("Bearer test-anam-key");
     const body = JSON.parse(init.body);
+    // Explicitly unset — .env.development.local now carries a real persona id
+    // (which would leak through vitest's env if loaded) and this test pins the
+    // stock ephemeral fallback.
+    expect(body.personaConfig.personaId).toBeUndefined();
     expect(body.personaConfig.avatarModel).toBe("cara-4");
+    // llmId is REQUIRED — without it Anam silently mints a "legacy" token
+    // (HTTP 200) that the streaming gateway rejects at connect
+    // ("LEGACY SESSION TOKENS ARE NO LONGER SUPPORTED"), live 2026-10-02.
+    expect(body.personaConfig.llmId).toBe("a7cf662c-2ace-4de1-a21e-ef0fbf144bb7");
     expect(body.personaConfig.systemPrompt).toBe("PROMPT");
     expect(body.personaConfig.initialMessage).toBe("HELLO");
     expect(body.sessionOptions).toEqual({
       videoWidth: 768,
       videoHeight: 1152,
-      videoQuality: "auto",
+      // 'high' pins the highest bitrate — 'auto' started low on mobile
+      // networks and the tutor looked low-res on device (2026-10-02).
+      videoQuality: "high",
       maxSessionLengthSeconds: 240,
     });
+  });
+
+  it("mixes the published Lab persona's custom avatar/voice into an EPHEMERER config with our lesson prompt", async () => {
+    vi.stubEnv("ANAM_TUTOR_PERSONA_ID", "9e7ada39-bf3a-4386-9189-03003e08d6ba");
+    const fetchMock = vi
+      .fn()
+      // call 1: GET /v1/personas/{id} — the published persona (avatar/voice nested objects)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: "9e7ada39-bf3a-4386-9189-03003e08d6ba",
+          name: "Olivia",
+          avatarModel: "cara-4",
+          avatar: { id: "cf437b5e-5bcb-481a-937f-b4f16560a152" },
+          voice: { id: "90a1acd3-4fc0-11f1-84b0-52bacf74fa75" },
+          llmId: "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7",
+        }),
+      })
+      // call 2: POST session-token
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ sessionToken: "jwt-persona" }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const token = await mintTutorSessionToken({
+      systemPrompt: "LESSON PROMPT",
+      initialMessage: "GREETING",
+      reservedCredits: 2,
+    });
+
+    expect(token).toBe("jwt-persona");
+    const [personaUrl] = fetchMock.mock.calls[0];
+    expect(personaUrl).toBe("https://api.anam.ai/v1/personas/9e7ada39-bf3a-4386-9189-03003e08d6ba");
+    const [, init] = fetchMock.mock.calls[1];
+    const body = JSON.parse(init.body);
+    // EPHEMERAL shape (NOT personaId): personaId is a standalone schema branch
+    // that SILENTLY IGNORES systemPrompt — the tutor had no lesson context
+    // until this was switched to an ephemeral mix (live 2026-10-02).
+    expect(body.personaConfig).toEqual({
+      name: "Olivia",
+      avatarId: "cf437b5e-5bcb-481a-937f-b4f16560a152",
+      avatarModel: "cara-4",
+      voiceId: "90a1acd3-4fc0-11f1-84b0-52bacf74fa75",
+      llmId: "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7",
+      systemPrompt: "LESSON PROMPT",
+      initialMessage: "GREETING",
+    });
+    expect(body.sessionOptions.maxSessionLengthSeconds).toBe(120);
+  });
+
+  it("falls back to personaId-only when the personas API is unreachable (session works, generic brain)", async () => {
+    vi.stubEnv("ANAM_TUTOR_PERSONA_ID", "9e7ada39-bf3a-4386-9189-03003e08d6ba");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) }) // personas GET down
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ sessionToken: "jwt-fallback" }) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const token = await mintTutorSessionToken({
+      systemPrompt: "PROMPT",
+      initialMessage: "HELLO",
+      reservedCredits: 1,
+    });
+
+    expect(token).toBe("jwt-fallback");
+    const [, init] = fetchMock.mock.calls[1];
+    const body = JSON.parse(init.body);
+    expect(body.personaConfig).toEqual({ personaId: "9e7ada39-bf3a-4386-9189-03003e08d6ba" });
   });
 
   it("throws a typed error when Anam rejects", async () => {

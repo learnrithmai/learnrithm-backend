@@ -100,13 +100,109 @@ export function TUTOR_INITIAL_MESSAGE(lessonTitle: string): string {
 const TUTOR_AVATAR_ID = process.env.ANAM_TUTOR_AVATAR_ID ?? "30fa96d0-26c4-4e55-94a0-517025942e18"; // Cara stock default
 const TUTOR_VOICE_ID = process.env.ANAM_TUTOR_VOICE_ID ?? "6bfbe25a-979d-40f3-a92b-5394170af54b";
 const TUTOR_NAME = process.env.ANAM_TUTOR_NAME ?? "Adaeze";
+// Anam's default LLM (GPT-based). REQUIRED: without llmId Anam silently mints
+// a `"type":"legacy"` session token (HTTP 200!) which the streaming gateway
+// then rejects at connect with "LEGACY SESSION TOKENS ARE NO LONGER
+// SUPPORTED — PLEASE DEFINE YOUR PERSONA" (observed live 2026-10-02).
+const TUTOR_LLM_ID = process.env.ANAM_TUTOR_LLM_ID ?? "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7";
+// A persona published in the Anam Lab (custom avatar/voice/name). Anam's
+// schema treats personaId as a STANDALONE branch — personaId + systemPrompt
+// mints fine (HTTP 200) but the prompt override is SILENTLY IGNORED, so the
+// tutor ran the Lab persona's generic brain and had no lesson context
+// (observed live 2026-10-02). The correct mix: fetch the published persona's
+// avatar/voice/name via GET /v1/personas/{id} and mint an EPHEMERAL config
+// with those + OUR systemPrompt — custom look/voice, lesson-aware brain.
+// Read at CALL time (not module load) so tests can stub it.
+const PERSONA_CACHE_TTL_MS = 10 * 60 * 1000;
+let personaCache: { name: string; avatarId: string; avatarModel: string; voiceId: string; llmId: string } | null = null;
+let personaCacheAt = 0;
+
+/** Fetch the published Lab persona's identity fields (cached 10 min — the
+ *  avatar/voice are stable; a short TTL still picks up Lab edits eventually).
+ *  Returns null on any failure so the caller can fall back. */
+async function fetchPublishedPersona(
+  personaId: string,
+): Promise<{ name: string; avatarId: string; avatarModel: string; voiceId: string; llmId: string } | null> {
+  if (personaCache && Date.now() - personaCacheAt < PERSONA_CACHE_TTL_MS) return personaCache;
+  try {
+    const res = await fetch(`${ANAM_API_BASE}/personas/${personaId}`, {
+      headers: { Authorization: `Bearer ${process.env.ANAM_API_KEY}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) throw new Error(`personas API responded ${res.status}`);
+    const p = (await res.json()) as any;
+    const parsed = {
+      name: typeof p?.name === "string" && p.name ? p.name : "Tutor",
+      avatarId: String(p?.avatar?.id ?? ""),
+      avatarModel: typeof p?.avatarModel === "string" && p.avatarModel ? p.avatarModel : "cara-4",
+      voiceId: String(p?.voice?.id ?? ""),
+      llmId: typeof p?.llmId === "string" && p.llmId ? p.llmId : TUTOR_LLM_ID,
+    };
+    if (!parsed.avatarId || !parsed.voiceId) throw new Error("persona is missing avatar/voice ids");
+    personaCache = parsed;
+    personaCacheAt = Date.now();
+    return parsed;
+  } catch (err) {
+    logger.warning("anam", `published persona fetch failed (${err instanceof Error ? err.message : err}) — falling back`);
+    return null;
+  }
+}
+
+// 'high' pins the highest bitrate profile — 'auto' started sessions at a low
+// profile on mobile networks and the tutor looked low-res on device
+// (2026-10-02). Overridable for the weak-network TURN experiment.
+const VIDEO_QUALITY = process.env.ANAM_VIDEO_QUALITY ?? "high";
 const MAX_SESSION_MINUTES = 10; // product cap, independent of balance
+
+/** Test hook: the persona cache would otherwise leak between test cases. */
+export function resetPersonaCacheForTests(): void {
+  personaCache = null;
+  personaCacheAt = 0;
+}
 
 export class AnamError extends Error {
   constructor(message: string, public status?: number) {
     super(message);
     this.name = "AnamError";
   }
+}
+
+/** Resolve the personaConfig for a mint, three tiers:
+ *  1. Published Lab persona (ANAM_TUTOR_PERSONA_ID set + fetchable) → its
+ *     custom avatar/voice/name as an EPHEMERAL config with OUR lesson prompt
+ *     (personaId-only would ignore the prompt — the no-context bug).
+ *  2. Persona id set but the personas API is unreachable → personaId-only
+ *     stateful mint (custom face/voice, generic brain — session still works).
+ *  3. No persona id → stock Cara ephemeral config. */
+async function resolvePersonaConfig(input: {
+  systemPrompt: string;
+  initialMessage: string;
+}): Promise<Record<string, unknown>> {
+  const personaId = process.env.ANAM_TUTOR_PERSONA_ID;
+  if (personaId) {
+    const persona = await fetchPublishedPersona(personaId);
+    if (persona) {
+      return {
+        name: persona.name,
+        avatarId: persona.avatarId,
+        avatarModel: persona.avatarModel,
+        voiceId: persona.voiceId,
+        llmId: persona.llmId,
+        systemPrompt: input.systemPrompt,
+        initialMessage: input.initialMessage,
+      };
+    }
+    return { personaId };
+  }
+  return {
+    name: TUTOR_NAME,
+    avatarId: TUTOR_AVATAR_ID,
+    avatarModel: "cara-4",
+    voiceId: TUTOR_VOICE_ID,
+    llmId: TUTOR_LLM_ID,
+    systemPrompt: input.systemPrompt,
+    initialMessage: input.initialMessage,
+  };
 }
 
 export async function mintTutorSessionToken(input: {
@@ -133,18 +229,11 @@ export async function mintTutorSessionToken(input: {
       // clientLabel is a TOP-LEVEL body field per Anam's session-token schema
       // (sibling of personaConfig/sessionOptions), used for usage attribution.
       ...(input.sessionId ? { clientLabel: input.sessionId } : {}),
-      personaConfig: {
-        name: TUTOR_NAME,
-        avatarId: TUTOR_AVATAR_ID,
-        avatarModel: "cara-4",
-        voiceId: TUTOR_VOICE_ID,
-        systemPrompt: input.systemPrompt,
-        initialMessage: input.initialMessage,
-      },
+      personaConfig: await resolvePersonaConfig(input),
       sessionOptions: {
         videoWidth: 768, // portrait — phone UI
         videoHeight: 1152,
-        videoQuality: "auto", // adaptive bitrate (African mobile networks)
+        videoQuality: VIDEO_QUALITY,
         maxSessionLengthSeconds,
       },
     }),
