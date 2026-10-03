@@ -266,11 +266,29 @@ interface TrialEventData extends MidFunnelEventData {
   amount: number;
   currency: string;
   orderId: string;
+  userPhone?: string;
 }
 
 /** StartTrial — RC INITIAL_PURCHASE on a trial product (sent INSTEAD of CompletePayment). */
 export async function dispatchStartTrialEvent(d: TrialEventData): Promise<void> {
   const results = await Promise.allSettled([
+    // Meta CAPI — StartTrial as a custom event. Previously TikTok-only, which
+    // made trial starts invisible to Meta's ad algorithm (it only saw the
+    // rare late PURCHASE on paid conversion). Meta optimizes better with
+    // mid-funnel signals; value is the trial's actual price (typically 0).
+    sendMetaEvent({
+      eventName: META_EVENTS.START_TRIAL,
+      value: d.amount,
+      currency: d.currency,
+      orderId: d.orderId,
+      userEmail: d.userEmail,
+      userPhone: d.userPhone,
+      userIp: d.userIp,
+      userAgent: d.userAgent,
+      appUserId: d.userId,
+    }),
+
+    // TikTok Events API
     sendTikTokEvent({
       eventName: TIKTOK_EVENTS.START_TRIAL,
       value: d.amount,
