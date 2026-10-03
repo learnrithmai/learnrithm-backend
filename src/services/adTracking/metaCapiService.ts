@@ -129,6 +129,8 @@ export async function sendMetaEvent(payload: MetaEventPayload): Promise<MetaCapi
  */
 export const META_EVENTS = {
   PURCHASE: 'Purchase',
+  START_TRIAL: 'StartTrial',
+  SUBSCRIBE: 'Subscribe',
   COMPLETE_REGISTRATION: 'CompleteRegistration',
   INITIATE_CHECKOUT: 'InitiateCheckout',
   ADD_TO_CART: 'AddToCart',
