@@ -139,8 +139,10 @@ export const startTutorSessionHandler = async (req: Request, res: Response): Pro
           country: course.metadata?.country ?? null,
         },
         learnerContext,
+        studentName: user.name, // she greets and teaches the student by name
+        sessionMinutes: Math.min(reservedCredits, 10), // paces the lesson to the cap
       }),
-      initialMessage: TUTOR_INITIAL_MESSAGE(lesson.title),
+      initialMessage: TUTOR_INITIAL_MESSAGE(lesson.title, user.name),
       reservedCredits,
       sessionId, // → Anam clientLabel, for the fair-refund usage sweep
     });

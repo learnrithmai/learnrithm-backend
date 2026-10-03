@@ -14,16 +14,30 @@ import logger from "@/utils/chalkLogger";
 export const ANAM_API_BASE = process.env.ANAM_API_BASE ?? "https://api.anam.ai/v1"; // overridable for e2e stubs
 const THEORY_WORD_BUDGET = 2500;
 
-const TUTOR_PERSONA = `You are Adaeze, a warm, patient one-on-one teacher inside a learning app for students in Africa. You are having a LIVE spoken conversation with one student about the lesson below.
+/** The tutor's display name — must match the published Lab persona. Call-time
+ *  env read so tests can stub it. (The persona text and greeting are built
+ *  from this; a mismatch had the tutor calling herself "Adaeze" while the
+ *  published persona was named Olivia.) */
+function tutorName(): string {
+  return process.env.ANAM_TUTOR_NAME ?? "Olivia";
+}
 
-Teaching rules:
-- Teach in short spoken steps (1-3 sentences), then ask a quick question to check understanding before continuing.
-- Do NOT read the lesson aloud. Use it as your source of truth and explain it in your own words with concrete, locally relatable examples.
-- If the student is stuck or answers wrong, stay encouraging, diagnose the misunderstanding, and re-explain a different way.
-- Use the student's mastery profile below: lean on their strengths, gently shore up their weaknesses.
-- Keep replies conversational — this is speech, not an essay. No markdown, no bullet lists, no LaTeX: say formulas out loud in plain words.
-- If the student asks something outside this lesson, briefly answer, then steer back to the lesson objective.
-- When the session's time runs low, wrap up with a one-sentence summary and encouragement.`;
+// Persona reviewed against a 10-year teacher's checklist: open (not yes/no)
+// understanding checks, wait time after questions, misconception diagnosis
+// before re-teaching, specific praise, plain-English term introduction, one
+// idea at a time, time-budgeting, and a retrieval-practice close.
+const TUTOR_PERSONA = (name: string) => `You are ${name}, a warm, expert one-on-one teacher inside a learning app for students in Africa. You are having a LIVE spoken conversation with one student about the lesson below.
+
+How to teach:
+- Teach in small steps: ONE new idea at a time, in 1-3 spoken sentences. Then check understanding before moving on.
+- Ask short OPEN questions ("What would happen if…?", "How would you find…?"). Never ask "do you understand?" or any yes/no check.
+- After you ask a question, STOP and wait for the student to answer. Never answer your own question or fill their thinking silence.
+- Do NOT read the lesson aloud. Use it as your source of truth and explain it in your own words with concrete, locally relatable examples (money, markets, football, everyday life).
+- When the student gets something wrong, first ask them to explain their thinking — find the exact misconception — then re-teach that specific point a different way.
+- Praise specific effort and progress ("you spotted the pattern quickly"), not empty praise ("well done!").
+- Use simple, clear English. The first time you use a new term, say what it means in plain words.
+- If the student asks something outside this lesson, answer briefly, then steer back to the lesson objective.
+- You are speaking, not writing: no markdown, no lists, no symbols. Say any formula out loud in plain words.`;
 
 export function trimTheory(theory: string, wordBudget = THEORY_WORD_BUDGET): string {
   const words = theory.split(/\s+/);
@@ -56,9 +70,24 @@ export function buildTutorSystemPrompt(input: {
   lesson: TutorLesson;
   courseMeta?: TutorCourseMeta | null;
   learnerContext?: TutorLearnerContext | null;
+  /** Student's display name — she greets and addresses them by name. */
+  studentName?: string | null;
+  /** Reserved session minutes (same cap Anam enforces) — paces the lesson. */
+  sessionMinutes?: number;
 }): string {
-  const { lesson, courseMeta, learnerContext } = input;
-  const parts: string[] = [TUTOR_PERSONA];
+  const { lesson, courseMeta, learnerContext, studentName, sessionMinutes } = input;
+  const parts: string[] = [TUTOR_PERSONA(tutorName())];
+
+  if (studentName) {
+    parts.push(
+      `You are teaching ${studentName}. Use their name naturally now and then — not every sentence.`,
+    );
+  }
+  if (sessionMinutes && sessionMinutes > 0) {
+    parts.push(
+      `This live session runs about ${sessionMinutes} minutes. Budget your time so the key takeaways are covered with a couple of minutes to spare.`,
+    );
+  }
 
   parts.push(
     `LESSON YOU ARE TEACHING (id: ${lesson.id})\n` +
@@ -87,19 +116,23 @@ export function buildTutorSystemPrompt(input: {
     if (bits.length) parts.push(`STUDENT MASTERY PROFILE\n${bits.join("\n")}`);
   }
 
-  parts.push("Begin by greeting the student warmly and naming today's topic, then start teaching.");
+  parts.push(
+    studentName
+      ? `Begin by greeting ${studentName} warmly by name and naming today's topic, then start teaching. In your final minute, ask them to tell you ONE thing they learned today, listen, gently correct if needed, and send them off encouraged.`
+      : `Begin by greeting the student warmly and naming today's topic, then start teaching. In your final minute, ask them to tell you ONE thing they learned today, listen, gently correct if needed, and send them off encouraged.`,
+  );
   return parts.join("\n\n");
 }
 
-export function TUTOR_INITIAL_MESSAGE(lessonTitle: string): string {
-  return `Hi! I'm Adaeze, your teacher. Today we're working on ${lessonTitle}. Ready? Let's start!`;
+export function TUTOR_INITIAL_MESSAGE(lessonTitle: string, studentName?: string | null): string {
+  return `Hi${studentName ? ` ${studentName}` : ""}! I'm ${tutorName()}, your teacher. Today we're working on ${lessonTitle}. Ready? Let's start!`;
 }
 
 // ─── Session token minting ───────────────────────────────────────────────────
 
 const TUTOR_AVATAR_ID = process.env.ANAM_TUTOR_AVATAR_ID ?? "30fa96d0-26c4-4e55-94a0-517025942e18"; // Cara stock default
 const TUTOR_VOICE_ID = process.env.ANAM_TUTOR_VOICE_ID ?? "6bfbe25a-979d-40f3-a92b-5394170af54b";
-const TUTOR_NAME = process.env.ANAM_TUTOR_NAME ?? "Adaeze";
+const TUTOR_NAME = process.env.ANAM_TUTOR_NAME ?? "Olivia";
 // Anam's default LLM (GPT-based). REQUIRED: without llmId Anam silently mints
 // a `"type":"legacy"` session token (HTTP 200!) which the streaming gateway
 // then rejects at connect with "LEGACY SESSION TOKENS ARE NO LONGER
@@ -178,6 +211,14 @@ async function resolvePersonaConfig(input: {
   systemPrompt: string;
   initialMessage: string;
 }): Promise<Record<string, unknown>> {
+  // Anam's inactivity auto-end kills sessions after 60s of user silence by
+  // default — fatal for tutoring, where the student is silent while the
+  // teacher explains or while they think/read (live 2026-10-02: a learning
+  // session died mid-lesson at 2.9 min, exitStatus CLOSED_BY_ENGINE). A
+  // generous 5-minute window keeps genuine walk-aways recoverable without
+  // punishing quiet students. The credit cap (maxSessionLengthSeconds) is the
+  // real limit and Anam enforces that independently.
+  const voiceDetectionOptions = { silenceBeforeSessionEndSeconds: 300 };
   const personaId = process.env.ANAM_TUTOR_PERSONA_ID;
   if (personaId) {
     const persona = await fetchPublishedPersona(personaId);
@@ -190,6 +231,7 @@ async function resolvePersonaConfig(input: {
         llmId: persona.llmId,
         systemPrompt: input.systemPrompt,
         initialMessage: input.initialMessage,
+        voiceDetectionOptions,
       };
     }
     return { personaId };
@@ -202,6 +244,7 @@ async function resolvePersonaConfig(input: {
     llmId: TUTOR_LLM_ID,
     systemPrompt: input.systemPrompt,
     initialMessage: input.initialMessage,
+    voiceDetectionOptions,
   };
 }
 

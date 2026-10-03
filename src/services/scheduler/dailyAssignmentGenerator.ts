@@ -16,7 +16,8 @@ import { localHour } from '@/utils/streakEngine';
 import logger from '@/utils/chalkLogger';
 
 export const DAILY_GENERATOR_CONFIG = {
-  TARGET_LOCAL_HOUR: 8,        // generate around the student's local 8am
+  TARGET_LOCAL_HOUR_MIN: 6,    // generate if student's local hour is 6am–10am
+  TARGET_LOCAL_HOUR_MAX: 10,
   BATCH_CONCURRENCY: 5,        // process N students concurrently
   MAX_ACTIVE_ASSIGNMENTS: 10,  // load cap — skip students above this many active
   MAX_USERS_PER_TICK: 200,     // cap per hourly tick
@@ -46,7 +47,10 @@ export async function runDailyAssignmentGenerationForCohort(now: Date = new Date
   });
   const fallbackTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const cohort = users
-    .filter((u) => localHour(now, u.timezone || fallbackTz) === DAILY_GENERATOR_CONFIG.TARGET_LOCAL_HOUR)
+    .filter((u) => {
+      const h = localHour(now, u.timezone || fallbackTz);
+      return h >= DAILY_GENERATOR_CONFIG.TARGET_LOCAL_HOUR_MIN && h <= DAILY_GENERATOR_CONFIG.TARGET_LOCAL_HOUR_MAX;
+    })
     .slice(0, DAILY_GENERATOR_CONFIG.MAX_USERS_PER_TICK)
     .map((u) => u.id);
   return runForUsers(cohort);

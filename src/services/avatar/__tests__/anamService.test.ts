@@ -55,8 +55,39 @@ describe("buildTutorSystemPrompt", () => {
   });
 });
 
+describe("buildTutorSystemPrompt (personalization + pacing)", () => {
+  const personalized = buildTutorSystemPrompt({
+    lesson,
+    studentName: "Peter",
+    sessionMinutes: 4,
+  });
+
+  it("names the student and instructs natural name use", () => {
+    expect(personalized).toContain("You are teaching Peter.");
+    expect(personalized).toContain("Use their name naturally");
+  });
+  it("tells her the session budget so she paces the lesson", () => {
+    expect(personalized).toContain("runs about 4 minutes");
+  });
+  it("closes with retrieval practice (student summarizes one thing learned)", () => {
+    expect(personalized).toContain("ONE thing they learned");
+  });
+  it("keeps the QA-review teaching rules (open questions, wait time, misconception diagnosis)", () => {
+    expect(personalized).toContain("Never ask");
+    expect(personalized).toContain("STOP and wait");
+    expect(personalized).toContain("explain their thinking");
+  });
+});
+
 describe("TUTOR_INITIAL_MESSAGE", () => {
-  it("greets with the lesson title", () => {
+  it("greets the student BY NAME with the lesson title", () => {
+    expect(TUTOR_INITIAL_MESSAGE("Introduction to Vectors", "Peter"))
+      .toBe("Hi Peter! I'm Olivia, your teacher. Today we're working on Introduction to Vectors. Ready? Let's start!");
+  });
+  it("omits the name slot cleanly when no name is known", () => {
+    expect(TUTOR_INITIAL_MESSAGE("Introduction to Vectors")).toContain("Hi! I'm Olivia");
+  });
+  it("greets with the lesson title (legacy assertion)", () => {
     expect(TUTOR_INITIAL_MESSAGE(lesson.title)).toContain("Introduction to Vectors");
   });
 });
@@ -164,6 +195,9 @@ describe("mintTutorSessionToken", () => {
       llmId: "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7",
       systemPrompt: "LESSON PROMPT",
       initialMessage: "GREETING",
+      // Anam's inactivity auto-end (60s silence default) killed a live
+      // lesson — the mint pins a 5-minute silence window instead.
+      voiceDetectionOptions: { silenceBeforeSessionEndSeconds: 300 },
     });
     expect(body.sessionOptions.maxSessionLengthSeconds).toBe(120);
   });
