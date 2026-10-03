@@ -476,7 +476,7 @@ describe('Avatar tutor MINT — E2E (real routes · real Prisma · stubbed Anam)
     expect(cap.body.sessionOptions).toEqual({
       videoWidth: 768,
       videoHeight: 1152,
-      videoQuality: 'auto',
+      videoQuality: 'high',
       maxSessionLengthSeconds: res.body.reservedCredits * 60, // reserved×60, here 2×60
     });
     expect(cap.body.clientLabel).toBe(res.body.sessionId); // top-level, for the usage sweep
