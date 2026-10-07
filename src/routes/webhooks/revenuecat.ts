@@ -492,6 +492,9 @@ async function handleRevenueCatEvent(
     country_code,
     // "trial" while the current period is a trial (incl. at cancellation time).
     period_type,
+    // Email the app set as an RC subscriber attribute — the last-resort match
+    // key when the purchaser was never identified via Purchases.logIn().
+    subscriber_attributes: rawSubscriberAttributes,
   } = event as any;
 
   // RevenueCat sends `entitlement_ids: null` (not undefined) for some events
@@ -549,15 +552,34 @@ async function handleRevenueCatEvent(
     if (type === 'TRANSFER') {
       await handleRevenueCatTransfer(event);
     }
-    log.warn(`[RevenueCat Webhook] No user found for app_user_id: ${app_user_id}, aliases: ${aliases.join(', ')}`);
-    log.warn(`[RevenueCat Webhook] Candidate IDs searched: ${JSON.stringify(candidateUserIds)}`);
-    log.warn(`[RevenueCat Webhook] Event details: type=${type}, entitlement_ids=${JSON.stringify(entitlement_ids)}`);
-    // Still return success so RevenueCat doesn't keep retrying for unknown users,
-    // but signal 'user_unresolved' so the caller leaves the WebhookEvent row
-    // processed=false — a future replay (after TRANSFER linking or the user
-    // logging in and matching) can then pick this money event up instead of it
-    // being marked processed forever.
-    return 'user_unresolved';
+
+    // Last-resort attribution: an anonymous purchaser whose app never ran
+    // Purchases.logIn() (OAuth sign-in gap) still usually carries the $email
+    // subscriber attribute the app sets — match THAT so the purchase lands on
+    // the account the human thinks they paid on. Without this, money events
+    // from anonymous buyers are invisible to their account forever.
+    const subscriberAttributes = (rawSubscriberAttributes ?? {}) as Record<string, { value?: string } | undefined>;
+    const purchaserEmail = subscriberAttributes.$email?.value;
+    if (purchaserEmail) {
+      user = await prisma.user.findFirst({
+        where: { email: { equals: purchaserEmail, mode: 'insensitive' } },
+      });
+      if (user) {
+        log.warn(`[RevenueCat Webhook] Anonymous app_user_id ${app_user_id} matched user ${user.id} via $email subscriber attribute`);
+      }
+    }
+
+    if (!user) {
+      log.warn(`[RevenueCat Webhook] No user found for app_user_id: ${app_user_id}, aliases: ${aliases.join(', ')}`);
+      log.warn(`[RevenueCat Webhook] Candidate IDs searched: ${JSON.stringify(candidateUserIds)}`);
+      log.warn(`[RevenueCat Webhook] Event details: type=${type}, entitlement_ids=${JSON.stringify(entitlement_ids)}`);
+      // Still return success so RevenueCat doesn't keep retrying for unknown users,
+      // but signal 'user_unresolved' so the caller leaves the WebhookEvent row
+      // processed=false — a future replay (after TRANSFER linking or the user
+      // logging in and matching) can then pick this money event up instead of it
+      // being marked processed forever.
+      return 'user_unresolved';
+    }
   }
 
   log.info(`[RevenueCat Webhook] Processing event: ${type} for user: ${user.id}`);
