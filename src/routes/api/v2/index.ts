@@ -32,6 +32,7 @@ import onesignalRouter from "./onesignal";
 import quizFlowRouter from "./quizFlow";
 import topicRouter from "./topic";
 import leaderboardRouter from "./leaderboard";
+import adsRouter from "./ads";
 
 const router = Router();
 
@@ -65,6 +66,7 @@ router.use("/notifications/admin", frontendSessionAuth, notificationsAdminRouter
 router.use("/mastery-debug", masteryDebugRouter);
 router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
+router.use("/ads", frontendSessionAuth, aiRateLimiter, adsRouter);
 router.use("/avatar", frontendSessionAuth, avatarRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);
 router.use("/quiz", quizRouter);
