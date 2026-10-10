@@ -11,6 +11,7 @@ vi.mock('@/config/db/prisma', () => {
     course: { findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
     examBankExam: { findFirst: vi.fn() },
+    assignment: { findMany: vi.fn(() => []) }, // cold-start rotation: no past diagnostics
   };
   return { default: mock };
 });
