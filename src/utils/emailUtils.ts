@@ -1190,6 +1190,9 @@ export const sendDynamicEmail = async (
  * @returns {Promise<void>}
  */
 export const sendReengagementEmail = async (user: User, daysSinceLogin: number): Promise<void> => {
+  // One teacher per email — From header, body and signature all use this identity
+  const teacher = pickRandomTeacher();
+
   // Extract all available user information for personalization
   const { name, userType } = user;
 
@@ -1238,7 +1241,7 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
       
       <p>${timeBasedGreeting} ${name},</p>
       
-      <p>It's Peter here – the founder of Learnrithm AI. I wanted to personally reach out since I noticed you created an account ${daysSinceLogin} days ago, and I'm genuinely curious about your experience so far.</p>
+      <p>It's ${teacher.name} here – your teacher at Learnrithm AI. I wanted to personally reach out since I noticed you created an account ${daysSinceLogin} days ago, and I'm genuinely curious about your experience so far.</p>
       
       <p>This isn't an automated marketing email – I'm truly interested in understanding if there's something specific that's keeping you from trying our Pro features.</p>
       
@@ -1262,8 +1265,8 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
       
       <div class="signature">
         <p>With genuine care,</p>
-        <p>Peter</p>
-        <p>Founder, Learnrithm AI</p>
+        <p>${teacher.name}</p>
+        <p>Teacher, Learnrithm AI</p>
         <p><small>P.S. I really do read and respond to these emails personally. If you're having any issues or questions about the platform, I'm here to help.</small></p>
       </div>
     </div>
@@ -1273,7 +1276,7 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: pickRandomTeacher().from,
+    from: teacher.from,
     to: user.email,
     subject,
     html: createEmailTemplate(content),
@@ -1333,8 +1336,11 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
     userTypeMessage = `I'm always trying to better understand our users' needs. Your perspective would be immensely helpful to me.`;
   }
 
+  // Rotate the sending teacher — one identity across From, subject, body and signature
+  const teacher = pickRandomTeacher();
+
   // Customize subject line
-  const subject = `${name}, a personal note from Peter (Learnrithm AI founder)`;
+  const subject = `${name}, a personal note from ${teacher.name} (Learnrithm AI)`;
 
   // Create personalized content
   const appUrl = `${ENV.CLIENT_URL}/dashboard/pricing?coupon=UNLIMITED`;
@@ -1344,7 +1350,7 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
       
       <p>${timeBasedGreeting} ${name},</p>
       
-      <p>It's Peter here – the founder of Learnrithm AI. I wanted to personally reach out since I noticed you created an account ${daysSinceRegistration} days ago, and I'm genuinely curious about your experience so far.</p>
+      <p>It's ${teacher.name} here – your teacher at Learnrithm AI. I wanted to personally reach out since I noticed you created an account ${daysSinceRegistration} days ago, and I'm genuinely curious about your experience so far.</p>
       
       <p>First off, thank you for signing up. Every person who joins our platform means a lot to me. I built Learnrithm AI because I believe everyone deserves powerful AI learning tools that adapt to their unique needs.</p>
       
@@ -1370,8 +1376,8 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
       
       <div style="margin-top: 30px;">
         <p>Warmly,</p>
-        <p style="font-weight: bold; margin-bottom: 0;">Peter</p>
-        <p style="margin-top: 0;">Founder, Learnrithm AI</p>
+        <p style="font-weight: bold; margin-bottom: 0;">${teacher.name}</p>
+        <p style="margin-top: 0;">Teacher, Learnrithm AI</p>
         <p style="font-size: 12px; color: #777; margin-top: 20px;">P.S. I really do read and respond to these emails personally. If you're having any issues or questions about the platform, I'm here to help.</p>
       </div>
     </div>
@@ -1381,7 +1387,7 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: pickRandomTeacher().from,
+    from: teacher.from,
     to: email,
     subject,
     html: createEmailTemplate(content),
@@ -1407,6 +1413,9 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
  * @returns {Promise<void>}
  */
 export const sendParentNotificationEmail = async (childUser: User, parentEmail: string): Promise<void> => {
+  // One teacher per email — From header, body and signature all use this identity
+  const teacher = pickRandomTeacher();
+
   const subject = `Important: ${childUser.name}'s new learning journey with Learnrithm AI`;
 
   // Create a more emotional and personalized content
@@ -1416,7 +1425,7 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
       
       <p>Hello,</p>
       
-      <p>I'm Peter, the founder of Learnrithm AI, and I wanted to personally reach out about something important - ${childUser.name} has just created an account with our learning platform.</p>
+      <p>I'm ${teacher.name}, ${childUser.name}'s teacher at Learnrithm AI, and I wanted to personally reach out about something important - ${childUser.name} has just created an account with our learning platform.</p>
       
       <p>As a parent myself, I know firsthand the mix of emotions that come with watching your child navigate their education journey. The pride when they succeed, the concern when they struggle, and that universal wish we all share: for our children to feel confident in their abilities and excited about learning.</p>
       
@@ -1440,9 +1449,8 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
       
       <div class="signature">
         <p>With warmth and commitment to ${childUser.name}'s success,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-        <p><a href="mailto:peter@learnrithm.com">peter@learnrithm.com</a></p>
+        <p>${teacher.name}</p>
+        <p>Teacher, Learnrithm AI</p>
         <p><small>P.S. If you'd like to see what ${childUser.name} will be experiencing, I'd be happy to arrange a quick demo so you can understand exactly how our platform supports their learning.</small></p>
       </div>
     </div>
@@ -1451,7 +1459,7 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: pickRandomTeacher().from,
+    from: teacher.from,
     to: parentEmail,
     subject,
     html: createEmailTemplate(content),
@@ -1482,13 +1490,16 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
   // Create personalized content with subscription link
   const subscriptionUrl = `${ENV.CLIENT_URL}/subscription`;
 
+  // One teacher per email — From header, body and signature all use this identity
+  const teacher = pickRandomTeacher();
+
   const content = `
     <div class="minimalistic">
       <h1>Unlock ${childUser.name}'s Full Learning Potential</h1>
       
       <p>Hello,</p>
       
-      <p>I'm Peter, the founder of Learnrithm AI. I noticed that ${childUser.name} has been using our platform, and I wanted to reach out personally about a special opportunity to enhance their learning experience.</p>
+      <p>I'm ${teacher.name}, ${childUser.name}'s teacher at Learnrithm AI. I noticed that ${childUser.name} has been using our platform, and I wanted to reach out personally about a special opportunity to enhance their learning experience.</p>
       
       <p>Our premium features offer significant advantages that could make a real difference in ${childUser.name}'s educational journey:</p>
       
@@ -1509,9 +1520,8 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
       
       <div class="signature">
         <p>With appreciation for your support of ${childUser.name}'s education,</p>
-        <p>Peter</p>
-        <p>Founder & CEO, Learnrithm AI</p>
-        <p><a href="mailto:peter@learnrithm.com">peter@learnrithm.com</a></p>
+        <p>${teacher.name}</p>
+        <p>Teacher, Learnrithm AI</p>
       </div>
     </div>
   `;
@@ -1519,7 +1529,7 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: pickRandomTeacher().from,
+    from: teacher.from,
     to: parentEmail,
     subject,
     html: createEmailTemplate(content),
