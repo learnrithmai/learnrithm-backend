@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import nodemailer, { SendMailOptions, SentMessageInfo } from "nodemailer";
 import { Attachment } from "nodemailer/lib/mailer";
 import { STANDARD_FROM_ADDRESS } from "@/config/email/emailConstants";
+import { TEACHER_REPLY_TO, pickRandomTeacher } from "@/services/email/teacherIdentity";
 import dns from 'dns';
 import { promisify } from 'util';
 import * as path from 'path';
@@ -1272,14 +1273,12 @@ export const sendReengagementEmail = async (user: User, daysSinceLogin: number):
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "peter@learnrithm.com",
+    from: pickRandomTeacher().from,
     to: user.email,
     subject,
     html: createEmailTemplate(content),
     attachments,
-    replyTo: "peter@learnrithm.com", // Ensuring the exact email address as requested
+    replyTo: TEACHER_REPLY_TO, // all teacher-mail replies route to the team inbox
   };
 
   try {
@@ -1382,14 +1381,12 @@ export const sendSubscriptionFollowUpEmail = async (user: User, daysSinceRegistr
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "peter@learnrithm.com",
+    from: pickRandomTeacher().from,
     to: email,
     subject,
     html: createEmailTemplate(content),
     attachments,
-    replyTo: "peter@learnrithm.com", // Direct replies to Peter
+    replyTo: TEACHER_REPLY_TO, // all teacher-mail replies route to the team inbox
   };
 
   try {
@@ -1454,14 +1451,12 @@ export const sendParentNotificationEmail = async (childUser: User, parentEmail: 
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "peter@learnrithm.com",
+    from: pickRandomTeacher().from,
     to: parentEmail,
     subject,
     html: createEmailTemplate(content),
     attachments,
-    replyTo: "peter@learnrithm.com",
+    replyTo: TEACHER_REPLY_TO,
   };
 
   try {
@@ -1524,14 +1519,12 @@ export const sendParentSubscriptionReminderEmail = async (childUser: User, paren
   const attachments: Attachment[] = [];
 
   const mailOptions: SendMailOptions = {
-    from: ENV.EMAIL_SMTP_USERNAME
-      ? `Peter from Learnrithm AI <${ENV.EMAIL_SMTP_USERNAME}>`
-      : "peter@learnrithm.com",
+    from: pickRandomTeacher().from,
     to: parentEmail,
     subject,
     html: createEmailTemplate(content),
     attachments,
-    replyTo: "peter@learnrithm.com",
+    replyTo: TEACHER_REPLY_TO,
   };
 
   try {
