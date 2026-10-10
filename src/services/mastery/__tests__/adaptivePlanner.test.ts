@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/services/mastery/conceptMasteryService', () => ({
   getWeakConcepts: vi.fn(),
 }));
+vi.mock('@/services/concept/conceptService', () => ({
+  resolveOrCreateConcept: vi.fn(async (args: { subject: string; topic: string }) => ({ id: `concept-${args.topic}`, ...args })),
+}));
 vi.mock('@/config/db/prisma', () => {
   const mock = {
     conceptMastery: { findMany: vi.fn() },

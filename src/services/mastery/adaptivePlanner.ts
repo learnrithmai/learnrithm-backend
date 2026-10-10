@@ -12,6 +12,7 @@
  */
 import prisma from '@/config/db/prisma';
 import { getWeakConcepts } from '@/services/mastery/conceptMasteryService';
+import { resolveOrCreateConcept } from '@/services/concept/conceptService';
 import { ADAPTIVE_CONFIG as C } from '@/services/mastery/adaptiveConfig';
 import type { AdaptivePlan, AdaptiveReason, AssignmentType, Difficulty } from '@/services/mastery/adaptiveTypes';
 
@@ -100,7 +101,9 @@ async function selectPlanFromQuizHistory(userId: string): Promise<AdaptivePlan |
 
   return finishPlan({
     userId,
-    conceptId: weak.id,
+    // Anchor evidence to a NAMED concept so graded attempts land on real
+    // mastery rows ("IELTS (Academic)"), never on 'Unknown'.
+    conceptId: (await resolveOrCreateConcept({ subject: weak.topic, topic: weak.subtopics?.[0] ?? weak.topic, source: 'quiz' })).id,
     subject: weak.topic,
     topic: weak.subtopics?.[0] ?? weak.topic,
     reason: failed ? 'RECENT_FAILURE' : 'QUIZ_PATTERN',
@@ -143,7 +146,7 @@ async function selectPlanFromCourseContext(userId: string): Promise<AdaptivePlan
 
   return finishPlan({
     userId,
-    conceptId: course.id,
+    conceptId: (await resolveOrCreateConcept({ subject: course.mainTopic || course.title, topic: course.mainTopic || course.title, source: 'course' })).id,
     subject: course.mainTopic || course.title,
     topic: course.mainTopic || course.title,
     reason: 'COURSE_PROGRESS',
@@ -198,7 +201,7 @@ async function selectPlanColdStart(userId: string): Promise<AdaptivePlan | null>
 
   return finishPlan({
     userId,
-    conceptId: exam?.id ?? 'cold-start',
+    conceptId: (await resolveOrCreateConcept({ subject: exam?.name ?? subjectName, topic: subjectName, source: 'quiz' })).id,
     subject: exam?.name ?? subjectName,
     topic: subjectName,
     reason: 'EXAM_PREPARATION',
