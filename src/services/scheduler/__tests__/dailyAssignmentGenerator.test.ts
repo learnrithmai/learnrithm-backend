@@ -5,13 +5,22 @@ vi.mock('@/config/db/prisma', () => {
   return { default: m };
 });
 vi.mock('@/services/mastery/adaptiveEngine', () => ({ generateAdaptiveAssignment: vi.fn() }));
-vi.mock('@/utils/streakEngine', () => ({ localHour: () => 8 }));
+vi.mock('@/utils/chalkLogger', () => ({
+  default: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() },
+}));
 
 import prisma from '@/config/db/prisma';
 import { generateAdaptiveAssignment } from '@/services/mastery/adaptiveEngine';
-import { runForUsers } from '@/services/scheduler/dailyAssignmentGenerator';
+import logger from '@/utils/chalkLogger';
+import {
+  runDailyAssignmentGenerationForCohort,
+  runForUsers,
+} from '@/services/scheduler/dailyAssignmentGenerator';
 
-const mp = prisma as unknown as { assignment: { count: ReturnType<typeof vi.fn> } };
+const mp = prisma as unknown as {
+  assignment: { count: ReturnType<typeof vi.fn> };
+  user: { findMany: ReturnType<typeof vi.fn> };
+};
 const mg = generateAdaptiveAssignment as unknown as ReturnType<typeof vi.fn>;
 
 beforeEach(() => vi.clearAllMocks());
@@ -47,5 +56,54 @@ describe('runForUsers', () => {
     const s = await runForUsers(['u1']);
     expect(s.skipped).toBe(1);
     expect(s.generated).toBe(0);
+  });
+});
+
+describe('runDailyAssignmentGenerationForCohort', () => {
+  it('walks ALL users in cursor pages and sums page stats (no hour-window / take-cap filtering)', async () => {
+    // Page 1: u1 (generated), u2 (skipped) — Page 2: u3 (error) — Page 3: empty (stop)
+    mp.user.findMany.mockImplementation(({ cursor }: { cursor?: { id: string } }) => {
+      if (!cursor) return Promise.resolve([{ id: 'u1' }, { id: 'u2' }]);
+      if (cursor.id === 'u2') return Promise.resolve([{ id: 'u3' }]);
+      return Promise.resolve([]);
+    });
+    mp.assignment.count.mockResolvedValue(0);
+    mg.mockImplementation((userId: string) =>
+      userId === 'u3' ? Promise.reject(new Error('llm down')) : Promise.resolve({ created: true })
+    );
+
+    const s = await runDailyAssignmentGenerationForCohort();
+
+    expect(mp.user.findMany).toHaveBeenCalledTimes(3);
+    // Second page call must resume from the last id of page 1
+    expect(mp.user.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ cursor: { id: 'u2' }, skip: 1 }),
+    );
+    expect(s.processed).toBe(3);
+    expect(s.generated).toBe(2);
+    expect(s.errors).toBe(1);
+  });
+
+  it('stops immediately for an empty user base', async () => {
+    mp.user.findMany.mockResolvedValue([]);
+    const s = await runDailyAssignmentGenerationForCohort();
+    expect(mp.user.findMany).toHaveBeenCalledTimes(1);
+    expect(s.processed).toBe(0);
+  });
+
+  it('warns loudly when a full run produces zero assignments for a non-empty cohort', async () => {
+    mp.user.findMany.mockResolvedValue([{ id: 'u1' }]);
+    mp.assignment.count.mockResolvedValue(0);
+    mg.mockResolvedValue({ created: false }); // engine silently skips everyone
+
+    const s = await runDailyAssignmentGenerationForCohort();
+
+    expect(s.generated).toBe(0);
+    expect(s.skipped).toBe(1);
+    expect(logger.warning).toHaveBeenCalledWith(
+      'DailyAssignments',
+      expect.stringContaining('generated 0 assignments'),
+    );
   });
 });
