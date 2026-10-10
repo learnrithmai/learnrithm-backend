@@ -98,6 +98,25 @@ export const zeptomailWebhookHandler = asyncWrapper(async (req: Request, res: Re
     return;
   }
 
+  // Accept EITHER auth style:
+  //  1. custom header pair configured in Zoho's webhook form (Key: x-webhook-key)
+  //  2. the automatic producer-signature HMAC from the Agent Authentication Key
+  const headerAuth = (req.headers["x-webhook-key"] as string | undefined)?.trim();
+  if (headerAuth && timingSafeEqualStr(headerAuth, key)) {
+    logger.info("ZeptoMailHook", "authenticated via x-webhook-key header");
+    return handleZeptoMailEvent(req, res);
+  }
+
+  const rawBody = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : String(req.body ?? "");
+  if (!validateProducerSignature(rawBody, req.headers["producer-signature"] as string | undefined, key)) {
+    logger.warn("ZeptoMailHook", "invalid or missing auth (neither x-webhook-key nor valid producer-signature) — rejected");
+    res.status(401).json({ error: "invalid signature" });
+    return;
+  }
+  return handleZeptoMailEvent(req, res);
+});
+
+async function handleZeptoMailEvent(req: Request, res: Response): Promise<void> {
   const rawBody = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : String(req.body ?? "");
   if (!validateProducerSignature(rawBody, req.headers["producer-signature"] as string | undefined, key)) {
     logger.warn("ZeptoMailHook", "invalid or missing producer-signature — rejected");
@@ -137,4 +156,4 @@ export const zeptomailWebhookHandler = asyncWrapper(async (req: Request, res: Re
   // opens/clicks are logged above for now — engagement-based frequency uses them later
 
   res.status(200).json({ ok: true });
-});
+}
