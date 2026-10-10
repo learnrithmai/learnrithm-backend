@@ -24,7 +24,7 @@ export function findLessonForAvatar(courseContent: unknown, lessonId: string): T
   // The sections path stays first and untouched so mobile-created courses
   // resolve byte-identically.
   const legacySub = Array.isArray(courseContent)
-    ? (courseContent as ContentShape[])[Number(m[1])]?.subtopics?.[Number(m[2])]
+    ? (courseContent as unknown as Array<{ subtopics?: unknown[] }>)[Number(m[1])]?.subtopics?.[Number(m[2])]
     : null;
   const sub = content?.sections?.[Number(m[1])]?.subtopics?.[Number(m[2])] ?? legacySub;
   if (!sub) return null;
