@@ -18,7 +18,15 @@ export function findLessonForAvatar(courseContent: unknown, lessonId: string): T
   const m = /^lesson-(\d+)-(\d+)$/.exec(lessonId);
   if (!m) return null;
   const content = courseContent as ContentShape;
-  const sub = content?.sections?.[Number(m[1])]?.subtopics?.[Number(m[2])];
+  // Additive fallback: web-created courses store content as a BARE ARRAY of
+  // topics (same {title, subtopics} entries — see course-controller's
+  // enrichCourseMetadata comment). Identical indexing: topics[m].subtopics[n].
+  // The sections path stays first and untouched so mobile-created courses
+  // resolve byte-identically.
+  const legacySub = Array.isArray(courseContent)
+    ? (courseContent as ContentShape[])[Number(m[1])]?.subtopics?.[Number(m[2])]
+    : null;
+  const sub = content?.sections?.[Number(m[1])]?.subtopics?.[Number(m[2])] ?? legacySub;
   if (!sub) return null;
   return {
     id: lessonId,

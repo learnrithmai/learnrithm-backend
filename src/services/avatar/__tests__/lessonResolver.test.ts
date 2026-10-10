@@ -35,4 +35,42 @@ describe("findLessonForAvatar", () => {
     expect(findLessonForAvatar(courseContent, "nonsense")).toBeNull();
     expect(findLessonForAvatar(null, "lesson-0-0")).toBeNull();
   });
+
+  // Web-created courses store content as a BARE ARRAY of topics (see
+  // course-controller enrichCourseMetadata) — same indexing semantics as
+  // sections (topics[m].subtopics[n]). Additive fallback; the sections path
+  // above is untouched so mobile-created courses resolve byte-identically.
+  describe("bare-array (web-created) content", () => {
+    const arrayContent = [
+      {
+        title: "JavaScript basics",
+        subtopics: [
+          { title: "What is JavaScript?", theory: "JS theory", objective: "Learn JS", concepts: ["js"] },
+          { title: "Variables", theory: "Var theory" },
+        ],
+      },
+      { title: "Advanced", subtopics: [{ title: "Closures", theory: "Closure theory" }] },
+    ];
+
+    it("resolves lesson ids against topics[m].subtopics[n]", () => {
+      expect(findLessonForAvatar(arrayContent, "lesson-0-0")).toMatchObject({
+        id: "lesson-0-0",
+        title: "What is JavaScript?",
+        content: "JS theory",
+        objective: "Learn JS",
+        concepts: ["js"],
+      });
+      expect(findLessonForAvatar(arrayContent, "lesson-1-0")).toMatchObject({
+        id: "lesson-1-0",
+        title: "Closures",
+        content: "Closure theory",
+      });
+    });
+
+    it("tolerates missing extras and unknown ids, same as sections", () => {
+      expect(findLessonForAvatar(arrayContent, "lesson-0-1")!.keyTakeaways).toBeUndefined();
+      expect(findLessonForAvatar(arrayContent, "lesson-9-9")).toBeNull();
+      expect(findLessonForAvatar(arrayContent, "lesson-0-5")).toBeNull();
+    });
+  });
 });
