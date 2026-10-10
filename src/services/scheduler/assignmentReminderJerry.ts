@@ -16,7 +16,6 @@ const REMINDER_WINDOW_DAYS = 2; // remind when due within 2 days (or overdue)
 
 export async function runJerryReminders(): Promise<{ reminded: number; skipped: number; errors: number }> {
   const stats = { reminded: 0, skipped: 0, errors: 0 };
-  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
   const fourteenDaysAgo = new Date(Date.now() - 14 * 86_400_000);
 
   // All pending adaptive assignments (status 'assigned' = not started).
@@ -26,18 +25,17 @@ export async function runJerryReminders(): Promise<{ reminded: number; skipped: 
     where: {
       status: 'assigned',
       idempotencyKey: { startsWith: 'adaptive:' },
-      createdAt: { lte: twoDaysAgo },
-      dueDate: { gte: fourteenDaysAgo },
+      // ONE reminder per assignment, fired when it's due within 24h (or overdue
+      // up to 14 days) — with 2 assignments/week the old every-2-days cadence
+      // would have spammed active students (~21 reminder emails/week).
+      dueDate: { gte: fourteenDaysAgo, lte: new Date(Date.now() + REMINDER_WINDOW_DAYS * 86_400_000) },
     },
     select: { id: true, userId: true, userEmail: true, title: true, courseName: true, dueDate: true, reminder1DayAt: true },
     take: 200,
   });
 
-  // Filter: not reminded in the last 2 days (reminder1DayAt null OR >= 2 days ago).
-  const toRemind = pending.filter((a) => {
-    if (!a.reminder1DayAt) return true;
-    try { return new Date(a.reminder1DayAt as any) <= twoDaysAgo; } catch { return true; }
-  });
+  // Filter: NEVER reminded before (one reminder per assignment, lifetime).
+  const toRemind = pending.filter((a) => !a.reminder1DayAt);
 
   for (const a of toRemind) {
     try {
