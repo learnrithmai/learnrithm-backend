@@ -6,6 +6,7 @@ import nodemailer, { SendMailOptions, SentMessageInfo } from "nodemailer";
 import { Attachment } from "nodemailer/lib/mailer";
 import { STANDARD_FROM_ADDRESS } from "@/config/email/emailConstants";
 import { TEACHER_REPLY_TO, pickRandomTeacher } from "@/services/email/teacherIdentity";
+import { isEmailSuppressed } from "@/services/email/emailSuppression";
 import dns from 'dns';
 import { promisify } from 'util';
 import * as path from 'path';
@@ -156,6 +157,23 @@ export const sendEmail = async (
       };
     }
     throw new Error('SMTP credentials not configured');
+  }
+
+  // Reputation guard: never mail an address that hard-bounced, soft-bounced
+  // recently, or marked us as spam (fed by the ZeptoMail webhook). Skipped
+  // sends return a fake-success info so callers keep working unchanged.
+  const firstTo = (Array.isArray(mailOptions.to) ? String(mailOptions.to[0]) : String(mailOptions.to ?? "")).trim().toLowerCase();
+  if (firstTo && (await isEmailSuppressed(firstTo))) {
+    logger.warn(`[EMAIL] Skipping ${firstTo} — suppressed (bounce/complaint history)`);
+    return {
+      messageId: `suppressed-${Date.now()}`,
+      accepted: [] as string[],
+      rejected: [firstTo],
+      response: "250 2.0.0 suppressed (bounce/complaint history)",
+      envelope: { from: mailOptions.from as string || "", to: [firstTo] },
+      messageTime: Date.now(),
+      messageSize: 0,
+    } as unknown as SentMessageInfo;
   }
 
   const attemptSend = async (attempt = 1): Promise<SentMessageInfo | null> => {
