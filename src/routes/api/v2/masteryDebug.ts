@@ -8,6 +8,7 @@ import frontendSessionAuth from '@/middleware/auth/frontendSessionAuth';
 import prisma from '@/config/db/prisma';
 import { getWeakConcepts, recomputeMastery, getMastery } from '@/services/mastery/conceptMasteryService';
 import { generateAdaptiveAssignment } from '@/services/mastery/adaptiveEngine';
+import { selectPlan } from '@/services/mastery/adaptivePlanner';
 import { runForUsers } from '@/services/scheduler/dailyAssignmentGenerator';
 import { runJerryReminders } from '@/services/scheduler/assignmentReminderJerry';
 
@@ -44,7 +45,16 @@ router.post('/recompute', asyncWrapper(async (req: Request, res: Response) => {
 router.post('/generate-adaptive', asyncWrapper(async (req: Request, res: Response) => {
   const result = await generateAdaptiveAssignment((req as any).user.id);
   if (!result) {
-    res.status(200).json({ success: false, message: 'No learning history yet, or generation failed.' });
+    // Distinguish the two silent-null causes — "no history" and "LLM failed"
+    // have opposite fixes and used to be one misleading message.
+    const plan = await selectPlan((req as any).user.id);
+    res.status(200).json({
+      success: false,
+      hasPlan: Boolean(plan),
+      message: plan
+        ? 'LLM generation failed (openAIService call or response validation) — see [adaptiveGenerator] warnings in logs; check OPENAI_API_KEY on the backend.'
+        : 'No learning history yet — the planner found no candidate concept (needs ConceptMastery with enough attempts).',
+    });
     return;
   }
   if (!result.created) {
