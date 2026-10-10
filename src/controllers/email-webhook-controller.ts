@@ -107,7 +107,11 @@ export const zeptomailWebhookHandler = asyncWrapper(async (req: Request, res: Re
     return handleZeptoMailEvent(req, res);
   }
 
-  const rawBody = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : String(req.body ?? "");
+  const rawBody = Buffer.isBuffer(req.body)
+    ? req.body.toString("utf8")
+    : req.body && typeof req.body === "object"
+      ? "data=" + encodeURIComponent(typeof req.body.data === "string" ? req.body.data : JSON.stringify(req.body.data ?? req.body))
+      : String(req.body ?? "");
   if (!validateProducerSignature(rawBody, req.headers["producer-signature"] as string | undefined, key)) {
     logger.warn("ZeptoMailHook", "invalid or missing auth (neither x-webhook-key nor valid producer-signature) — rejected");
     res.status(401).json({ error: "invalid signature" });
@@ -117,19 +121,23 @@ export const zeptomailWebhookHandler = asyncWrapper(async (req: Request, res: Re
 });
 
 async function handleZeptoMailEvent(req: Request, res: Response): Promise<void> {
-  const rawBody = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : String(req.body ?? "");
-  if (!validateProducerSignature(rawBody, req.headers["producer-signature"] as string | undefined, key)) {
-    logger.warn("ZeptoMailHook", "invalid or missing producer-signature — rejected");
-    res.status(401).json({ error: "invalid signature" });
-    return;
-  }
-
-  // Parse the payload (form-encoded `data=<json>` per Zoho's contract)
+  // Payload resolution: whichever parser won, work with it. The app's global
+  // urlencoded parser may consume the request before our express.raw — then
+  // req.body is already `{ data: "<json>" }`; otherwise it's a raw Buffer of
+  // `data=<urlencoded json>` bytes.
   let payload: any;
   try {
-    let decoded = decodeURIComponent(rawBody.replace(/\+/g, "%20"));
-    const json = decoded.includes("=") ? decoded.split("=", 2)[1] : decoded;
-    payload = JSON.parse(json);
+    const body: any = req.body;
+    if (Buffer.isBuffer(body)) {
+      const raw = body.toString("utf8");
+      const decoded = decodeURIComponent(raw.replace(/\+/g, "%20"));
+      const json = decoded.includes("=") ? decoded.split("=", 2)[1] : decoded;
+      payload = JSON.parse(json);
+    } else if (body && typeof body === "object") {
+      payload = typeof body.data === "string" ? JSON.parse(body.data) : body;
+    } else {
+      payload = JSON.parse(String(body ?? "{}"));
+    }
   } catch (err) {
     logger.warn("ZeptoMailHook", `unparseable payload: ${err instanceof Error ? err.message : err}`);
     res.status(200).json({ ok: true }); // 200 so Zoho doesn't retry garbage forever
