@@ -29,6 +29,7 @@ export const envSchema = z.object({
   // OpenAI configuration
   OPENAI_API_KEY: z.string().default("sk-test-key"), // Temporarily made optional with default
   OPENAI_MODEL: z.string().optional(),
+  EMAIL_WEBHOOK_KEY: z.string().optional(), // ZeptoMail webhook Authentication Key (producer-signature HMAC)
   OPENAI_BASE_URL: z.string().optional(), // Optional custom OpenAI base URL
   RESPAN_API_KEY: z.string().optional(), // Respan LLM tracing key (logging-only; NOT the gateway)
 
