@@ -56,6 +56,11 @@ export async function runJerryReminders(): Promise<{ reminded: number; skipped: 
         daysUntilDue,
       });
 
+      // Deliverability pacing: 1.5-5s jitter between reminder emails caps the
+      // batch around 12-40/min (industry-safe for a 200-email tick) — mailbox
+      // providers flag burst sending far more than steady, spread-out volume.
+      await new Promise((r) => setTimeout(r, 1500 + Math.random() * 3500));
+
       // Personalised push (best-effort, with days-remaining).
       const devices = await prisma.device.findMany({ where: { userId: a.userId, isActive: true }, select: { pushToken: true } });
       const tokens = devices.map((d) => d.pushToken).filter(Boolean);
