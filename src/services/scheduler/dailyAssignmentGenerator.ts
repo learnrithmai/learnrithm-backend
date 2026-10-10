@@ -12,15 +12,12 @@
  */
 import prisma from '@/config/db/prisma';
 import { generateAdaptiveAssignment } from '@/services/mastery/adaptiveEngine';
-import { localHour } from '@/utils/streakEngine';
 import logger from '@/utils/chalkLogger';
 
 export const DAILY_GENERATOR_CONFIG = {
-  TARGET_LOCAL_HOUR_MIN: 6,    // generate if student's local hour is 6am–10am
-  TARGET_LOCAL_HOUR_MAX: 10,
+  PAGE_SIZE: 500,              // users fetched per page when walking the whole base
   BATCH_CONCURRENCY: 5,        // process N students concurrently
   MAX_ACTIVE_ASSIGNMENTS: 10,  // load cap — skip students above this many active
-  MAX_USERS_PER_TICK: 200,     // cap per hourly tick
 } as const;
 
 export interface DailyStats {
@@ -31,29 +28,41 @@ export interface DailyStats {
 }
 
 /**
- * Process the cohort of users whose current local hour == TARGET_LOCAL_HOUR.
- * (Hourly tick + per-user-TZ filter spreads load and hits each user ~once/day;
- * the engine's idempotency is the safety net if a user is processed twice.)
- *
- * Users with NO stored timezone (the vast majority — the mobile client only
- * started sending it recently) fall back to the server's local timezone so
- * they still receive daily assignments instead of being silently skipped.
+ * Process ALL active (non-archived) students — the scheduler fires once daily
+ * at 15:00 WAT (14:00 UTC), so no per-user-TZ hour window is needed anymore.
+ * Walks the user base in cursor pages (no take-cap: the previous first-1000
+ * limit silently excluded everyone beyond it). Idempotency per (user, day)
+ * makes page retries / overlapping runs safe.
  */
-export async function runDailyAssignmentGenerationForCohort(now: Date = new Date()): Promise<DailyStats> {
-  const users = await prisma.user.findMany({
-    where: { archived: { not: true } },
-    select: { id: true, timezone: true },
-    take: DAILY_GENERATOR_CONFIG.MAX_USERS_PER_TICK * 5,
-  });
-  const fallbackTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const cohort = users
-    .filter((u) => {
-      const h = localHour(now, u.timezone || fallbackTz);
-      return h >= DAILY_GENERATOR_CONFIG.TARGET_LOCAL_HOUR_MIN && h <= DAILY_GENERATOR_CONFIG.TARGET_LOCAL_HOUR_MAX;
-    })
-    .slice(0, DAILY_GENERATOR_CONFIG.MAX_USERS_PER_TICK)
-    .map((u) => u.id);
-  return runForUsers(cohort);
+export async function runDailyAssignmentGenerationForCohort(_now: Date = new Date()): Promise<DailyStats> {
+  const totals: DailyStats = { processed: 0, generated: 0, skipped: 0, errors: 0 };
+  let cursor: string | undefined;
+  for (;;) {
+    const users = await prisma.user.findMany({
+      where: { archived: { not: true } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: DAILY_GENERATOR_CONFIG.PAGE_SIZE,
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+    });
+    if (users.length === 0) break;
+    cursor = users[users.length - 1].id;
+    const pageStats = await runForUsers(users.map((u) => u.id));
+    totals.processed += pageStats.processed;
+    totals.generated += pageStats.generated;
+    totals.skipped += pageStats.skipped;
+    totals.errors += pageStats.errors;
+  }
+  if (totals.processed > 0 && totals.generated === 0) {
+    // The engine's failure modes are silent by design (null plan / null LLM
+    // result → skipped). A full day producing ZERO assignments is almost
+    // always "no mastery history" or "LLM failing" — surface it loudly.
+    logger.warning(
+      'DailyAssignments',
+      `daily run generated 0 assignments for ${totals.processed} students — likely no mastery history or LLM failure; check OPENAI_API_KEY and mastery ingestion`,
+    );
+  }
+  return totals;
 }
 
 /** Generate for an explicit set of users (scheduler tick + debug trigger). */
