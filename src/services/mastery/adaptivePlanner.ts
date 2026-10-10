@@ -181,11 +181,20 @@ async function selectPlanColdStart(userId: string): Promise<AdaptivePlan | null>
     select: { id: true, name: true, category: true, region: true, subjects: true },
   });
 
-  let subjectName = 'General Mathematics';
-  if (exam && Array.isArray(exam.subjects)) {
-    const first = (exam.subjects as Array<{ name?: string }>)[0];
-    if (first?.name) subjectName = first.name;
-  }
+  // Rotate the subject so an inactive cold-start student never gets the same
+  // diagnostic twice: skip subjects already sent (their past diagnostic
+  // assignments record the subject in courseName), else continue down the list.
+  const pastColdStarts = await prisma.assignment.findMany({
+    where: { userId, sourceType: 'diagnostic' },
+    orderBy: { createdAt: 'desc' },
+    take: 25,
+    select: { courseName: true },
+  });
+  const usedSubjects = new Set(pastColdStarts.map((a) => a.courseName?.toLowerCase()).filter(Boolean));
+
+  const subjects = (exam && Array.isArray(exam.subjects) ? exam.subjects : []) as Array<{ name?: string }>;
+  const names = subjects.map((s) => s?.name).filter((n): n is string => Boolean(n));
+  let subjectName = names.find((n) => !usedSubjects.has(n.toLowerCase())) ?? names[pastColdStarts.length % Math.max(names.length, 1)] ?? 'General Mathematics';
 
   return finishPlan({
     userId,
