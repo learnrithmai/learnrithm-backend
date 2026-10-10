@@ -69,6 +69,40 @@ export async function gradeQuestionAssignment(args: {
   const earned = results.reduce((s, r) => s + r.earnedPoints, 0);
   const score = Math.round((earned / possible) * 100);
 
+  // Build real feedback from the per-question results (no AI tokens needed) —
+  // the grader previously stored empty arrays, so grade rows and the app's
+  // feedback UI showed nothing useful.
+  const qRows = await prisma.assignmentQuestion.findMany({
+    where: { assignmentId: args.assignmentId },
+    select: { id: true, prompt: true, explanation: true },
+  });
+  const qById = new Map(qRows.map((q) => [String(q.id), q as { prompt?: string | null; explanation?: string | null }]));
+  const trunc = (s: unknown, n = 70): string => {
+    const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+    return t.length > n ? t.slice(0, n - 1) + '…' : t;
+  };
+
+  const correctQs = results.filter((r) => r.correct === true);
+  const wrongQs = results.filter((r) => r.correct === false);
+
+  const strengths = [
+    `${correctQs.length} of ${results.length} questions correct (${score}%)`,
+    ...correctQs.slice(0, 2).map((r) => `Confident with: "${trunc(qById.get(r.questionId)?.prompt)}"`),
+  ];
+  const whereWentWrong = wrongQs.slice(0, 4).map((r) => {
+    const q = qById.get(r.questionId);
+    const explain = q?.explanation ? ` ${trunc(q.explanation, 90)}` : '';
+    return `"${trunc(q?.prompt)}" — your answer: "${trunc(r.studentAnswer, 40)}".${explain}`;
+  });
+  const improvements = wrongQs.slice(0, 3).map((r) => `Revisit: "${trunc(qById.get(r.questionId)?.prompt)}"`);
+  const aiSuggestions =
+    score >= 80
+      ? ['You clearly know this topic — ask your teacher for a harder set next time.']
+      : score >= 50
+        ? ['Review the questions you missed, then retry a similar set to lock it in.']
+        : ['Re-read the lesson on this topic, then retry — start with the easier questions.'];
+  const detailedFeedback = `You answered ${correctQs.length} of ${results.length} questions correctly (${score}%).`;
+
   await prisma.assignmentGrade.create({
     data: {
       assignmentId: args.assignmentId,
@@ -76,11 +110,11 @@ export async function gradeQuestionAssignment(args: {
       score,
       maxScore: 100,
       accuracy: score,
-      strengths: [],
-      improvements: [],
-      detailedFeedback: '',
-      aiSuggestions: [],
-      whereWentWrong: [],
+      strengths,
+      improvements,
+      detailedFeedback,
+      aiSuggestions,
+      whereWentWrong,
       correctAnswer: null,
       gradedUsing: 'deterministic',
       gradingDuration: Date.now() - start,
@@ -140,7 +174,7 @@ export async function gradeQuestionAssignment(args: {
     const devices = await prisma.device.findMany({ where: { userId: args.assignment.userId, isActive: true }, select: { pushToken: true } });
     const tokens = devices.map((d) => d.pushToken).filter(Boolean);
     if (tokens.length) {
-      void sendToDevices(tokens, 'Professor Jerry', `Your ${args.topic} assignment is graded — you scored ${score}%.`, { destination: `assignments/${args.assignmentId}` }).catch(() => {});
+      void sendToDevices(tokens, 'Learnrithm AI', `Your ${args.topic} assignment is graded — you scored ${score}%.`, { destination: `assignments/${args.assignmentId}` }).catch(() => {});
     }
   } catch { /* push never blocks grading */ }
 }
