@@ -510,7 +510,8 @@ export const DeleteUserInfo = asyncWrapper(
 export const uploadProfileImage = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const user = req.user as { id: string; email: string };
+      // name/country ride on the object for the R2 object metadata
+      const user = req.user as { id: string; email: string; name?: string; country?: string };
 
       if (!req.file) {
         res.status(400).json({
@@ -534,7 +535,14 @@ export const uploadProfileImage = asyncWrapper(
       // the legacy base64 data-URL only when the R2 env is not set up.
       let imageValue: string;
       if (r2Storage) {
-        imageValue = await r2Storage.putAvatar(user.id, req.file.buffer, req.file.mimetype);
+        imageValue = await r2Storage.putAvatar({
+          userId: user.id,
+          buffer: req.file.buffer,
+          mimetype: req.file.mimetype,
+          name: user.name,
+          email: user.email,
+          country: (user as { country?: string | null }).country,
+        });
       } else {
         imageValue = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
       }
