@@ -1,0 +1,365 @@
+/**
+ * Jerry's Path — brief delivery (plan §5 + §12).
+ *
+ * After the agent plans/applies the weekly Path update, `deliverBrief` tells the
+ * student:
+ *  - EMAIL: one personal email drawn from the 100-teacher pool via
+ *    `pickRandomTeacher()` (RANDOM PER SEND — Peter's call). From header, the
+ *    AI-written body intro and the signature all use the SAME identity; reply-to
+ *    stays team@ so replies land in the team inbox (promise #2 of §12).
+ *    The body is AI-written in the established Jerry voice (kid-friendly, no
+ *    jargon, no emojis) and is EVIDENCE-FIRST: it quotes a real missed question
+ *    + the student's answer + where the thinking went wrong, then frames the new
+ *    course as the teacher's personal answer to that mistake, with a
+ *    "reply to this email" loop. Suppression/bounce handling is respected by
+ *    emailUtils exactly as for every other send.
+ *  - PUSH: best-effort Expo push + NotificationLog row (type `path_updated`)
+ *    with a deep link to the Path course. Email is the primary channel — any
+ *    push failure logs and returns false without touching the email leg.
+ *
+ * Skip rules (plan §5): no email when the plan was keep_as_is or confidence is
+ * "low"; no push when confidence is "low" (plan §3.2). In shadow mode
+ * (execution === null — see types.ts) nothing is delivered at all.
+ *
+ * Model rule: the AI call NEVER passes a model — openaiService resolves
+ * process.env.OPENAI_MODEL. No model name is hardcoded in this directory.
+ */
+import { SendMailOptions, SentMessageInfo } from 'nodemailer';
+import prisma from '@/config/db/prisma';
+import { sendEmail, createEmailTemplate } from '@/utils/emailUtils';
+import { pickRandomTeacher, TeacherIdentity } from '@/services/email/teacherIdentity';
+import { sendToDevices } from '@/services/expoNotificationService';
+import openAIService from '@/services/openai/openaiService';
+import logger from '@/utils/chalkLogger';
+import type { PathRunOutcome, DossierMissedQuestion } from './types';
+
+const TAG = 'AgentPathComms';
+const MAX_SUBJECT_LEN = 60;
+const PUSH_BODY_MAX = 120;
+
+// Same onelink pattern as professorJerryComms — deep link straight into the
+// Path course on mobile (web falls back to the onelink landing page).
+const ONE_LINK = (courseId: string) =>
+  `https://onelink.to/eja4uz?deep_link_value=learnrithm://course/${courseId}`;
+const BTN = (courseId: string) =>
+  `<div style="text-align:center;margin:24px 0;"><a href="${ONE_LINK(courseId)}" style="display:inline-block;padding:14px 36px;background:#4f46e5;color:#fff;text-decoration:none;border-radius:12px;font-weight:600;font-size:17px;">Start your course</a></div>`;
+const SIGN = (name: string) =>
+  `<div class="signature"><p>— ${name}</p><p>Your teacher at Learnrithm AI</p></div>`;
+
+const truncate = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
+
+// ─── Evidence: the real missed question the email quotes (§12) ──────────────
+
+interface MissedEvidence {
+  topic: string;
+  score: number;
+  total: number;
+  missed: DossierMissedQuestion;
+}
+
+/**
+ * The student's most recent quiz that actually has a missed question — the
+ * concrete evidence the email is built around. Pure read; any failure yields
+ * null and the email is still written (weaker, but never lies).
+ */
+async function latestMissedEvidence(userId: string): Promise<MissedEvidence | null> {
+  const rows = await prisma.quizResult.findMany({
+    where: { userId },
+    orderBy: { createdAt: 'desc' },
+    take: 5,
+    select: { topic: true, score: true, totalQuestions: true, failedConcepts: true },
+  });
+  for (const row of rows) {
+    const missed = (row.failedConcepts ?? []).find((f) => f && f.question);
+    if (missed) {
+      return {
+        topic: row.topic,
+        score: Number(row.score),
+        total: Number(row.totalQuestions),
+        missed: {
+          question: missed.question,
+          userAnswer: missed.userAnswer ?? null,
+          correctAnswer: missed.correctAnswer ?? null,
+          explanation: missed.explanation ?? null,
+        },
+      };
+    }
+  }
+  return null;
+}
+
+// ─── AI-written subject + body (§12 — one call, strict JSON) ────────────────
+
+interface AiEmail {
+  subject: string;
+  body: string;
+}
+
+async function generateEmailContent(p: {
+  teacher: TeacherIdentity;
+  studentName: string;
+  evidence: MissedEvidence | null;
+  diagnosis: string;
+  studentMessage: string;
+  courseTitle: string;
+}): Promise<AiEmail> {
+  const evidenceBlock = p.evidence
+    ? `Most recent quiz: "${p.evidence.topic}" — ${p.evidence.score} out of ${p.evidence.total}.
+MISSED QUESTION (quote it in the email, verbatim): ${p.evidence.missed.question}
+Their answer: ${p.evidence.missed.userAnswer ?? "(left blank)"}
+Correct answer: ${p.evidence.missed.correctAnswer ?? "(n/a)"}
+Explanation: ${p.evidence.missed.explanation ?? "(none recorded)"}`
+    : `No quiz data this week — reference their topic (${p.courseTitle}) in plain words instead. Do NOT invent a specific question, answer, or number that isn't above.`;
+
+  const result = await openAIService.chatCompletion(
+    [
+      {
+        role: 'system',
+        content: `You are ${p.teacher.name}, a personal AI teacher at Learnrithm AI, writing ONE short email to a student aged 12-16. You just marked their work and rebuilt their course around what you found. You are the teacher who marked their paper — NOT a newsletter.
+
+CRITICAL RULES:
+- SIMPLE everyday language. Never use "mastery", "diagnosis", "accuracy", "plan", "agent", "algorithm", or any jargon. You are talking to a teenager.
+- No emojis. No marketing speak. Warm, direct, honest.
+- EVIDENCE FIRST: quote the real missed question, tell them what they answered, and pinpoint exactly where their thinking went wrong — in kind, specific words ("you solved before you finished reading").
+- Then the course: it was CREATED just for them because of this exact mistake. Say so plainly, name the course, and tell them to take it.
+- COHERENCE: the quoted question and the course name must feel like one story. The course is named "${p.courseTitle}" — if the quoted question is about a different topic than the course name, bridge it in one plain sentence (e.g. "that ratio slip and your fraction slips come from the same habit"), never leave the mismatch unexplained.
+- Keep BOTH promises the email makes: "I'll be watching for when you take it" and "reply to this email and tell me when you've done it — I check on you myself".
+- The SUBJECT: at most ${MAX_SUBJECT_LEN} characters, must contain the student's first name OR one specific hard number from their real data, curiosity + direct address, no emojis, never deceptive — the promise inside must be kept. Examples: "Chidi, it's not the maths. It's this." / "4 questions beat you last week. Same mistake every time."
+- BODY: 120-180 words, plain text, paragraphs separated by a blank line. First line starts "Hey <their first name>, it's ${p.teacher.name}." — use the student's actual first name. No sign-off, no "From" line — the signature is added by the system.
+- If a detail is missing, write around it. NEVER fabricate a quiz question, answer, or score that isn't in the data given to you.
+
+Return STRICT JSON only: {"subject": "...", "body": "..."}`,
+      },
+      {
+        role: 'user',
+        content: `Student first name: ${p.studentName}
+${evidenceBlock}
+
+What's actually going on with them (translate into simple words, never repeat this phrasing): ${p.diagnosis}
+
+Short message the course page shows them (you may echo its spirit): ${p.studentMessage}
+
+New course created for them: "${p.courseTitle}"
+
+Write the subject and the body.`,
+      },
+    ],
+    { responseFormat: 'json', maxTokens: 700, temperature: 0.8, timeoutMs: 30000 },
+  );
+
+  const parsed = JSON.parse(result.content) as { subject?: unknown; body?: unknown };
+  const subject = typeof parsed.subject === 'string' ? parsed.subject.trim() : '';
+  const body = typeof parsed.body === 'string' ? parsed.body.trim() : '';
+  if (!body) throw new Error('AI returned an empty body');
+  return { subject: clampSubject(subject), body };
+}
+
+/** Enforce the ≤60-char subject rule at a word boundary. */
+function clampSubject(subject: string): string {
+  const clean = subject.replace(/\s+/g, ' ').trim().replace(/^["']|["']$/g, '');
+  if (clean.length <= MAX_SUBJECT_LEN) return clean;
+  const cut = clean.slice(0, MAX_SUBJECT_LEN);
+  const lastSpace = cut.lastIndexOf(' ');
+  return (lastSpace > MAX_SUBJECT_LEN * 0.5 ? cut.slice(0, lastSpace) : cut).trim();
+}
+
+/** Deterministic fallback that keeps §12's rules even when the AI fails. */
+function fallbackEmail(p: {
+  teacher: TeacherIdentity;
+  studentName: string;
+  evidence: MissedEvidence | null;
+  courseTitle: string;
+  studentMessage: string;
+}): AiEmail {
+  const first = p.studentName.split(' ')[0] || 'there';
+  const questionLine = p.evidence
+    ? `I marked your ${p.evidence.topic} quiz — you got ${p.evidence.score} out of ${p.evidence.total}, and I found the exact spot where it went wrong.\n\nQuestion: "${p.evidence.missed.question}"\n\nYou answered ${p.evidence.missed.userAnswer ?? "(nothing)"}${p.evidence.missed.correctAnswer ? `, but the answer was ${p.evidence.missed.correctAnswer}` : ''}. That's the habit we're going to fix.`
+    : `I've been looking at how your learning has been going, and I rebuilt your course around exactly what you need next.`;
+  const body = `Hey ${first}, it's ${p.teacher.name}.\n\n${questionLine}\n\nSo I created a course just for you — ${p.courseTitle} — built around your exact mistake. Start it today; the first lesson is short.\n\nI'll be watching for when you take it. And once you're done, reply to this email and tell me you did it — I want to check on you myself.\n\n${p.studentMessage}`;
+  return { subject: clampSubject(`${first}, I rebuilt your course for you`), body };
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function renderEmailHtml(body: string, teacher: TeacherIdentity, courseId: string): string {
+  const paragraphs = escapeHtml(body)
+    .split(/\n{2,}/)
+    .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
+    .join('');
+  return `<div class="minimalistic">${paragraphs}${BTN(courseId)}${SIGN(teacher.name)}</div>`;
+}
+
+// ─── Email leg ──────────────────────────────────────────────────────────────
+
+async function sendPathEmail(userId: string, outcome: PathRunOutcome): Promise<boolean> {
+  const teacher = pickRandomTeacher(); // RANDOM PER SEND — From, intro and signature share it
+  const student = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, email: true },
+  });
+  if (!student?.email) {
+    logger.warn(TAG, `no email on file for ${userId} — email skipped`);
+    return false;
+  }
+
+  const evidence = await latestMissedEvidence(userId).catch((err) => {
+    logger.warn(TAG, `evidence read failed for ${userId} (continuing without): ${err instanceof Error ? err.message : err}`);
+    return null;
+  });
+  const execution = outcome.execution!;
+  // Title fallback chain: first added lesson's topic → the Path course's REAL
+  // title → generic. Never render a placeholder — "a course called 'your
+  // course'" broke the never-deceptive rule (found in the month simulation).
+  let pathTitle: string | null = null;
+  if (execution.courseId) {
+    try {
+      pathTitle = (await prisma.course.findUnique({ where: { id: execution.courseId }, select: { title: true } }))?.title ?? null;
+    } catch {
+      pathTitle = null; // swallow-safe — title lookup must never kill the email
+    }
+  }
+  const courseTitle = execution.lessonsAdded[0]?.topic || pathTitle || 'your new course';
+
+  let ai: AiEmail;
+  try {
+    ai = await generateEmailContent({
+      teacher,
+      studentName: student.name || 'there',
+      evidence,
+      diagnosis: outcome.plan.diagnosis,
+      studentMessage: outcome.plan.student_message,
+      courseTitle,
+    });
+  } catch (err) {
+    logger.warn(TAG, `AI email generation failed for ${userId}, using fallback: ${err instanceof Error ? err.message : err}`);
+    ai = fallbackEmail({
+      teacher,
+      studentName: student.name || 'there',
+      evidence,
+      courseTitle,
+      studentMessage: outcome.plan.student_message,
+    });
+  }
+
+  const mailOptions: SendMailOptions = {
+    from: teacher.from,
+    to: student.email,
+    replyTo: teacher.replyTo, // team@ — the "reply to this email" promise (§12 #2)
+    subject: ai.subject,
+    html: createEmailTemplate(renderEmailHtml(ai.body, teacher, execution.courseId)),
+  };
+  const info = (await sendEmail(mailOptions).catch((err) => {
+    logger.error(TAG, `send failed for ${userId}: ${err instanceof Error ? err.message : err}`);
+    return null;
+  })) as SentMessageInfo | null;
+
+  const rejected = Array.isArray((info as { rejected?: unknown[] } | null)?.rejected)
+    ? ((info as { rejected: unknown[] }).rejected.length > 0)
+    : false;
+  const sent = Boolean(info) && !rejected;
+  if (sent) {
+    logger.info(TAG, `path email sent to ${student.email} from ${teacher.name} — subject "${ai.subject}"`);
+  }
+  return sent;
+}
+
+// ─── Push leg (NotificationLog type "path_updated") ─────────────────────────
+
+async function sendPathPush(userId: string, outcome: PathRunOutcome): Promise<boolean> {
+  const courseId = outcome.execution!.courseId;
+  const devices = await prisma.device.findMany({
+    where: { userId, isActive: true },
+    select: { pushToken: true },
+  });
+  const tokens = devices.map((d) => d.pushToken).filter(Boolean);
+  if (tokens.length === 0) {
+    logger.info(TAG, `no active devices for ${userId} — push skipped`);
+    return false;
+  }
+
+  const title = 'Your Path was just updated';
+  const body = truncate(outcome.plan.student_message || 'Jerry rebuilt your course for you.', PUSH_BODY_MAX);
+  const destination = `course/${courseId}`;
+
+  let anySent = false;
+  try {
+    const res = await sendToDevices(tokens, title, body, { destination });
+    anySent = res.results.some((r) => r.success);
+  } catch (err) {
+    logger.warn(TAG, `push send failed for ${userId}: ${err instanceof Error ? err.message : err}`);
+  }
+
+  // Lifecycle/analytics row — the same log the notification engine writes.
+  await prisma.notificationLog
+    .create({
+      data: {
+        userId,
+        type: 'path_updated',
+        reason: 'AGENT_PATH_UPDATED',
+        title,
+        body,
+        data: { destination },
+        status: anySent ? 'sent' : 'failed',
+        provider: 'expo',
+        sentAt: anySent ? new Date() : null,
+        entityId: courseId,
+        entityType: 'course',
+      },
+    })
+    .catch((err) => {
+      logger.warn(TAG, `notification log write failed for ${userId}: ${err instanceof Error ? err.message : err}`);
+    });
+
+  return anySent;
+}
+
+// ─── Public API ─────────────────────────────────────────────────────────────
+
+/**
+ * Deliver the weekly brief for one student. Never throws — a delivery failure
+ * must not fail the run. Returns which channels actually went out.
+ */
+export async function deliverBrief(
+  userId: string,
+  outcome: PathRunOutcome
+): Promise<{ push: boolean; email: boolean }> {
+  const delivered = { push: false, email: false };
+  try {
+    // Shadow run: plan was logged, not applied — nothing touches the student (§8).
+    if (!outcome.execution) {
+      logger.info(TAG, `shadow outcome for ${userId} — nothing delivered`);
+      return delivered;
+    }
+
+    // Applied but produced no course (e.g. every lesson dropped by the judge)
+    // — there is nothing to open, so promising one would break §12's
+    // "never deceptive" rule. Nothing goes out.
+    if (!outcome.execution.courseId) {
+      logger.warn(TAG, `no Path course for ${userId} this week — delivery skipped`);
+      return delivered;
+    }
+
+    const keepAsIs = outcome.plan.actions.some((a) => a.type === 'keep_as_is');
+    const lowConfidence = outcome.plan.confidence === 'low';
+
+    if (lowConfidence) {
+      logger.info(TAG, `low-confidence plan for ${userId} — push and email skipped (§5)`);
+      return delivered;
+    }
+
+    delivered.push = await sendPathPush(userId, outcome).catch((err) => {
+      logger.warn(TAG, `push leg failed for ${userId}: ${err instanceof Error ? err.message : err}`);
+      return false;
+    });
+
+    if (keepAsIs) {
+      logger.info(TAG, `keep_as_is plan for ${userId} — email skipped (§5)`);
+    } else {
+      delivered.email = await sendPathEmail(userId, outcome);
+    }
+  } catch (err) {
+    logger.error(TAG, `deliverBrief failed for ${userId}: ${err instanceof Error ? err.message : err}`);
+  }
+  return delivered;
+}

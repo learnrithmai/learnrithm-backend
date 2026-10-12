@@ -1292,6 +1292,9 @@ model Course {
   difficulty         String
   isFinalTopic       Boolean         @default(false)
   isPublic           Boolean?
+  /// Jerry's Path: true when this Course row is the AI agent's weekly-rebuilt
+  /// personalized course for its owner. Exactly one per student.
+  isAgentPath        Boolean @default(false)
   mainTopic          String
   metadata           CourseMetadata?
   nextTopicId        String?
@@ -2464,4 +2467,62 @@ model CreditLedger {
   createdAt    DateTime @default(now())
 
   @@index([userId, createdAt])
+}
+
+/// Jerry's Path agent — per-student agent bookkeeping (one Path per student).
+model AgentPathCourse {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId     String    @unique
+  courseId   String    @db.ObjectId
+  examDate   DateTime?
+  lastRunAt  DateTime?
+  /// active | paused | dismissed
+  status     String    @default("active")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+/// Jerry's Path agent — audit + next week's dossier input.
+model AgentDecisionLog {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String
+  weekOf         DateTime
+  diagnosis      String
+  /// The exact plan JSON the model returned.
+  planJson       Json
+  /// Which OPENAI_MODEL value produced it (audit).
+  model          String
+  actionsApplied Json
+  outcomeNote    String?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, weekOf])
+}
+
+/// One-paragraph AI summary of an avatar tutor session, written at settle —
+/// feeds the Jerry's Path dossier ("taught X, still weak on Y").
+model TutorSessionSummary {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  sessionId  String   @unique
+  userId     String
+  courseId   String?
+  lessonId   String?
+  summary    String
+  createdAt  DateTime @default(now())
+}
+
+/// Jerry's Path cold-start context — what the student declared at onboarding
+/// (subject, level, curriculum, country, interests). Plain userId (no FK),
+/// mirroring AgentPathCourse. Feeds buildDossier when the student has no
+/// course metadata yet.
+model UserOnboardingContext {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId          String   @unique
+  subject         String?
+  educationLevel  String?
+  curriculum      String?
+  country         String?
+  interests       String[]
+  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now())
 }

@@ -12,7 +12,13 @@ import { pickRandomTeacher, TeacherIdentity } from '@/services/email/teacherIden
 import openAIService from '@/services/openai/openaiService';
 import logger from '@/utils/chalkLogger';
 
-const ONE_LINK = (id: string) => `https://onelink.to/eja4uz?deep_link_value=learnrithm://assignments/${id}`;
+/** Assignment link — our OWN domain (no OneLink). Students with the app:
+ *  Universal/App Links open the app directly on the assignment once the
+ *  associated-domain config ships (expo app.json). Without it — or on
+ *  desktop — they get the assignment landing page with an "Open in App"
+ *  tap through learnrithm:// (scheme already registered in shipped builds).
+ *  Not-installed users get store buttons on the same page. */
+const ONE_LINK = (id: string) => `https://app.learnrithm.com/assignments/${id}`;
 const BTN = (id: string) =>
   `<div style="text-align:center;margin:24px 0;"><a href="${ONE_LINK(id)}" style="display:inline-block;padding:14px 36px;background:#4f46e5;color:#fff;text-decoration:none;border-radius:12px;font-weight:600;font-size:17px;">Open assignment</a></div>`;
 const SIGN = (name: string) => `<div class="signature"><p>— ${name}</p><p>Your teacher at Learnrithm AI</p></div>`;
