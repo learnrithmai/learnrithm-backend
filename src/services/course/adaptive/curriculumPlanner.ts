@@ -171,7 +171,12 @@ export async function planPersonalizedCourse(input: PlanCourseInput): Promise<Co
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
-      { responseFormat: 'json', maxTokens: 8000, timeoutMs: 90000, retries: 1 },
+      // BUG-004 latency: the planner is ONE small JSON call; on gpt-4o-mini a
+      // healthy plan returns well inside 30s. A 90s ceiling meant a wedged
+      // planner burned 90s of the 2-minute budget before the structured
+      // fallback even started. 60s keeps the quality path, bounds the dead
+      // wait, and the deterministic fallback plan still produces a course.
+      { responseFormat: 'json', maxTokens: 8000, timeoutMs: 60000, retries: 1 },
     );
     if (result?.content) {
       plan = CoursePlanSchema.safeParse(JSON.parse(stripMarkdownCodeFence(result.content))).data ?? null;

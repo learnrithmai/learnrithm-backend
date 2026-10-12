@@ -74,6 +74,9 @@ export const getMe = async (req: Request, res: Response) => {
     name: dbUser.name,
     email: dbUser.email,
     age: dbUser.age ? Number(dbUser.age) : null,
+    // BUG-015 follow-up: DOB was saved fine but never returned, so the
+    // Profile showed "Not set" after every fresh login (F1 finding).
+    birthDate: dbUser.birthDate ? new Date(dbUser.birthDate).toISOString() : null,
     country: dbUser.country,
     method: dbUser.method,
     isVerified: dbUser.isVerified,

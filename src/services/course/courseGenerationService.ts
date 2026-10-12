@@ -13,6 +13,7 @@ import jobManager from "../jobs/jobManager";
 import logger from "../../utils/chalkLogger";
 import youtubeService from "../youtube/youtubeService";
 import { runAdaptiveCourseGeneration } from "./adaptive/adaptiveCourseEngine";
+import { incrementCourseCount } from "../../utils/usageUtils";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -113,6 +114,28 @@ class ConcurrencyLimiter {
 // ---------------------------------------------------------------------------
 
 /**
+ * Mark a generation complete and consume the free-tier course quota.
+ *
+ * BUG-013 fix: quota used to be incremented at ENQUEUE time (controller), so
+ * every failed generation burned one of the free user's 5 courses. Now only a
+ * delivered course consumes quota. An increment failure never fails a
+ * finished job — the worst case is an under-counted usage stat.
+ */
+function completeCourseJob(
+  jobId: string,
+  userId: string,
+  result: CourseGenerationResult,
+): void {
+  jobManager.completeJob(jobId, result);
+  incrementCourseCount(userId).catch((err) => {
+    logger.error(
+      "CourseGeneration",
+      `Failed to increment course count for job ${jobId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+}
+
+/**
  * Run the full course generation pipeline as a background job.
  * Returns immediately — caller polls jobManager for progress.
  */
@@ -150,7 +173,7 @@ export async function runCourseGeneration(
       documentContent, learningMaterials, country, school, curriculum, selectedTopics,
     });
     if (adaptiveResult) {
-      jobManager.completeJob(jobId, adaptiveResult);
+      completeCourseJob(jobId, userId, adaptiveResult);
       return;
     }
     logger.warn("CourseGeneration", `Adaptive engine returned null for job ${jobId} — falling back to legacy pipeline`);
@@ -271,7 +294,7 @@ export async function runCourseGeneration(
       currentStepName: "Course generation complete",
       percentage: 100,
     });
-    jobManager.completeJob(jobId, result);
+    completeCourseJob(jobId, userId, result);
   } catch (error) {
     const errMsg =
       error instanceof Error ? error.message : "Unknown generation error";

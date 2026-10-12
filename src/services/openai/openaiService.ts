@@ -1052,6 +1052,13 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
 
   // -----------------------------------------------------------------------
   // Utility: Retry with exponential backoff
+  //
+  // BUG-013 hardening: this used to retry ONLY on HTTP 429, so a transient
+  // upstream 500/502/503 or a dropped/timed-out connection immediately failed
+  // the whole call (course chunks, lessons, quiz batches). Now transient
+  // infrastructure failures retry with the same capped backoff; non-transient
+  // errors (400s, auth, truncation) still throw immediately so callers keep
+  // their fast-fail semantics.
   // -----------------------------------------------------------------------
 
   private async retryWithBackoff<T>(
@@ -1066,24 +1073,19 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
       } catch (err) {
         if (retries >= maxRetries) throw err;
 
-        // Only retry on rate limit errors
-        if (
-          err instanceof Error &&
-          (err as { status?: number }).status === 429
-        ) {
-          const delay = Math.min(
-            initialDelay * Math.pow(2, retries),
-            10000,
-          );
-          logger.info(
-            "OpenAI",
-            `Rate limited. Retrying in ${delay}ms... (${retries + 1}/${maxRetries})`,
-          );
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          retries++;
-          return execute();
-        }
-        throw err;
+        if (!isTransientAIError(err)) throw err;
+
+        const delay = Math.min(
+          initialDelay * Math.pow(2, retries),
+          10000,
+        );
+        logger.info(
+          "OpenAI",
+          `Transient error (${describeAIError(err)}). Retrying in ${delay}ms... (${retries + 1}/${maxRetries})`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        retries++;
+        return execute();
       }
     };
     return execute();
@@ -1103,3 +1105,35 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
 }
 
 export default new OpenAIService();
+
+// ---------------------------------------------------------------------------
+// Transient-failure detection (BUG-013 hardening)
+//
+// Duck-typed on purpose: the OpenAI client is loaded dynamically (see
+// getOpenAI) and Respan may wrap errors, so class identity is unreliable.
+// `status` covers openai v4 APIError subclasses; `name` covers
+// APIConnectionError / APIConnectionTimeoutError; `code` covers raw Node
+// network errors.
+// ---------------------------------------------------------------------------
+
+const TRANSIENT_HTTP_STATUSES = new Set([429, 500, 502, 503, 504, 529]);
+const TRANSIENT_ERROR_NAMES = ["APIConnectionError", "APIConnectionTimeoutError", "AbortError"];
+const TRANSIENT_ERROR_CODES = ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EAI_AGAIN", "EPIPE", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"];
+
+export function isTransientAIError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const status = (err as { status?: number }).status;
+  if (typeof status === "number" && TRANSIENT_HTTP_STATUSES.has(status)) return true;
+  if (TRANSIENT_ERROR_NAMES.some((n) => err.name === n || err.name.includes(n))) return true;
+  const code = (err as { code?: string }).code;
+  if (code && TRANSIENT_ERROR_CODES.includes(code)) return true;
+  return false;
+}
+
+function describeAIError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const status = (err as { status?: number }).status;
+  const code = (err as { code?: string }).code;
+  const label = err.name === "Error" ? "error" : err.name;
+  return [label, status ? `status ${status}` : null, code ?? null].filter(Boolean).join(" ");
+}

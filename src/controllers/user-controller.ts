@@ -6,6 +6,7 @@ import { profile } from "@/validations/userSchema";
 import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
 import { compare } from "bcryptjs";
 import { sendEmail } from "@/utils/emailUtils";
+import r2Storage from "@/services/avatar/r2Storage";
 
 /**
  * Get a single user by ID.
@@ -529,13 +530,19 @@ export const uploadProfileImage = asyncWrapper(
         return;
       }
 
-      // Convert image to base64 for storage
-      const base64Image = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+      // Store in Cloudflare R2 (URL in Mongo) when configured; fall back to
+      // the legacy base64 data-URL only when the R2 env is not set up.
+      let imageValue: string;
+      if (r2Storage) {
+        imageValue = await r2Storage.putAvatar(user.id, req.file.buffer, req.file.mimetype);
+      } else {
+        imageValue = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+      }
 
       // Update user with new profile image
       const updatedUser = await prisma.user.update({
         where: { id: user.id },
-        data: { image: base64Image },
+        data: { image: imageValue },
       });
 
       res.json({

@@ -55,6 +55,7 @@
   "homepage": "https://github.com/learnrithmai/learnrithm-backend#readme",
   "description": "",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1150.0",
     "@getbrevo/brevo": "^3.0.1",
     "@langchain/core": "^1.1.40",
     "@langchain/openai": "^1.4.4",

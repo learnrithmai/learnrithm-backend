@@ -8,7 +8,7 @@
  */
 
 import { Request, Response } from "express";
-import jobManager from "../services/jobs/jobManager";
+import jobManager, { Job } from "../services/jobs/jobManager";
 import { runCourseGeneration } from "../services/course/courseGenerationService";
 import logger from "../utils/chalkLogger";
 import { canGenerateCourse, incrementCourseCount } from "@/utils/usageUtils";
@@ -20,6 +20,14 @@ import { canGenerateCourse, incrementCourseCount } from "@/utils/usageUtils";
 function getUserId(req: Request): string {
   const user = req.user as { id?: string } | undefined;
   return user?.id || "anonymous";
+}
+
+/**
+ * A job is stalled when it has not reported progress for `timeoutMs`.
+ * Exported for tests — this is the BUG-013/004 watchdog decision.
+ */
+export function isJobStale(job: Pick<Job, "updatedAt">, nowMs: number, timeoutMs: number): boolean {
+  return nowMs - new Date(job.updatedAt).getTime() > timeoutMs;
 }
 
 // ---------------------------------------------------------------------------
@@ -76,13 +84,10 @@ export const startCourseGeneration = async (
   // Create job
   const jobId = jobManager.createJob(userId, "course-generation");
 
-  // Increment course count (atomic operation)
-  try {
-    await incrementCourseCount(userId);
-  } catch (error) {
-    logger.error("Failed to increment course count:", error);
-    // Don't fail the job if increment fails, but log it
-  }
+  // NOTE: the free-tier course quota is NO LONGER incremented here. It is
+  // incremented when the job COMPLETES (courseGenerationService), so failed
+  // generations stop burning the free 5-course allowance — one of the ways
+  // BUG-013 stranded free users at "Free tier limit reached".
 
   // Start generation in background (don't await)
   runCourseGeneration(jobId, userId, {
@@ -106,13 +111,38 @@ export const startCourseGeneration = async (
     jobManager.failJob(jobId, "Internal error during generation");
   });
 
-  // Timeout safety net
-  setTimeout(() => {
+  // Timeout safety net — STALENESS-based, not absolute. The old check failed
+  // any job still "processing" 5 minutes after start, which killed large-but-
+  // healthy generations that were still making progress (BUG-013/004). Now a
+  // job only fails if it has not reported progress for 5 minutes (a real
+  // hang). Every pipeline stage calls jobManager.updateProgress, which bumps
+  // updatedAt, so healthy runs are never killed; a wedged run still fails
+  // cleanly instead of hanging forever.
+  let watchdog: ReturnType<typeof setInterval> | null = setInterval(() => {
     const job = jobManager.getJob(jobId);
-    if (job && job.status === "processing") {
-      jobManager.failJob(jobId, "Job timed out after 5 minutes");
+    if (!job) {
+      if (watchdog) clearInterval(watchdog);
+      return;
     }
-  }, jobManager.getTimeoutMs());
+    if (job.status !== "processing" && job.status !== "pending") {
+      if (watchdog) clearInterval(watchdog);
+      return;
+    }
+    if (isJobStale(job, Date.now(), jobManager.getTimeoutMs())) {
+      logger.error(
+        "CourseGeneration",
+        `Job ${jobId} stalled: no progress for ${Math.round(jobManager.getTimeoutMs() / 60000)} minutes — failing`,
+      );
+      jobManager.failJob(
+        jobId,
+        "Generation stalled — no progress for 5 minutes. Please try again.",
+      );
+      if (watchdog) clearInterval(watchdog);
+    }
+  }, 30_000);
+
+  // Never keep the process alive just for the watchdog
+  watchdog.unref?.();
 
   // Return jobId immediately
   res.status(202).json({
@@ -155,6 +185,40 @@ export const getJobStatus = async (
 
   logger.debug("JobManager", `Job ${jobId} status: ${job.status}, progress: ${job.progress.percentage}%`);
   res.json(responseData);
+};
+
+// ---------------------------------------------------------------------------
+// GET /ai/jobs/:jobId/result — fetch a completed job's result
+//
+// Compatibility endpoint: the mobile client (expo AIGenerationProgress.tsx)
+// fetches the course from this path when the status payload carries no result.
+// It previously 404'd, turning a finished generation into a client-side error.
+// ---------------------------------------------------------------------------
+
+export const getJobResult = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const { jobId } = req.params;
+  const userId = getUserId(req);
+
+  const job = jobManager.getJob(jobId, userId);
+
+  if (!job) {
+    res.status(404).json({ error: "Job not found" });
+    return;
+  }
+
+  if (job.status !== "completed") {
+    res.status(409).json({
+      error: `Job is not completed (status: ${job.status})`,
+      status: job.status,
+      progress: job.progress,
+    });
+    return;
+  }
+
+  res.json({ jobId: job.jobId, status: job.status, result: job.result });
 };
 
 // ---------------------------------------------------------------------------

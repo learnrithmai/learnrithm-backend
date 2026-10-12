@@ -7,6 +7,7 @@
 
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
+import { dedupMutation } from "@/middleware/rateLimiter/requestDedup";
 import {
   chatCompletion,
   chatStream,
@@ -24,6 +25,7 @@ import {
 import {
   startCourseGeneration,
   getJobStatus,
+  getJobResult,
   cancelJob,
 } from "@/controllers/course-generation-controller";
 
@@ -48,8 +50,16 @@ router.post("/analyze-failed-questions", asyncWrapper(analyzeFailedQuestions));
 router.post("/quiz-explain-video", asyncWrapper(quizExplainVideo));
 
 // ---- Course Generation (async jobs) ----
-router.post("/generate-course", asyncWrapper(startCourseGeneration));
+// dedupMutation: the mobile client can double-fire generate-course (double
+// tap, retry-on-transient). Each duplicate used to enqueue a second job AND
+// burn a free-tier course from the quota. Same-body resubmits within 5s get
+// a 409 instead.
+router.post("/generate-course", dedupMutation, asyncWrapper(startCourseGeneration));
 router.get("/jobs/:jobId", asyncWrapper(getJobStatus));
+// Compatibility route: the mobile client (expo AIGenerationProgress) fetches
+// the finished course from GET /ai/jobs/:jobId/result when the status payload
+// lacks a result — this route did not exist and 404'd (BUG-013 landmine).
+router.get("/jobs/:jobId/result", asyncWrapper(getJobResult));
 router.delete("/jobs/:jobId", asyncWrapper(cancelJob));
 
 export default router;
