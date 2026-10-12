@@ -11,6 +11,8 @@ import notificationRouter from "./notification";
 import expoNotificationsRouter from "./expoNotifications";
 import notificationsAdminRouter from "./notificationsAdmin";
 import masteryDebugRouter from "./masteryDebug";
+import agentPathDebugRouter from "./agentPathDebug";
+import onboardingContextRouter from "./onboardingContext";
 import appRedirectRouter from "./appRedirect";
 import analyticsRouter from "./analytics";
 import adminRouter from "./admin";
@@ -70,6 +72,8 @@ router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
 router.use("/ads", frontendSessionAuth, aiRateLimiter, adsRouter);
 router.use("/avatar", frontendSessionAuth, avatarRouter);
+router.use("/agent-path", frontendSessionAuth, agentPathDebugRouter); // Jerry's Path admin/debug driver
+router.use("/onboarding-context", frontendSessionAuth, onboardingContextRouter); // Jerry's Path cold-start input (declared onboarding context)
 router.use("/upload", frontendSessionAuth, uploadRouter);
 router.use("/quiz", quizRouter);
 router.use("/quiz-flow", frontendSessionAuth, quizFlowRouter);

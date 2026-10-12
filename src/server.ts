@@ -60,6 +60,7 @@ import { initAssignmentReminderScheduler } from "./services/scheduler/assignment
 import { initStreakReminderScheduler } from "./services/scheduler/streakReminderService";
 import { initDailyAssignmentScheduler } from "./services/scheduler/dailyAssignmentScheduler";
 import { initAssignmentReminderJerryScheduler } from "./services/scheduler/assignmentReminderJerry";
+import { initAgentPathScheduler } from "./services/agentPath/scheduler";
 import { initNotificationEngineScheduler } from "./services/notifications/scheduler";
 import { initializeSchedulers } from "./utils/schedulerUtils";
 import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
@@ -228,6 +229,10 @@ async function initializeSchedulersAsync(): Promise<void> {
       {
         name: "Assignment Reminder (Jerry)",
         initFunction: initAssignmentReminderJerryScheduler
+      },
+      {
+        name: "Jerry's Path (weekly agent pass)",
+        initFunction: initAgentPathScheduler
       }
     ];
 

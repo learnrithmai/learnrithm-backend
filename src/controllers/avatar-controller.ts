@@ -31,6 +31,7 @@ import {
 } from "@/services/course/adaptive/learnerContextService";
 import { isValidObjectId } from "@/utils/userUtils";
 import logger from "@/utils/chalkLogger";
+import openAIService from "@/services/openai/openaiService";
 
 const MAX_RESERVE = 10; // minutes per session
 
@@ -198,4 +199,80 @@ export const settleTutorSessionHandler = async (req: Request, res: Response): Pr
     await grantCredits({ userId: user.id, amount: refund, type: "ADJUST", reason: `refund:${sessionId}` });
   }
   res.json({ success: true, minutesUsed, refunded: refund });
+
+  // Fire-and-forget: ~50-word session summary persisted for the Jerry's Path
+  // dossier (plan §4 — "taught X, still weak on Y" comes from these rows).
+  // MUST never block or fail the settle response: fully try/catch-swallowed,
+  // floating promise, best-effort AI with a deterministic fallback text.
+  // courseId/lessonId are not recoverable here — the mint handler holds them
+  // but the settle path only sees the credit ledger (reservation lookup), so
+  // we persist what exists (sessionId + userId) until mint persists its own.
+  void persistTutorSessionSummary({
+    sessionId,
+    userId: user.id,
+    reserved,
+    minutesUsed,
+    refunded: refund,
+    startedAt: reservation.createdAt,
+  }).catch(() => { /* unreachable — persistTutorSessionSummary never throws */ });
 };
+
+interface SessionSummaryContext {
+  sessionId: string;
+  userId: string;
+  reserved: number;
+  minutesUsed: number;
+  refunded: number;
+  startedAt: Date;
+}
+
+async function persistTutorSessionSummary(ctx: SessionSummaryContext): Promise<void> {
+  try {
+    let summary = "";
+    try {
+      const result = await openAIService.chatCompletion(
+        [
+          {
+            role: "system",
+            content:
+              "You are writing a short teacher's log entry for one avatar-tutor session with a 12-16 year old student. " +
+              "Write a factual, plain-English record of about 50 words: what kind of session it was, how long it ran, and what the tutor should pick up next time. " +
+              "Simple words, no jargon, no emojis, no student name. Return ONLY the log text.",
+          },
+          {
+            role: "user",
+            content:
+              `Session record:\n` +
+              `- date: ${ctx.startedAt.toISOString().slice(0, 10)}\n` +
+              `- billed duration: ${ctx.minutesUsed} minute(s) (of ${ctx.reserved} reserved)\n` +
+              `- unused minutes refunded: ${ctx.refunded}\n\n` +
+              (ctx.minutesUsed <= 1
+                ? "This was a very short session (likely a quick connect-and-drop). Reflect that honestly."
+                : "Write the ~50-word session log."),
+          },
+        ],
+        { maxTokens: 140, temperature: 0.4, timeoutMs: 15000 }
+      );
+      summary = result.content.trim();
+    } catch {
+      summary = ""; // AI unavailable — deterministic fallback below keeps the dossier fed
+    }
+    if (!summary) {
+      summary =
+        `Avatar tutor session on ${ctx.startedAt.toISOString().slice(0, 10)}: ` +
+        `${ctx.minutesUsed} minute(s) of a ${ctx.reserved}-minute reservation` +
+        (ctx.refunded > 0 ? `; ${ctx.refunded} unused minute(s) refunded.` : ".");
+    }
+    await prisma.tutorSessionSummary.upsert({
+      where: { sessionId: ctx.sessionId },
+      update: { summary },
+      create: { sessionId: ctx.sessionId, userId: ctx.userId, summary },
+    });
+  } catch (err) {
+    // Swallow everything — a missing session summary must never surface anywhere.
+    logger.warn(
+      "avatar",
+      `session summary skipped for ${ctx.sessionId}: ${err instanceof Error ? err.message : err}`
+    );
+  }
+}
