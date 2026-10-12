@@ -238,12 +238,16 @@ export async function registerLessonConcepts(args: {
   topic: string;
   concepts: string[];
 }): Promise<string[]> {
-  const ids: string[] = [];
-  for (const concept of args.concepts) {
-    try {
-      const row = await resolveOrCreateConcept({ subject: args.subject, topic: args.topic, title: concept, source: 'course' });
-      if (row?.id) ids.push(row.id);
-    } catch { /* swallow: concept registration is best-effort */ }
-  }
-  return ids;
+  // BUG-004 latency fix: this used to await each concept row sequentially
+  // before the first lesson call could fire — up to ~30 serial Mongo round
+  // trips sitting on the generation critical path. Registration is
+  // best-effort, so run all lookups concurrently and keep only the hits.
+  const rows = await Promise.all(
+    args.concepts.map((concept) =>
+      resolveOrCreateConcept({ subject: args.subject, topic: args.topic, title: concept, source: 'course' })
+        .then((row) => row?.id ?? null)
+        .catch(() => null),
+    ),
+  );
+  return rows.filter((id): id is string => !!id);
 }

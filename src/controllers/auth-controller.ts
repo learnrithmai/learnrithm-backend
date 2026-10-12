@@ -747,7 +747,13 @@ export const logout = asyncWrapper(
 export const refreshTokens = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     log.info("Refreshing token: creating new access token if expired...");
-    const { jwt: refreshToken } = req.cookies;
+    // Mobile clients have no cookie jar — accept the refresh token from the
+    // body too (same pattern as logout above). Without this, EVERY mobile
+    // refresh 401s ("Refresh token not found"), which the client used to
+    // treat as a definitive logout → BUG-007's random logouts.
+    const { jwt: refreshTokenFromCookie } = req.cookies;
+    const { refreshToken: refreshTokenFromBody } = req.body ?? {};
+    const refreshToken = refreshTokenFromCookie || refreshTokenFromBody;
     if (!refreshToken) {
       res.status(401).json({ error: "Refresh token not found" });
       return;

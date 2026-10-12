@@ -324,14 +324,32 @@ export const generateQuiz = async (
 
   const startTime = Date.now();
 
-  const result = await openaiService.generateQuiz({
-    topic,
-    difficulty,
-    numberOfQuestions: numQuestions,
-    educationLevel,
-    language,
-    subtopics,
-  });
+  // BUG-018 hardening: when every quiz batch AND the sequential fallback fail
+  // (upstream 5xx, timeouts), this used to throw raw — the generic error
+  // handler returned an opaque 500 and the app showed an unspecified failure.
+  // Return a typed, retryable 502 instead so the client can surface "AI is
+  // busy, try again" and actually retry.
+  let result;
+  try {
+    result = await openaiService.generateQuiz({
+      topic,
+      difficulty,
+      numberOfQuestions: numQuestions,
+      educationLevel,
+      language,
+      subtopics,
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    logger.error("Quiz generation failed after all retries:", detail);
+    res.status(502).json({
+      error: "AI service temporarily unavailable",
+      retryable: true,
+      message: "The AI service is busy right now. Please try again in a few seconds.",
+      detail,
+    });
+    return;
+  }
 
   // Increment quiz question count (atomic operation)
   try {
