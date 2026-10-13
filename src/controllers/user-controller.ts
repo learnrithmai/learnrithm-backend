@@ -6,7 +6,6 @@ import { profile } from "@/validations/userSchema";
 import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
 import { compare } from "bcryptjs";
 import { sendEmail } from "@/utils/emailUtils";
-import r2Storage from "@/services/avatar/r2Storage";
 
 /**
  * Get a single user by ID.
@@ -531,21 +530,10 @@ export const uploadProfileImage = asyncWrapper(
         return;
       }
 
-      // Store in Cloudflare R2 (URL in Mongo) when configured; fall back to
-      // the legacy base64 data-URL only when the R2 env is not set up.
-      let imageValue: string;
-      if (r2Storage) {
-        imageValue = await r2Storage.putAvatar({
-          userId: user.id,
-          buffer: req.file.buffer,
-          mimetype: req.file.mimetype,
-          name: user.name,
-          email: user.email,
-          country: (user as { country?: string | null }).country,
-        });
-      } else {
-        imageValue = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
-      }
+      // TEMP REVERT (container boot crash under investigation): base64 path
+      // restored. The R2 storage service lives on branch history (9d118bf)
+      // and returns once the container boot crash is diagnosed.
+      const imageValue = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
 
       // Update user with new profile image
       const updatedUser = await prisma.user.update({
