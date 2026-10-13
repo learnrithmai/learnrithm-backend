@@ -70,7 +70,16 @@ export async function runJerryReminders(): Promise<{ reminded: number; skipped: 
             : daysUntilDue === 1
               ? `⏰ Your ${topic} assignment is due tomorrow!`
               : `📚 Your ${topic} assignment is due in ${daysUntilDue} days.`;
-        await sendToDevices(tokens, 'Professor Jerry', pushBody, { destination: `assignments/${a.id}` })
+        // Payload carries BOTH the bare-path destination (the routing contract
+        // — the client's tap handler re-prefixes the scheme) AND the typed
+        // id (`type` + `assignmentId`) so the tap still lands on the assignment
+        // if the destination field is ever dropped by a client build
+        // (BUG-024: the "solve your task" tap used to dead-end on /dashboard).
+        await sendToDevices(tokens, 'Professor Jerry', pushBody, {
+          destination: `assignments/${a.id}`,
+          type: 'assignment',
+          assignmentId: a.id,
+        })
           .catch(() => { /* push failure never blocks the reminder */ });
       }
 
