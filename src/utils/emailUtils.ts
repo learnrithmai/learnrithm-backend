@@ -448,6 +448,7 @@ export const createEmailTemplate = (content: string) => {
           ${content}
         </div>
         <div class="footer">
+          <p style="margin: 0 0 8px;">Need help or have questions? <a href="https://meetings.learnrithm.com/customers" style="color: #4f46e5; font-weight: 600;">Talk to a member of our team</a> — we're happy to help.</p>
           <p>  ${new Date().getFullYear()} Learnrithm AI. All rights reserved.</p>
         </div>
       </div>

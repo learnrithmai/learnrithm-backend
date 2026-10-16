@@ -7,6 +7,7 @@
 import openAIService from '@/services/openai/openaiService';
 import { ADAPTIVE_CONFIG as C } from '@/services/mastery/adaptiveConfig';
 import { parseGeneratedAssignment } from '@/services/mastery/adaptiveValidator';
+import { findArithmeticErrors } from '@/services/mastery/adaptiveMathCheck';
 import type { AdaptivePlan, GeneratedAdaptiveAssignment } from '@/services/mastery/adaptiveTypes';
 
 function buildPrompt(plan: AdaptivePlan, count: number): { system: string; user: string } {
@@ -29,7 +30,7 @@ Generate a JSON object EXACTLY like:
   "learningObjective": string,
   "estimatedMinutes": number (5-30),
   "questions": exactly ${count} items, each:
-    { "type": "mcq"|"true_false"|"numeric"|"short_answer", "prompt": string, "options": string[] (for mcq only), "correctAnswer": string, "acceptableAnswers": string[] (optional, for numeric/short_answer), "points": number, "difficulty": "foundation"|"standard"|"intermediate"|"advanced"|"challenge", "explanation": string }
+    { "type": "mcq"|"true_false"|"numeric"|"short_answer", "prompt": string, "options": string[] (for mcq only), "correctAnswer": string, "acceptableAnswers": string[] (optional, for numeric/short_answer), "points": number, "difficulty": "foundation"|"standard"|"intermediate"|"advanced"|"challenge", "explanation": string (ONE sentence, under 25 words) }
 }
 Return ONLY the JSON object — no prose.`;
   return { system, user };
@@ -54,7 +55,18 @@ export async function generateAssignment(plan: AdaptivePlan): Promise<GeneratedA
         }
       );
       const raw = JSON.parse(result.content);
-      return parseGeneratedAssignment(raw); // throws ZodError on bad shape → retry
+      const assignment = parseGeneratedAssignment(raw); // throws ZodError on bad shape → retry
+      // Deterministic math check: GLM probe (2026-10-16) shipped schema-valid
+      // assignments with WRONG arithmetic ("1/3 + 2/9 = 3/6") in ~10% of
+      // questions. A wrong answer fails this attempt → existing retry loop.
+      const bad = findArithmeticErrors(assignment);
+      if (bad.length) {
+        throw new Error(
+          `Arithmetic check failed on ${bad.length} question(s): ` +
+            bad.map((b) => `"${b.prompt.slice(0, 50)}" → ${b.answer}, expected ${b.expected}`).join('; '),
+        );
+      }
+      return assignment;
     } catch (err) {
       lastErr = err;
     }
