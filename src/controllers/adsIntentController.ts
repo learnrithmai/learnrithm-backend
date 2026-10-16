@@ -46,7 +46,8 @@ export const AdIntentHandler = asyncWrapper(
           { role: "user", content: prompt },
         ],
         {
-          model: "gpt-4o-mini",
+          // inherit openaiService default model (OPENAI_MODEL) — a hardcoded
+          // model bypasses the provider switch and calls OpenAI directly.
           // Warm (NOT 0) on purpose — the whole point is the model phrasing
           // the message differently on every call.
           temperature: 0.8,

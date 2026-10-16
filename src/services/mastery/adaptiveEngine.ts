@@ -7,6 +7,7 @@
 import prisma from '@/config/db/prisma';
 import { selectPlan } from '@/services/mastery/adaptivePlanner';
 import { generateAssignment } from '@/services/mastery/adaptiveGenerator';
+import openAIService from '@/services/openai/openaiService';
 import { ADAPTIVE_CONFIG as C } from '@/services/mastery/adaptiveConfig';
 import { localDayString } from '@/utils/streakEngine';
 import { sendJerryNewAssignmentEmail } from '@/services/mastery/professorJerryComms';
@@ -53,7 +54,7 @@ export async function generateAdaptiveAssignment(userId: string): Promise<Adapti
       maxWords: 0,
       dueDate,
       status: 'assigned',
-      generatedUsing: 'gpt-4o-mini',
+      generatedUsing: openAIService.getModel(), // actual model, not a hardcoded label
       createdAt: new Date(),
       emailSentAt: new Date(),
       assignmentType: plan.assignmentType,

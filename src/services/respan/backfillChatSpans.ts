@@ -67,7 +67,7 @@ const writeState = (state: Record<string, string>) => {
  * the assistant reply that follows.
  */
 async function* iterateSpans(source: "legacy" | "v2", resumeId?: string) {
-  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+  const model = process.env.OPENAI_MODEL || "gpt-5-nano";
   const table = source === "legacy" ? (prisma as any).messages : (prisma as any).message;
   const convTable =
     source === "legacy" ? (prisma as any).conversations : (prisma as any).conversation;

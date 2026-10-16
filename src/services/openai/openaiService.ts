@@ -283,6 +283,25 @@ class OpenAIService {
             max_completion_tokens: safeMaxTokens,
           };
 
+          // Reasoning tokens are billed as output tokens on gpt-5 models —
+          // keep them minimal unless OPENAI_REASONING_EFFORT says otherwise.
+          // Other model families reject the parameter, so gate it.
+          if (/gpt-5/.test(model)) {
+            (params as { reasoning_effort?: string }).reasoning_effort =
+              openaiConfig.reasoningEffort;
+          }
+
+          // Zhipu GLM models: thinking is ON by default and burned 1.3K of
+          // 1.8K tokens per call at 171s latency in the 2026-10-16 probe.
+          // Disabled by default (env OPENAI_GLM_THINKING=enabled to flip):
+          // same answers, 2.5x faster, 3.4x cheaper. GLM rejects
+          // reasoning_effort, so this mirrors the gpt-5 gate in reverse.
+          if (/^glm-/.test(model)) {
+            (params as { thinking?: { type: string } }).thinking = {
+              type: openaiConfig.glmThinking,
+            };
+          }
+
           if (responseFormat === "json") {
             params.response_format = { type: "json_object" };
           }
@@ -391,6 +410,15 @@ class OpenAIService {
         max_completion_tokens: safeMaxTokens,
         stream: true,
       };
+
+      // Same gpt-5 reasoning gate as chatCompletion (streaming path).
+      if (/gpt-5/.test(model)) {
+        streamParams.reasoning_effort = openaiConfig.reasoningEffort;
+      }
+      // Same GLM thinking gate as chatCompletion (streaming path).
+      if (/^glm-/.test(model)) {
+        streamParams.thinking = { type: openaiConfig.glmThinking };
+      }
 
       const openai = await this.getOpenAI();
       const stream = await openai.chat.completions.create(streamParams);
@@ -676,9 +704,9 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
   /**
    * Generate a single quiz batch with built-in retry defense.
    *
-   * - First attempt: default model (gpt-5-nano) with generous 6000-token budget.
+   * - First attempt: default model (OPENAI_MODEL) with generous 6000-token budget.
    * - On failure (e.g. truncation): retries once with doubled maxTokens (12000)
-   *   AND fallback model gpt-4o-mini, which is more resilient to truncation.
+   *   on the same default model — never a hardcoded other-provider model.
    *
    * @returns the raw JSON content string from the LLM.
    * @throws if both the primary attempt and the retry fail.
@@ -711,15 +739,15 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       logger.info(`${batchLabel}: Success (${result.content.length} chars)`);
       return result.content;
     } catch (primaryError) {
-      // Single retry: doubled token budget + fallback model
-      logger.warn(`${batchLabel}: Primary attempt failed, retrying with fallback model gpt-4o-mini (maxTokens 12000)`, {
+      // Single retry: doubled token budget, same default model — a hardcoded
+      // cross-provider fallback would call a provider whose env may not exist.
+      logger.warn(`${batchLabel}: Primary attempt failed, retrying with doubled budget (maxTokens 12000)`, {
         error: primaryError instanceof Error ? primaryError.message : String(primaryError),
       });
 
       const retryResult = await this.chatCompletion(messages, {
-        model: "gpt-4o-mini",
         maxTokens: 12000, // doubled budget on retry
-        timeoutMs: 45000, // longer timeout for fallback model
+        timeoutMs: 45000, // longer timeout on retry
         responseFormat: "json",
       });
 
@@ -727,7 +755,7 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
         throw new Error(`Empty response on retry for ${batchLabel}`);
       }
 
-      logger.info(`${batchLabel}: Retry success via fallback model (${retryResult.content.length} chars)`);
+      logger.info(`${batchLabel}: Retry success via doubled budget (${retryResult.content.length} chars)`);
       return retryResult.content;
     }
   }

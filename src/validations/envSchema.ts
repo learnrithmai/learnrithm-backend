@@ -29,6 +29,8 @@ export const envSchema = z.object({
   // OpenAI configuration
   OPENAI_API_KEY: z.string().default("sk-test-key"), // Temporarily made optional with default
   OPENAI_MODEL: z.string().optional(),
+  OPENAI_REASONING_EFFORT: z.enum(["minimal", "low", "medium", "high"]).optional(), // gpt-5 reasoning depth (billed as output tokens); default "minimal"
+  OPENAI_GLM_THINKING: z.enum(["disabled", "enabled"]).optional(), // Zhipu GLM thinking mode (default "disabled": 3x cheaper, 2.5x faster; enabled = better multi-step derivations)
   EMAIL_WEBHOOK_KEY: z.string().optional(), // ZeptoMail webhook Authentication Key (producer-signature HMAC)
   OPENAI_BASE_URL: z.string().optional(), // Optional custom OpenAI base URL
   RESPAN_API_KEY: z.string().optional(), // Respan LLM tracing key (logging-only; NOT the gateway)
