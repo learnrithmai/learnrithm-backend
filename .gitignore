@@ -54,3 +54,13 @@ eslint.config.js
 
 # Respan backfill resume state (local)
 .respan-backfill-state.json
+
+# Local dev/scratch scripts (one previously leaked an API key via git add -A)
+/assignment-status.ts
+/e2e-jack-*.ts
+/fire-wednesday-tmp.ts
+/graded-list.ts
+/jack-arc.ts
+/nelly-report.ts
+/suppression-check.ts
+/.probe-*.ts
