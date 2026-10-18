@@ -18,18 +18,112 @@ const upload = multer({
   fileFilter: (_req, file, cb) => {
     const isDocument = ALLOWED_DOCUMENT_TYPES.includes(file.mimetype);
     const isImage = ALLOWED_IMAGE_TYPES.includes(file.mimetype);
-    
+
     if (isDocument || isImage) {
       cb(null, true);
     } else {
+      // Typed so the handler below can return a distinct error code instead
+      // of a bare message (invalid-format bucket of the error taxonomy).
       cb(
-        new Error(
-          "Unsupported file type. Please upload PDF, DOCX, TXT, or image files only."
+        Object.assign(
+          new Error(
+            "Unsupported file type. Please upload PDF, DOCX, TXT, or image files only."
+          ),
+          { code: "UNSUPPORTED_TYPE" }
         )
       );
     }
   },
 }).single("document");
+
+/**
+ * Minimum amount of visible content required to consider an extraction
+ * "usable". Guards against whitespace-only or control-character extraction
+ * results slipping past the empty check and reaching quiz generation.
+ * Script-agnostic: counts any non-whitespace, non-control character so
+ * non-Latin documents (Arabic, Devanagari, …) are never falsely rejected.
+ */
+const MIN_USABLE_TEXT_CHARS = 20;
+
+const countUsableChars = (text: string): number =>
+  text.replace(/\s|[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202F]/g, "")
+    .length;
+
+/**
+ * Map a text-extraction failure to a distinct, intelligible 4xx response.
+ * 5xx is reserved for genuine unexpected server failures (outer catch).
+ */
+const extractionErrorResponse = (
+  res: Response,
+  extractionError: unknown,
+  mimetype: string
+): void => {
+  // Never log raw document text — extraction errors carry parser metadata only.
+  console.error("[upload] Document extraction failed:", extractionError);
+  const errorMessage =
+    extractionError instanceof Error
+      ? extractionError.message
+      : "Failed to extract text from document";
+
+  if (
+    errorMessage.includes("password-protected") ||
+    errorMessage.includes("password") ||
+    errorMessage.includes("encrypted")
+  ) {
+    res.status(400).json({
+      success: false,
+      message:
+        "This PDF is password-protected. Please remove the password or upload an unlocked copy.",
+      error: "PASSWORD_PROTECTED",
+    });
+    return;
+  }
+
+  if (
+    errorMessage.includes("corrupted") ||
+    errorMessage.includes("corrupt") ||
+    errorMessage.includes("invalid") ||
+    errorMessage.includes("Failed to extract text from DOCX") ||
+    errorMessage.includes("Failed to extract text from PDF")
+  ) {
+    res.status(400).json({
+      success: false,
+      message:
+        "This file appears to be malformed or corrupted and could not be read. Please try re-saving or exporting it again.",
+      error: "CORRUPT_DOCUMENT",
+    });
+    return;
+  }
+
+  if (
+    errorMessage.includes("No readable content") ||
+    errorMessage.includes("image-based") ||
+    errorMessage.includes("scanned")
+  ) {
+    res.status(400).json({
+      success: false,
+      message:
+        "This document appears to have no extractable text. It may be an image-based PDF, scanned document, or corrupted file. Please try a different document with text content.",
+      error: "NO_TEXT_CONTENT",
+    });
+    return;
+  }
+
+  if (errorMessage.includes("Unsupported file type")) {
+    res.status(400).json({
+      success: false,
+      message: `File type not supported: ${mimetype}. Please upload PDF, DOCX, or TXT files.`,
+      error: "UNSUPPORTED_TYPE",
+    });
+    return;
+  }
+
+  res.status(400).json({
+    success: false,
+    message: `Document processing failed: ${errorMessage}`,
+    error: "PROCESSING_FAILED",
+  });
+};
 
 /**
  * POST /api/v2/upload/extract
@@ -54,10 +148,11 @@ export const uploadAndExtract = (req: Request, res: Response): void => {
           return;
         }
         if (err.code === "LIMIT_UNEXPECTED_FILE") {
-          console.error('[upload] Unexpected file field');
+          // err.field names the offending multipart field (metadata only).
+          console.error('[upload] Unexpected file field:', err.field);
           res.status(400).json({
             success: false,
-            message: "Unexpected file field. Please use 'document' as the field name.",
+            message: `Unexpected file field '${err.field ?? "unknown"}'. Please send the file as 'document'.`,
             error: "UNEXPECTED_FILE_FIELD"
           });
           return;
@@ -67,7 +162,17 @@ export const uploadAndExtract = (req: Request, res: Response): void => {
         return;
       }
 
-      console.error('[upload] General upload error:', err);
+      // Non-multer errors (e.g. the typed fileFilter rejection above).
+      const typedCode = (err as { code?: string })?.code;
+      console.error('[upload] General upload error:', typedCode ?? "", (err as Error)?.message);
+      if (typedCode === "UNSUPPORTED_TYPE") {
+        res.status(400).json({
+          success: false,
+          message: (err as Error).message,
+          error: "UNSUPPORTED_TYPE"
+        });
+        return;
+      }
       res.status(400).json({ success: false, message: (err as Error).message });
       return;
     }
@@ -116,6 +221,23 @@ export const uploadAndExtract = (req: Request, res: Response): void => {
             req.file.size
           );
 
+          // Validate the extraction actually produced usable text before the
+          // caller builds a quiz from it — never generate a quiz from nothing.
+          const usableChars = countUsableChars(result.content);
+          if (usableChars < MIN_USABLE_TEXT_CHARS) {
+            console.log('[upload] Extraction has no usable text:', {
+              fileName: result.fileName,
+              usableChars
+            });
+            res.status(400).json({
+              success: false,
+              message:
+                "We couldn't find enough readable text in this document to build a quiz from. It may be scanned, image-based, or contain only images/diagrams. Please try a document with selectable text.",
+              error: "NO_TEXT_CONTENT"
+            });
+            return;
+          }
+
           console.log('[upload] Document extraction successful:', {
             fileName: result.fileName,
             textLength: result.textLength,
@@ -133,39 +255,7 @@ export const uploadAndExtract = (req: Request, res: Response): void => {
             truncated: result.truncated,
           });
         } catch (extractionError) {
-          console.error("[upload] Document extraction failed:", extractionError);
-          // Provide more specific error messages for common PDF issues
-          const errorMessage = extractionError instanceof Error ? extractionError.message : "Failed to extract text from document";
-
-          if (errorMessage.includes("No readable content")) {
-            console.log('[upload] No readable content error');
-            res.status(400).json({
-              success: false,
-              message: "This document appears to have no extractable text. It may be an image-based PDF, scanned document, or corrupted file. Please try a different document with text content.",
-              error: "NO_TEXT_CONTENT"
-            });
-          } else if (errorMessage.includes("Unsupported file type")) {
-            console.log('[upload] Unsupported file type error');
-            res.status(400).json({
-              success: false,
-              message: `File type not supported: ${req.file.mimetype}. Please upload PDF, DOCX, or TXT files.`,
-              error: "UNSUPPORTED_TYPE"
-            });
-          } else if (errorMessage.includes("Failed to extract text from PDF")) {
-            console.log('[upload] PDF extraction failed');
-            res.status(400).json({
-              success: false,
-              message: "Unable to extract text from this PDF. It may be password-protected, corrupted, or using an unsupported PDF format. Please try a different PDF file.",
-              error: "PDF_EXTRACTION_FAILED"
-            });
-          } else {
-            console.log('[upload] Generic processing failed');
-            res.status(400).json({
-              success: false,
-              message: `Document processing failed: ${errorMessage}`,
-              error: "PROCESSING_FAILED"
-            });
-          }
+          extractionErrorResponse(res, extractionError, req.file.mimetype);
         }
       }
     } catch (error) {

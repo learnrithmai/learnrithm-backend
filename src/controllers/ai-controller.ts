@@ -297,9 +297,15 @@ export const generateQuiz = async (
     topic,
     difficulty,
     numberOfQuestions,
+    // The quiz client sends "questionCount"; both names are accepted.
+    questionCount,
     educationLevel,
     language,
     subtopics,
+    // Optional extracted document text (from /quiz/upload-document). When
+    // present, questions are grounded in the document instead of just the
+    // topic string (which is the uploaded file's name for document quizzes).
+    documentContent,
   } = req.body;
 
   if (!topic || typeof topic !== "string") {
@@ -308,7 +314,7 @@ export const generateQuiz = async (
   }
 
   const userId = getUserId(req);
-  const numQuestions = numberOfQuestions || 10;
+  const numQuestions = numberOfQuestions || questionCount || 10;
 
   // Check if user can generate quiz questions (server-side enforcement)
   const quizCheck = await canGenerateQuizQuestions(userId, numQuestions);
@@ -338,6 +344,10 @@ export const generateQuiz = async (
       educationLevel,
       language,
       subtopics,
+      documentContent:
+        typeof documentContent === "string" && documentContent.trim()
+          ? documentContent
+          : undefined,
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
