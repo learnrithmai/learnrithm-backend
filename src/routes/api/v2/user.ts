@@ -69,8 +69,11 @@ router.post(
 // Update user infos
 router.post("/update-info", validate(updateInfoSchema), updateUserInfo);
 
-// Update user language
-router.post("/update-language", validate(updateLanguageSchema), UpdateUserLanguage);
+// Update user language — AUTH + self-scoped: the endpoint previously had no
+// auth middleware and trusted the body id, so anyone with a user id could set
+// anyone's language. Clients still SEND {id, language} (expo sync) — the id
+// is now ignored in favor of the authenticated user.
+router.post("/update-language", frontendSessionAuth, validate(updateLanguageSchema), UpdateUserLanguage);
 
 // Delete date user infos (with confirmation to prevent accidental deletion)
 router.post("/delete-user/:email", frontendSessionAuth, deleteAccountRateLimiter, validate(deleteUserSchema), DeleteUserInfo);
