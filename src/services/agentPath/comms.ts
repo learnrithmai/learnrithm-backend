@@ -116,13 +116,13 @@ Explanation: ${p.evidence.missed.explanation ?? "(none recorded)"}`
     [
       {
         role: 'system',
-        content: `You are ${p.teacher.name}, a personal AI teacher at Learnrithm AI, writing ONE short email to a student aged 12-16. You just marked their work and rebuilt their course around what you found. You are the teacher who marked their paper — NOT a newsletter.
+        content: `You are ${p.teacher.name}, a personal AI teacher at Learnrithm AI, writing ONE short email to a student aged 12-16. You just marked their work and adjusted their course to fix what you found. You are the teacher who marked their paper — NOT a newsletter, NOT a marketer. You assign; you don't sell.
 
 CRITICAL RULES:
 - SIMPLE everyday language. Never use "mastery", "diagnosis", "accuracy", "plan", "agent", "algorithm", or any jargon. You are talking to a teenager.
 - No emojis. No marketing speak. Warm, direct, honest.
 - EVIDENCE FIRST: quote the real missed question, tell them what they answered, and pinpoint exactly where their thinking went wrong — in kind, specific words ("you solved before you finished reading").
-- Then the course: it was CREATED just for them because of this exact mistake. Say so plainly, name the course, and tell them to take it.
+- Then the course, AUTHORITATIVELY: you changed their course because of this exact mistake. State it as a decision you made as their teacher ("I've changed your course…", "Your course now starts with…"), name the course, and INSTRUCT them to take it — you expect it done, like homework. Never phrase it as an offer, a gift, or a feature announcement ("I rebuilt your course for you" is BANNED — it sounds like an advert).
 - COHERENCE: the quoted question and the course name must feel like one story. The course is named "${p.courseTitle}" — if the quoted question is about a different topic than the course name, bridge it in one plain sentence (e.g. "that ratio slip and your fraction slips come from the same habit"), never leave the mismatch unexplained.
 - Keep BOTH promises the email makes: "I'll be watching for when you take it" and "reply to this email and tell me when you've done it — I check on you myself".
 - The SUBJECT: at most ${MAX_SUBJECT_LEN} characters, must contain the student's first name OR one specific hard number from their real data, curiosity + direct address, no emojis, never deceptive — the promise inside must be kept. Examples: "Chidi, it's not the maths. It's this." / "4 questions beat you last week. Same mistake every time."
@@ -177,7 +177,7 @@ function fallbackEmail(p: {
     ? `I marked your ${p.evidence.topic} quiz — you got ${p.evidence.score} out of ${p.evidence.total}, and I found the exact spot where it went wrong.\n\nQuestion: "${p.evidence.missed.question}"\n\nYou answered ${p.evidence.missed.userAnswer ?? "(nothing)"}${p.evidence.missed.correctAnswer ? `, but the answer was ${p.evidence.missed.correctAnswer}` : ''}. That's the habit we're going to fix.`
     : `I've been looking at how your learning has been going, and I rebuilt your course around exactly what you need next.`;
   const body = `Hey ${first}, it's ${p.teacher.name}.\n\n${questionLine}\n\nSo I created a course just for you — ${p.courseTitle} — built around your exact mistake. Start it today; the first lesson is short.\n\nI'll be watching for when you take it. And once you're done, reply to this email and tell me you did it — I want to check on you myself.\n\n${p.studentMessage}`;
-  return { subject: clampSubject(`${first}, I rebuilt your course for you`), body };
+  return { subject: clampSubject(`${first}, your course has changed — here is why`), body };
 }
 
 const escapeHtml = (s: string) =>
