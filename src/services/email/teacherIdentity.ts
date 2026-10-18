@@ -37,7 +37,7 @@ export interface TeacherIdentity {
 
 export const TEACHER_POOL: readonly TeacherIdentity[] = FIRST_NAMES.map((name) => {
   const email = `${name.toLowerCase()}@${TEACHER_MAIL_DOMAIN}`;
-  return { name, email, from: `${name} from Learnrithm AI <${email}>`, replyTo: TEACHER_REPLY_TO };
+  return { name, email, from: `Professor ${name} from Learnrithm AI <${email}>`, replyTo: TEACHER_REPLY_TO };
 });
 
 /** FNV-1a — deterministic, well-distributed, no deps. Same key → same teacher. */

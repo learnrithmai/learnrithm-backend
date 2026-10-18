@@ -182,7 +182,7 @@ describe('deliverBrief — email', () => {
     const out = await deliverBrief('u1', OUTCOME());
     expect(out.email).toBe(true);
     const mail = mSendEmail.mock.calls[0][0];
-    expect(mail.subject).toBe('Chidi, your course has changed — here is why');
+    expect(mail.subject).toBe('Chidi, I created a course for you');
     expect(mail.subject.length).toBeLessThanOrEqual(60);
     // fallback body still quotes the real evidence
     expect(mail.html).toContain('A mango costs 60 naira');

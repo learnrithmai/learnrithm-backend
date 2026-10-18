@@ -96,7 +96,7 @@ interface AiEmail {
   body: string;
 }
 
-async function generateEmailContent(p: {
+export async function generateEmailContent(p: {
   teacher: TeacherIdentity;
   subject?: string;
   studentName: string;
@@ -123,11 +123,12 @@ CRITICAL RULES:
 - SIMPLE everyday language. Never use "mastery", "diagnosis", "accuracy", "plan", "agent", "algorithm", or any jargon. You are talking to a teenager.
 - No emojis. No marketing speak. Warm, direct, honest.
 - EVIDENCE FIRST: quote the real missed question, tell them what they answered, and pinpoint exactly where their thinking went wrong — in kind, specific words ("you solved before you finished reading").
-- Then the course, AUTHORITATIVELY: you changed their course because of this exact mistake. State it as a decision you made as their teacher ("I've changed your course…", "Your course now starts with…"), name the course, and INSTRUCT them to take it — you expect it done, like homework. Never phrase it as an offer, a gift, or a feature announcement ("I rebuilt your course for you" is BANNED — it sounds like an advert).
-- COHERENCE: the quoted question and the course name must feel like one story. The course is named "${p.courseTitle}" — if the quoted question is about a different topic than the course name, bridge it in one plain sentence (e.g. "that ratio slip and your fraction slips come from the same habit"), never leave the mismatch unexplained.
+- Then the course, AUTHORITATIVELY: tell them you CREATED a course that teaches exactly what they missed. Name it. Then state the OUTCOME — "after you finish this course, you'll be able to <capability>" — grounded in the course name and their mistake (e.g. a course on "Introduction to Programming" → "you'll be able to write and read simple programs on your own"). Then INSTRUCT them to take it today — you expect it done, like homework. Never "I changed/rebuilt your course" (sounds like an advert); the course is NEW, and it TEACHES.
+- COHERENCE: the quoted question and the course must feel like one story. The course is named "${p.courseTitle}" — if the quoted question is about a different topic than the course name, bridge it in one plain sentence (e.g. "that ratio slip and your fraction slips come from the same habit"), never leave the mismatch unexplained.
+- OUTCOME RULE: somewhere after naming the course, include one sentence in this shape — "after you finish this course, you'll be able to <capability>" — where <capability> is the concrete skill the course title promises (e.g. "read and write simple programs on your own").
 - Keep BOTH promises the email makes: "I'll be watching for when you take it" and "reply to this email and tell me when you've done it — I check on you myself".
 - The SUBJECT: at most ${MAX_SUBJECT_LEN} characters, must contain the student's first name OR one specific hard number from their real data, curiosity + direct address, no emojis, never deceptive — the promise inside must be kept. Examples: "Chidi, it's not the maths. It's this." / "4 questions beat you last week. Same mistake every time."
-- BODY: 120-180 words, plain text, paragraphs separated by a blank line. First line starts "Hey <their first name>, it's ${p.teacher.name}${p.subject ? `, the ${p.subject} teacher` : ``} at Learnrithm AI." — use the student's actual first name. No sign-off, no "From" line — the signature is added by the system.
+- BODY: 120-180 words, plain text, paragraphs separated by a blank line. First line starts "Hey <their first name>, it's Professor ${p.teacher.name}${p.subject ? `, the ${p.subject} teacher` : ``} at Learnrithm AI." — use the student's actual first name. No sign-off, no "From" line — the signature is added by the system.
 - If a detail is missing, write around it. NEVER fabricate a quiz question, answer, or score that isn't in the data given to you.
 
 Return STRICT JSON only: {"subject": "...", "body": "..."}`,
@@ -166,7 +167,7 @@ function clampSubject(subject: string): string {
 }
 
 /** Deterministic fallback that keeps §12's rules even when the AI fails. */
-function fallbackEmail(p: {
+export function fallbackEmail(p: {
   teacher: TeacherIdentity;
   subject?: string;
   studentName: string;
@@ -174,19 +175,20 @@ function fallbackEmail(p: {
   courseTitle: string;
   studentMessage: string;
 }): AiEmail {
-  const first = p.studentName.split(' ')[0] || 'there';
+  const rawFirst = p.studentName.split(' ')[0] || 'there';
+  const first = rawFirst.charAt(0).toUpperCase() + rawFirst.slice(1);
   const questionLine = p.evidence
     ? `I marked your ${p.evidence.topic} quiz — you got ${p.evidence.score} out of ${p.evidence.total}, and I found the exact spot where it went wrong.\n\nQuestion: "${p.evidence.missed.question}"\n\nYou answered ${p.evidence.missed.userAnswer ?? "(nothing)"}${p.evidence.missed.correctAnswer ? `, but the answer was ${p.evidence.missed.correctAnswer}` : ''}. That's the habit we're going to fix.`
     : `I've been looking at how your learning has been going, and I rebuilt your course around exactly what you need next.`;
   const role = p.subject ? `, the ${p.subject} teacher` : '';
-  const body = `Hey ${first}, it's Professor ${p.teacher.name}${role} at Learnrithm AI.\n\n${questionLine}\n\nSo I created a course just for you — ${p.courseTitle} — built around your exact mistake. Start it today; the first lesson is short.\n\nI'll be watching for when you take it. And once you're done, reply to this email and tell me you did it — I want to check on you myself.\n\n${p.studentMessage}`;
-  return { subject: clampSubject(`${first}, your ${p.subject || ''} course has changed — here is why`.replace('your  course', 'your course')), body };
+  const body = `Hey ${first}, it's Professor ${p.teacher.name}${role} at Learnrithm AI.\n\n${questionLine}\n\nSo I created a course that teaches you exactly this — ${p.courseTitle}. It starts from the basics and builds up step by step, and after you finish it, you'll be able to handle these questions on your own.\n\nTake it today — the first lesson is short. I'll be watching for when you take it. And once you're done, reply to this email and tell me you did it — I check on you myself.\n\n${p.studentMessage}`;
+  return { subject: clampSubject(`${first}, I created a course for you`), body };
 }
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function renderEmailHtml(body: string, teacher: TeacherIdentity, courseId: string, subject?: string): string {
+export function renderEmailHtml(body: string, teacher: TeacherIdentity, courseId: string, subject?: string): string {
   const paragraphs = escapeHtml(body)
     .split(/\n{2,}/)
     .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
