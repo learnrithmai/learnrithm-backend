@@ -7,6 +7,7 @@
 
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
+import { attachUserLanguage } from "@/middleware/attachUserLanguage";
 import {
   chatCompletion,
   streamChat,
@@ -22,8 +23,10 @@ import {
 const router = Router({ mergeParams: true });
 
 // ---- Chat Streaming ----
-router.post("/stream", asyncWrapper(streamChat));
-router.post("/completion", asyncWrapper(chatCompletion));
+// attachUserLanguage: the AI answer follows the stored profile language
+// (Settings preference) when the client doesn't send one — BUG A1.
+router.post("/stream", attachUserLanguage(), asyncWrapper(streamChat));
+router.post("/completion", attachUserLanguage(), asyncWrapper(chatCompletion));
 
 // ---- Conversation CRUD ----
 router.get("/conversations", asyncWrapper(listConversations));

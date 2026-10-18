@@ -29,6 +29,12 @@ interface ChatRequest {
   messages?: ChatMessage[];
   mode?: string;
   conversationId?: string;
+  /**
+   * Answer language (e.g. "French"). Defaults from the stored profile
+   * language via the attachUserLanguage route middleware (BUG A1); an
+   * explicit client value wins.
+   */
+  language?: string;
   extra?: {
     sourceContext?: string;
     selectedQuote?: string | null;
@@ -96,6 +102,7 @@ export const chatCompletion = async (
     messages,
     mode,
     conversationId: inputConvId,
+    language,
     extra,
   } = req.body as ChatRequest;
 
@@ -134,6 +141,7 @@ export const chatCompletion = async (
         userId,
         conversationId,
         mode: mode || "default",
+        language,
         sourceContext: extra?.sourceContext,
       },
       lastUserMsg.content,
@@ -196,6 +204,7 @@ export const streamChat = async (
     messages,
     mode,
     conversationId: inputConvId,
+    language,
     extra,
   } = req.body as ChatRequest;
 
@@ -251,6 +260,7 @@ export const streamChat = async (
         userId,
         conversationId,
         mode: mode || "default",
+        language,
         sourceContext: extra?.sourceContext,
       },
       lastUserMsg.content,
