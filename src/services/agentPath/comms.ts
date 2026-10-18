@@ -4,7 +4,8 @@
  * After the agent plans/applies the weekly Path update, `deliverBrief` tells the
  * student:
  *  - EMAIL: one personal email drawn from the 100-teacher pool via
- *    `pickRandomTeacher()` (RANDOM PER SEND — Peter's call). From header, the
+ *    RANDOM teacher per send; the PUSH title carries the SAME name so the
+ *    notification matches the email that preceded it. From header, the
  *    AI-written body intro and the signature all use the SAME identity; reply-to
  *    stays team@ so replies land in the team inbox (promise #2 of §12).
  *    The body is AI-written in the established Jerry voice (kid-friendly, no
@@ -192,8 +193,11 @@ function renderEmailHtml(body: string, teacher: TeacherIdentity, courseId: strin
 
 // ─── Email leg ──────────────────────────────────────────────────────────────
 
-async function sendPathEmail(userId: string, outcome: PathRunOutcome): Promise<boolean> {
-  const teacher = pickRandomTeacher(); // RANDOM PER SEND — From, intro and signature share it
+async function sendPathEmail(
+  userId: string,
+  outcome: PathRunOutcome,
+  teacher: TeacherIdentity,
+): Promise<boolean> {
   const student = await prisma.user.findUnique({
     where: { id: userId },
     select: { name: true, email: true },
@@ -266,7 +270,7 @@ async function sendPathEmail(userId: string, outcome: PathRunOutcome): Promise<b
 
 // ─── Push leg (NotificationLog type "path_updated") ─────────────────────────
 
-async function sendPathPush(userId: string, outcome: PathRunOutcome): Promise<boolean> {
+async function sendPathPush(userId: string, outcome: PathRunOutcome, teacherName: string): Promise<boolean> {
   const courseId = outcome.execution!.courseId;
   const devices = await prisma.device.findMany({
     where: { userId, isActive: true },
@@ -281,7 +285,7 @@ async function sendPathPush(userId: string, outcome: PathRunOutcome): Promise<bo
   // Peter's copy (2026-10-18): "Path" is internal jargon students never see —
   // say what it is and WHY they got it (the planner's diagnosis is written in
   // plain student language by design). Falls back to Jerry's own message.
-  const title = 'Coach Jerry assigned a course to you based on your weak points';
+  const title = `Professor ${teacherName} assigned a course to you based on your weak points`;
   const body = truncate(
     outcome.plan.diagnosis
       ? `Jerry spotted this in your recent quizzes: ${outcome.plan.diagnosis}`
@@ -356,7 +360,11 @@ export async function deliverBrief(
       return delivered;
     }
 
-    delivered.push = await sendPathPush(userId, outcome).catch((err) => {
+    // ONE teacher per send: the email From/intro/signature AND the push title
+    // all carry the same name, so the notification matches the email.
+    const teacher = pickRandomTeacher();
+
+    delivered.push = await sendPathPush(userId, outcome, teacher.name).catch((err) => {
       logger.warn(TAG, `push leg failed for ${userId}: ${err instanceof Error ? err.message : err}`);
       return false;
     });
@@ -364,7 +372,7 @@ export async function deliverBrief(
     if (keepAsIs) {
       logger.info(TAG, `keep_as_is plan for ${userId} — email skipped (§5)`);
     } else {
-      delivered.email = await sendPathEmail(userId, outcome);
+      delivered.email = await sendPathEmail(userId, outcome, teacher);
     }
   } catch (err) {
     logger.error(TAG, `deliverBrief failed for ${userId}: ${err instanceof Error ? err.message : err}`);
