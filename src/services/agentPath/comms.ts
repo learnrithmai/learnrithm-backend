@@ -40,10 +40,15 @@ const PUSH_BODY_MAX = 120;
 
 // Same onelink pattern as professorJerryComms — deep link straight into the
 // Path course on mobile (web falls back to the onelink landing page).
-const ONE_LINK = (courseId: string) =>
-  `https://onelink.to/eja4uz?deep_link_value=learnrithm://course/${courseId}`;
+// Same direct-link pattern as professorJerryComms (the assignment emails):
+// universal link to the course detail page. On mobile it opens the app
+// (associated domain app.learnrithm.com); on desktop it opens the web app.
+// The old OneLink approach never deep-linked reliably AND targeted a wrong
+// route (learnrithm://course/{id} — the real route is course/detail/{id}).
+const COURSE_LINK = (courseId: string) =>
+  `https://app.learnrithm.com/course/detail/${courseId}`;
 const BTN = (courseId: string) =>
-  `<div style="text-align:center;margin:24px 0;"><a href="${ONE_LINK(courseId)}" style="display:inline-block;padding:14px 36px;background:#4f46e5;color:#fff;text-decoration:none;border-radius:12px;font-weight:600;font-size:17px;">Start your course</a></div>`;
+  `<div style="text-align:center;margin:24px 0;"><a href="${COURSE_LINK(courseId)}" style="display:inline-block;padding:14px 36px;background:#4f46e5;color:#fff;text-decoration:none;border-radius:12px;font-weight:600;font-size:17px;">Start your course</a></div>`;
 const SIGN = (name: string, subject?: string) =>
   `<div class="signature"><p>— Professor ${name}${subject ? `, ${subject} Teacher` : ``}</p><p>Learnrithm AI</p></div>`;
 
@@ -382,7 +387,7 @@ async function sendPathPush(userId: string, outcome: PathRunOutcome, teacherName
       : outcome.plan.student_message || 'Jerry rebuilt your course for you.',
     PUSH_BODY_MAX,
   );
-  const destination = `course/${courseId}`;
+  const destination = `course/detail/${courseId}`;
 
   let anySent = false;
   try {

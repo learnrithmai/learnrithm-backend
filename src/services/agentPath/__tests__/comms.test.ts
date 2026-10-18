@@ -236,7 +236,7 @@ describe('deliverBrief — push', () => {
       ['ExpoPushToken[abc]'],
       expect.stringMatching(/^Professor \w+ assigned a course to you based on your weak points$/),
       expect.stringContaining('word problems'),
-      { destination: 'course/507f1f77bcf86cd799439011' }
+      { destination: 'course/detail/507f1f77bcf86cd799439011' }
     );
     expect(mp.notificationLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'path_updated', reason: 'AGENT_PATH_UPDATED', entityId: '507f1f77bcf86cd799439011' }),
