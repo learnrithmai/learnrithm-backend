@@ -785,6 +785,17 @@ export const refreshTokens = asyncWrapper(
         },
       });
     } catch (error) {
+      // Token record missing from the DB (rotated away by a second login,
+      // or cleaned up): a DEFINITIVE auth failure, not a transient one.
+      // Returning 500 here made clients preserve a dead session forever —
+      // the user was stuck with no recovery path except manual logout.
+      if ((error as Error)?.message === "Token not found") {
+        res.clearCookie("jwt");
+        res
+          .status(401)
+          .json({ error: "Your session has expired. Please sign in again." });
+        return;
+      }
       if ((error as Error)?.name === "TokenExpiredError") {
         res.clearCookie("jwt"); if (refreshTokenDoc) {
           // Create the token model access if not already created
