@@ -39,7 +39,7 @@ export const PLAN_JSON_INSTRUCTIONS = `OUTPUT FORMAT — return ONLY one JSON ob
   "updated_mastery_notes": "<internal note for YOURSELF next week: what to remember about this student>",
   "diagnosis": "<the real pattern behind the missed questions, citing actual evidence from the dossier>",
   "actions": [ ... 1 to ${MAX_ACTIONS} actions ... ],
-  "student_message": "<message for the student, max ${MAX_STUDENT_MESSAGE_WORDS} words>",
+  "student_message": "<message for the student, max ${MAX_STUDENT_MESSAGE_WORDS} words. AUTHORITATIVE teacher voice: state what you changed and instruct them to do it. Never promotional, never an offer, no gift-framing.>",
   "email_subject": "<email subject, max ${MAX_EMAIL_SUBJECT_CHARS} characters>",
   "confidence": "high" | "medium" | "low"
 }
