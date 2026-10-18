@@ -228,9 +228,11 @@ describe('deliverBrief — push', () => {
   it('pushes the path_updated notification to active devices with a deep link', async () => {
     const out = await deliverBrief('u1', OUTCOME());
     expect(out.push).toBe(true);
+    // The push title carries the SAME random teacher who sent the email
+    // ("Professor <name> …"), so the notification matches the email.
     expect(mPush).toHaveBeenCalledWith(
       ['ExpoPushToken[abc]'],
-      'Coach Jerry assigned a course to you based on your weak points',
+      expect.stringMatching(/^Professor \w+ assigned a course to you based on your weak points$/),
       expect.stringContaining('word problems'),
       { destination: 'course/507f1f77bcf86cd799439011' }
     );
