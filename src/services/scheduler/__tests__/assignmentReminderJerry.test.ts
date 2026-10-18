@@ -68,7 +68,7 @@ describe('runJerryReminders — push payload routing (BUG-024)', () => {
 
     expect(mSend).toHaveBeenCalledTimes(1);
     const [, title, body, data] = mSend.mock.calls[0];
-    expect(title).toBe('Professor Jerry');
+    expect(title).toBe('Coach Jerry');
     expect(typeof body).toBe('string');
     expect(data).toMatchObject({
       destination: 'assignments/assign-1',

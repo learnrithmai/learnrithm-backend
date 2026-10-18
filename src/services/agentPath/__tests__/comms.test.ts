@@ -230,8 +230,8 @@ describe('deliverBrief — push', () => {
     expect(out.push).toBe(true);
     expect(mPush).toHaveBeenCalledWith(
       ['ExpoPushToken[abc]'],
-      expect.any(String),
-      expect.stringContaining('mango'),
+      'Coach Jerry assigned a course to you based on your weak points',
+      expect.stringContaining('word problems'),
       { destination: 'course/507f1f77bcf86cd799439011' }
     );
     expect(mp.notificationLog.create).toHaveBeenCalledWith({

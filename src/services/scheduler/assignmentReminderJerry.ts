@@ -75,7 +75,7 @@ export async function runJerryReminders(): Promise<{ reminded: number; skipped: 
         // id (`type` + `assignmentId`) so the tap still lands on the assignment
         // if the destination field is ever dropped by a client build
         // (BUG-024: the "solve your task" tap used to dead-end on /dashboard).
-        await sendToDevices(tokens, 'Professor Jerry', pushBody, {
+        await sendToDevices(tokens, 'Coach Jerry', pushBody, {
           destination: `assignments/${a.id}`,
           type: 'assignment',
           assignmentId: a.id,

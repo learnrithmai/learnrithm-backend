@@ -278,8 +278,16 @@ async function sendPathPush(userId: string, outcome: PathRunOutcome): Promise<bo
     return false;
   }
 
-  const title = 'Your Path was just updated';
-  const body = truncate(outcome.plan.student_message || 'Jerry rebuilt your course for you.', PUSH_BODY_MAX);
+  // Peter's copy (2026-10-18): "Path" is internal jargon students never see —
+  // say what it is and WHY they got it (the planner's diagnosis is written in
+  // plain student language by design). Falls back to Jerry's own message.
+  const title = 'Coach Jerry assigned a course to you based on your weak points';
+  const body = truncate(
+    outcome.plan.diagnosis
+      ? `Jerry spotted this in your recent quizzes: ${outcome.plan.diagnosis}`
+      : outcome.plan.student_message || 'Jerry rebuilt your course for you.',
+    PUSH_BODY_MAX,
+  );
   const destination = `course/${courseId}`;
 
   let anySent = false;
