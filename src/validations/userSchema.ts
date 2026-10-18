@@ -72,7 +72,9 @@ export type UpdateInfoBody = z.infer<typeof updateInfoSchema.body>;
 // ────────────────────────────────────────────────────────────────
 export const updateLanguageSchema = {
   body: z.object({
-    id: z.string().min(1, { message: "User ID is required" }),
+    // id is OPTIONAL and IGNORED — the route is auth'd and self-scoped to
+    // req.user.id (kept in the schema because mobile still sends it).
+    id: z.string().min(1).optional(),
     language: z.string().min(1, { message: "User language is required" }),
   }),
 };

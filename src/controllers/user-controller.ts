@@ -221,14 +221,16 @@ export const updateUserInfo = asyncWrapper(
 export const UpdateUserLanguage = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const {
-        id,
-        language
-      } = req.body;
+      // SECURITY: self-scoped. Clients still send {id, language}; the id is
+      // IGNORED — the language is set on the AUTHENTICATED user only. (The
+      // route previously had no auth middleware and trusted the body id, so
+      // anyone with a user id could modify anyone's profile field.)
+      const id = (req as any).user?.id;
+      const { language } = req.body;
 
       // Validate that the user ID is provided
       if (!id) {
-        res.status(400).json({ error: "User ID is required" });
+        res.status(401).json({ error: "Authentication required" });
         return;
       }
       // Validate ObjectID format
