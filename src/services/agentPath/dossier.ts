@@ -188,7 +188,9 @@ export async function buildDossier(userId: string): Promise<Dossier> {
     safe("engagement.streak", null, () =>
       prisma.userProgress.findUnique({ where: { userId }, select: { currentStreak: true, lastActive: true } })
     ),
-    safe("examDate", null, () => prisma.agentPathCourse.findUnique({ where: { userId }, select: { examDate: true } })),
+    safe("pathCourse", null, () =>
+      prisma.agentPathCourse.findUnique({ where: { userId }, select: { examDate: true, courseId: true } })
+    ),
     safe("onboardingContext", null, () =>
       prisma.userOnboardingContext.findUnique({
         where: { userId },
@@ -254,13 +256,83 @@ export async function buildDossier(userId: string): Promise<Dossier> {
       ),
   }));
 
+
+  // ── Subject focus: coherence anchor ──────────────────────────────────────
+  // The Path course defines the subject scope of the weekly rebuild. Without
+  // this anchor, a student with quizzes across many subjects got an email
+  // citing one subject's miss while the course was about another ("you
+  // missed blanching vegetables… so here's Introduction to Programming").
+  // Anchor = the Path course's own subject (its linked Course.mainTopic);
+  // first run (no Path course) = the topic with the most missed questions.
+  // Only anchor-subject evidence reaches the planner.
+  const pathCourseCourseId =
+    (pathCourseRow as { courseId?: string | null } | null)?.courseId ?? null;
+  let anchorCourseTopic: string | null = null;
+  if (pathCourseCourseId) {
+    const anchorCourse = await safe("anchorCourse", null, () =>
+      prisma.course.findUnique({
+        where: { id: pathCourseCourseId },
+        select: { mainTopic: true },
+      })
+    );
+    anchorCourseTopic = anchorCourse?.mainTopic ?? null;
+  }
+
+  const STOP_TOKENS = new Set([
+    "the", "and", "for", "with", "introduction", "intro", "basics", "basic",
+    "guide", "course", "lesson", "lessons", "fundamentals", "your", "into",
+  ]);
+  const tokensOf = (label: string): string[] =>
+    label
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 4 && !STOP_TOKENS.has(t));
+
+  let subjectFocus: string;
+  let anchorTokens: Set<string>;
+  if (anchorCourseTopic) {
+    subjectFocus = anchorCourseTopic;
+    anchorTokens = new Set(tokensOf(anchorCourseTopic));
+  } else {
+    // First run (no Path course): dominant weakness wins — the topic with
+    // the most missed questions in the window (weight 1 when a quiz has none).
+    const weightByTopic = new Map<string, number>();
+    for (const q of quizEvents) {
+      const w = q.missedQuestions.length || 1;
+      weightByTopic.set(q.topic, (weightByTopic.get(q.topic) ?? 0) + w);
+    }
+    let best: string | null = null;
+    let bestWeight = -1;
+    for (const [topic, w] of weightByTopic) {
+      if (w > bestWeight) {
+        best = topic;
+        bestWeight = w;
+      }
+    }
+    subjectFocus = best ?? "";
+    anchorTokens = new Set(tokensOf(subjectFocus));
+  }
+
+  const matchesAnchor = (q: (typeof quizEvents)[number]): boolean => {
+    if (pathCourseCourseId && q.courseId === pathCourseCourseId) return true;
+    for (const t of tokensOf(q.topic)) {
+      if (anchorTokens.has(t)) return true;
+    }
+    return false;
+  };
+  const focusedQuizEvents =
+    anchorTokens.size === 0 ? quizEvents : quizEvents.filter(matchesAnchor);
+
   // tutorSessions, capped.
-  const tutorSessions = tutorRows.slice(0, MAX_TUTOR_SESSIONS).map((row) => ({
-    courseId: row.courseId ?? null,
-    lessonId: row.lessonId ?? null,
-    summary: row.summary,
-    at: new Date(row.createdAt as unknown as string | Date).toISOString(),
-  }));
+  const tutorSessions = tutorRows
+    .slice(0, MAX_TUTOR_SESSIONS)
+    .filter((row) => !pathCourseCourseId || row.courseId === pathCourseCourseId)
+    .map((row) => ({
+      courseId: row.courseId ?? null,
+      lessonId: row.lessonId ?? null,
+      summary: row.summary,
+      at: new Date(row.createdAt as unknown as string | Date).toISOString(),
+    }));
 
   // interests: the student's DECLARED onboarding interests lead (stated intent
   // beats inference), then recent courses' mainTopic values fill the rest —
@@ -323,7 +395,8 @@ export async function buildDossier(userId: string): Promise<Dossier> {
     },
     interests,
     engagement: { daysActiveLastWeek, streakDays, daysSinceLastActive },
-    quizEvents,
+    quizEvents: focusedQuizEvents,
+    subjectFocus,
     trend,
     tutorSessions,
     path,

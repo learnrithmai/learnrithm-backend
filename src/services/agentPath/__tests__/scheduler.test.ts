@@ -63,6 +63,7 @@ const DOSSIER: Dossier = {
   student: { userId: 'u1', name: 'Chidi', email: 'c@x.com', country: 'NG', educationLevel: 'JSS2', curriculum: null },
   interests: ['maths'],
   engagement: { daysActiveLastWeek: 3, streakDays: 2, daysSinceLastActive: 0 },
+  subjectFocus: '',
   quizEvents: [
     {
       quizId: 'q1',

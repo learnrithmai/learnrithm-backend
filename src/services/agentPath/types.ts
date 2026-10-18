@@ -63,6 +63,9 @@ export interface Dossier {
   interests: string[];
   engagement: { daysActiveLastWeek: number; streakDays: number | null; daysSinceLastActive: number };
   quizEvents: DossierQuizEvent[];
+  /** The subject the weekly rebuild is anchored to — planner must cite
+   * only evidence from this scope (cross-subject coherence fix). */
+  subjectFocus: string;
   /** Precomputed so the planner cannot miss it: score trajectory newest-first
    *  + what the FRESHEST misses actually are. This is the pivot signal —
    *  month-simulation audit showed the model anchors on its prior diagnosis
