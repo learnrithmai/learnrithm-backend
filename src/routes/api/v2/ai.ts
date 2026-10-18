@@ -7,6 +7,7 @@
 
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
+import { attachUserLanguage } from "@/middleware/attachUserLanguage";
 import { dedupMutation } from "@/middleware/rateLimiter/requestDedup";
 import {
   chatCompletion,
@@ -39,12 +40,14 @@ router.post("/conversation-title", asyncWrapper(generateConversationTitle));
 router.post("/chat-suggestions", asyncWrapper(getChatSuggestions));
 
 // ---- Course / Content Generation ----
-router.post("/generate-topics", asyncWrapper(generateTopics));
-router.post("/generate-content", asyncWrapper(generateContent));
-router.post("/get-topic-content", asyncWrapper(getTopicContent));
+// attachUserLanguage: fill body.language from the stored profile language
+// (Settings preference) when the client didn't send one — BUG A1.
+router.post("/generate-topics", attachUserLanguage(), asyncWrapper(generateTopics));
+router.post("/generate-content", attachUserLanguage(), asyncWrapper(generateContent));
+router.post("/get-topic-content", attachUserLanguage(), asyncWrapper(getTopicContent));
 
 // ---- Quiz ----
-router.post("/generate-quiz", asyncWrapper(generateQuiz));
+router.post("/generate-quiz", attachUserLanguage(), asyncWrapper(generateQuiz));
 router.post("/analyze-quiz-results", asyncWrapper(analyzeQuizResults));
 router.post("/analyze-failed-questions", asyncWrapper(analyzeFailedQuestions));
 router.post("/quiz-explain-video", asyncWrapper(quizExplainVideo));
@@ -54,7 +57,7 @@ router.post("/quiz-explain-video", asyncWrapper(quizExplainVideo));
 // tap, retry-on-transient). Each duplicate used to enqueue a second job AND
 // burn a free-tier course from the quota. Same-body resubmits within 5s get
 // a 409 instead.
-router.post("/generate-course", dedupMutation, asyncWrapper(startCourseGeneration));
+router.post("/generate-course", dedupMutation, attachUserLanguage(), asyncWrapper(startCourseGeneration));
 router.get("/jobs/:jobId", asyncWrapper(getJobStatus));
 // Compatibility route: the mobile client (expo AIGenerationProgress) fetches
 // the finished course from GET /ai/jobs/:jobId/result when the status payload

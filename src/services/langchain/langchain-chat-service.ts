@@ -63,6 +63,24 @@ export interface LangChainChatConfig {
   maxTokens?: number;
   /** Extra context (e.g. source material) to prepend to the user message. */
   sourceContext?: string;
+  /**
+   * Answer language (e.g. "French") — from the stored profile language
+   * (Settings → language, BUG A1). When set, the system prompt directs the
+   * model to answer in that language.
+   */
+  language?: string;
+}
+
+/**
+ * Append the answer-language directive to a base system prompt.
+ * Exported for tests; no-op when `language` is unset.
+ */
+export function withLanguageDirective(
+  basePrompt: string,
+  language?: string,
+): string {
+  if (!language || !language.trim()) return basePrompt;
+  return `${basePrompt}\n\nIMPORTANT: Always respond in ${language}, regardless of the language the student writes in.`;
 }
 
 // ─── Service ─────────────────────────────────────────────────
@@ -149,12 +167,16 @@ export class LangChainChatService {
   }
 
   /**
-   * Resolve system prompt for a given mode string.
+   * Resolve system prompt for a given mode string, honoring the configured
+   * answer language when set.
    * Falls back to "default" if the mode is unrecognised.
    */
-  private _getSystemPromptForMode(mode: string): string {
+  private _getSystemPromptForMode(mode: string, language?: string): string {
     const safeMode = VALID_MODES.has(mode) ? mode : "default";
-    return openaiService.getSystemPrompt(safeMode);
+    return withLanguageDirective(
+      openaiService.getSystemPrompt(safeMode),
+      language,
+    );
   }
 
   // ── Public API ───────────────────────────────────────────
@@ -174,7 +196,10 @@ export class LangChainChatService {
     const { runnable, sessionId } =
       await this._createRunnableWithHistory(config);
 
-    const systemPrompt = this._getSystemPromptForMode(config.mode);
+    const systemPrompt = this._getSystemPromptForMode(
+      config.mode,
+      config.language,
+    );
 
     // If source context was provided, prepend it to the user message
     const input = config.sourceContext
