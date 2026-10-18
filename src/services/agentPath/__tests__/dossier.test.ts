@@ -20,7 +20,7 @@ vi.mock("@/config/db/prisma", () => ({
     userProgress: { findUnique: vi.fn() },
     agentPathCourse: { findUnique: vi.fn() },
     userOnboardingContext: { findUnique: vi.fn() },
-    course: { findMany: vi.fn() },
+    course: { findMany: vi.fn(), findUnique: vi.fn() },
   },
 }));
 vi.mock("@/utils/chalkLogger", () => ({
@@ -120,7 +120,8 @@ describe("buildDossier", () => {
       { mainTopic: "Geometry", metadata: null },
       { mainTopic: "Biology", metadata: null }, // 6th unique — cut by the top-5 cap
     ]);
-    setDefault(prisma.agentPathCourse.findUnique, { examDate: d("2026-11-01T00:00:00Z") });
+    setDefault(prisma.agentPathCourse.findUnique, { examDate: d("2026-11-01T00:00:00Z"), courseId: "c9" });
+    setDefault(prisma.course.findUnique, { mainTopic: "Percentages Bootcamp" }); // subject anchor
     // pathCourse.ts as landed by J1 returns content ALREADY PARSED (content: unknown)
     setDefault(getPathCourse, { courseId: "c9", content: JSON.parse(PATH_CONTENT) });
 
@@ -141,6 +142,8 @@ describe("buildDossier", () => {
     });
     expect(dossier.interests).toEqual(["Algebra", "Percentages", "Trigonometry", "Geometry", "Biology"]);
     expect(dossier.engagement).toEqual({ daysActiveLastWeek: 2, streakDays: 5, daysSinceLastActive: 2 }); // 10-07T00:00 → 10-09T12:00 = 2.5d
+    expect(dossier.subjectFocus).toBe("Percentages Bootcamp");
+    // Both events kept: same courseId as the Path course (anchor match)
     expect(dossier.quizEvents).toHaveLength(2);
     expect(dossier.quizEvents[0]).toEqual({
       quizId: "q1",
@@ -183,7 +186,19 @@ describe("buildDossier", () => {
     expect(dossier.quizEvents).toHaveLength(20);
   });
 
-  it("queries quiz + tutor data since the last decision log's weekOf", async () => {
+it("drops cross-subject quiz events (subject-focus coherence — the blanching/programming bug)", async () => {
+    // Path course has NO courseId anchor (first run) → dominant weakness
+    // (Percentages, 11 missed) wins; the off-subject Fractions quiz is noise.
+    setDefault(prisma.quizResult.findMany, [QUIZ_ROW, { ...QUIZ_ROW, id: "q2", topic: "Fractions", failedConcepts: [] }]);
+    const dossier = await buildDossier("u1");
+
+    expect(dossier.subjectFocus).toBe("Percentages");
+    expect(dossier.quizEvents).toHaveLength(1);
+    expect(dossier.quizEvents[0].topic).toBe("Percentages");
+  });
+
+  it("queries quiz + tutor data since the last decision log's weekOf"
+, async () => {
     setDefault(prisma.agentDecisionLog.findFirst, { weekOf: d("2026-10-02T00:00:00Z"), diagnosis: "D", planJson: {}, outcomeNote: null });
     await buildDossier("u1");
     expect(prisma.agentDecisionLog.findFirst).toHaveBeenCalledWith({ where: { userId: "u1" }, orderBy: { weekOf: "desc" } });

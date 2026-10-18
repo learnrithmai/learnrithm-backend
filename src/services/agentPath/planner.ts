@@ -101,6 +101,9 @@ ${PLAN_JSON_INSTRUCTIONS}`;
 function buildUserMessage(dossier: Dossier): string {
   return `Student: ${dossier.student.name}
 
+COURSE SUBJECT FOCUS: ${dossier.subjectFocus || "(first build — pick the subject with the strongest evidence)"}
+Cite ONLY evidence that belongs to this subject. If the dossier contains quizzes from other subjects, IGNORE them entirely — never cite an other-subject miss as the reason for rebuilding the course.
+
 Here is this week's dossier (the only source of truth — everything you say must come from it):
 
 ${JSON.stringify(dossier, null, 2)}

@@ -35,6 +35,7 @@ const dossier: Dossier = {
   student: { userId: 'u1', name: 'Kemi', email: 'kemi@example.com', country: 'Nigeria', educationLevel: 'JSS3', curriculum: 'NERDC' },
   interests: ['football', 'music'],
   engagement: { daysActiveLastWeek: 3, streakDays: 4, daysSinceLastActive: 1 },
+  subjectFocus: 'Percentages',
   quizEvents: [
     {
       quizId: 'q1',
