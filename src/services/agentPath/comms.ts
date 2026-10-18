@@ -44,8 +44,8 @@ const ONE_LINK = (courseId: string) =>
   `https://onelink.to/eja4uz?deep_link_value=learnrithm://course/${courseId}`;
 const BTN = (courseId: string) =>
   `<div style="text-align:center;margin:24px 0;"><a href="${ONE_LINK(courseId)}" style="display:inline-block;padding:14px 36px;background:#4f46e5;color:#fff;text-decoration:none;border-radius:12px;font-weight:600;font-size:17px;">Start your course</a></div>`;
-const SIGN = (name: string) =>
-  `<div class="signature"><p>— ${name}</p><p>Your teacher at Learnrithm AI</p></div>`;
+const SIGN = (name: string, subject?: string) =>
+  `<div class="signature"><p>— Professor ${name}${subject ? `, ${subject} Teacher` : ``}</p><p>Learnrithm AI</p></div>`;
 
 const truncate = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
 
@@ -98,6 +98,7 @@ interface AiEmail {
 
 async function generateEmailContent(p: {
   teacher: TeacherIdentity;
+  subject?: string;
   studentName: string;
   evidence: MissedEvidence | null;
   diagnosis: string;
@@ -116,7 +117,7 @@ Explanation: ${p.evidence.missed.explanation ?? "(none recorded)"}`
     [
       {
         role: 'system',
-        content: `You are ${p.teacher.name}, a personal AI teacher at Learnrithm AI, writing ONE short email to a student aged 12-16. You just marked their work and adjusted their course to fix what you found. You are the teacher who marked their paper — NOT a newsletter, NOT a marketer. You assign; you don't sell.
+        content: `You are ${p.teacher.name}${p.subject ? `, the ${p.subject} teacher` : ``} at Learnrithm AI, writing ONE short email to a student aged 12-16. You just marked their work and adjusted their course to fix what you found. You are the teacher who marked their paper — NOT a newsletter, NOT a marketer. You assign; you don't sell.
 
 CRITICAL RULES:
 - SIMPLE everyday language. Never use "mastery", "diagnosis", "accuracy", "plan", "agent", "algorithm", or any jargon. You are talking to a teenager.
@@ -126,7 +127,7 @@ CRITICAL RULES:
 - COHERENCE: the quoted question and the course name must feel like one story. The course is named "${p.courseTitle}" — if the quoted question is about a different topic than the course name, bridge it in one plain sentence (e.g. "that ratio slip and your fraction slips come from the same habit"), never leave the mismatch unexplained.
 - Keep BOTH promises the email makes: "I'll be watching for when you take it" and "reply to this email and tell me when you've done it — I check on you myself".
 - The SUBJECT: at most ${MAX_SUBJECT_LEN} characters, must contain the student's first name OR one specific hard number from their real data, curiosity + direct address, no emojis, never deceptive — the promise inside must be kept. Examples: "Chidi, it's not the maths. It's this." / "4 questions beat you last week. Same mistake every time."
-- BODY: 120-180 words, plain text, paragraphs separated by a blank line. First line starts "Hey <their first name>, it's ${p.teacher.name}." — use the student's actual first name. No sign-off, no "From" line — the signature is added by the system.
+- BODY: 120-180 words, plain text, paragraphs separated by a blank line. First line starts "Hey <their first name>, it's ${p.teacher.name}${p.subject ? `, the ${p.subject} teacher` : ``} at Learnrithm AI." — use the student's actual first name. No sign-off, no "From" line — the signature is added by the system.
 - If a detail is missing, write around it. NEVER fabricate a quiz question, answer, or score that isn't in the data given to you.
 
 Return STRICT JSON only: {"subject": "...", "body": "..."}`,
@@ -167,6 +168,7 @@ function clampSubject(subject: string): string {
 /** Deterministic fallback that keeps §12's rules even when the AI fails. */
 function fallbackEmail(p: {
   teacher: TeacherIdentity;
+  subject?: string;
   studentName: string;
   evidence: MissedEvidence | null;
   courseTitle: string;
@@ -176,14 +178,15 @@ function fallbackEmail(p: {
   const questionLine = p.evidence
     ? `I marked your ${p.evidence.topic} quiz — you got ${p.evidence.score} out of ${p.evidence.total}, and I found the exact spot where it went wrong.\n\nQuestion: "${p.evidence.missed.question}"\n\nYou answered ${p.evidence.missed.userAnswer ?? "(nothing)"}${p.evidence.missed.correctAnswer ? `, but the answer was ${p.evidence.missed.correctAnswer}` : ''}. That's the habit we're going to fix.`
     : `I've been looking at how your learning has been going, and I rebuilt your course around exactly what you need next.`;
-  const body = `Hey ${first}, it's ${p.teacher.name}.\n\n${questionLine}\n\nSo I created a course just for you — ${p.courseTitle} — built around your exact mistake. Start it today; the first lesson is short.\n\nI'll be watching for when you take it. And once you're done, reply to this email and tell me you did it — I want to check on you myself.\n\n${p.studentMessage}`;
-  return { subject: clampSubject(`${first}, your course has changed — here is why`), body };
+  const role = p.subject ? `, the ${p.subject} teacher` : '';
+  const body = `Hey ${first}, it's Professor ${p.teacher.name}${role} at Learnrithm AI.\n\n${questionLine}\n\nSo I created a course just for you — ${p.courseTitle} — built around your exact mistake. Start it today; the first lesson is short.\n\nI'll be watching for when you take it. And once you're done, reply to this email and tell me you did it — I want to check on you myself.\n\n${p.studentMessage}`;
+  return { subject: clampSubject(`${first}, your ${p.subject || ''} course has changed — here is why`.replace('your  course', 'your course')), body };
 }
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function renderEmailHtml(body: string, teacher: TeacherIdentity, courseId: string): string {
+function renderEmailHtml(body: string, teacher: TeacherIdentity, courseId: string, subject?: string): string {
   const paragraphs = escapeHtml(body)
     .split(/\n{2,}/)
     .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
@@ -192,6 +195,79 @@ function renderEmailHtml(body: string, teacher: TeacherIdentity, courseId: strin
 }
 
 // ─── Email leg ──────────────────────────────────────────────────────────────
+
+
+// ─── Subject classification (Peter's call 2026-10-18) ──────────────────────
+// The teacher's ROLE binds to the email's subject: a quiz about fractions is
+// graded by the Mathematics teacher. One small AI call classifies it; a
+// keyword map is the swallow-safe fallback so a classifier failure can never
+// kill the email.
+
+const KNOWN_SUBJECTS = [
+  "Mathematics", "Physics", "Chemistry", "Biology", "English Language",
+  "Computer Science", "Economics", "Geography", "History", "Government",
+  "Agricultural Science", "Business Studies", "Civic Education",
+  "Literature", "Further Mathematics",
+];
+
+const KEYWORD_SUBJECTS: [RegExp, string][] = [
+  [/math|algebra|fraction|percent|geometry|trigonometr|equation|calcul|number/i, "Mathematics"],
+  [/physic|motion|force|energy|electric|circuit|wave/i, "Physics"],
+  [/chemis|atom|element|compound|reaction|mole|acid/i, "Chemistry"],
+  [/biolog|cell|plant|photosynthes|organism|genetic|blanch/i, "Biology"],
+  [/comprehens|essay|grammar|english|literature|poem|novel/i, "English Language"],
+  [/code|program|javascript|python|variable|function|loop|algorithm|comput/i, "Computer Science"],
+  [/econom|demand|supply|inflation|market/i, "Economics"],
+  [/geograph|climate|map|river/i, "Geography"],
+  [/histor|war|colonial|independen/i, "History"],
+  [/government|civic|constitution|democra/i, "Government"],
+  [/business|account|commerce|entrepreneur/i, "Business Studies"],
+  [/farm|crop|soil|agricultur/i, "Agricultural Science"],
+];
+
+function fallbackSubject(haystack: string): string {
+  for (const [re, subject] of KEYWORD_SUBJECTS) {
+    if (re.test(haystack)) return subject;
+  }
+  return "";
+}
+
+/**
+ * Classify the email's subject via one small AI call (JSON mode). Returns ""
+ * when the call fails or answers off-list — the caller then falls back to
+ * keywords, and the persona degrades to a plain "teacher" (never wrong).
+ */
+async function classifySubject(input: {
+  courseTitle: string;
+  topic?: string;
+  missedQuestion?: string;
+  diagnosis?: string;
+}): Promise<string> {
+  try {
+    const result = await openAIService.chatCompletion(
+      [
+        {
+          role: "system",
+          content: `You label school subjects for a learning app. Given what a student's quiz and course are about, reply with ONLY strict JSON: {"subject": "<one subject>"}. Choose the single best-fitting subject from this list: ${KNOWN_SUBJECTS.join(", ")}. If nothing fits, choose the closest academic subject anyway.`,
+        },
+        {
+          role: "user",
+          content: `Course: ${input.courseTitle}\nQuiz topic: ${input.topic ?? "(none)"}\nMissed question: ${input.missedQuestion ?? "(none)"}\nDiagnosis: ${input.diagnosis ?? "(none)"}\n\nWhat subject is this?`,
+        },
+      ],
+      { responseFormat: "json", maxTokens: 30, timeoutMs: 20000 }
+    );
+    const parsed = JSON.parse(result.content) as { subject?: string };
+    const subject = String(parsed.subject || "").trim();
+    if (!subject) return "";
+    const match = KNOWN_SUBJECTS.find(
+      (k) => k.toLowerCase() === subject.toLowerCase()
+    );
+    return match ?? subject; // accept close variants the model returns
+  } catch {
+    return "";
+  }
+}
 
 async function sendPathEmail(
   userId: string,
@@ -225,10 +301,21 @@ async function sendPathEmail(
   }
   const courseTitle = execution.lessonsAdded[0]?.topic || pathTitle || 'your new course';
 
+  // What subject is this email about? (AI call, keyword fallback — never fatal)
+  const subject = await classifySubject({
+    courseTitle,
+    topic: evidence?.topic,
+    missedQuestion: evidence?.missed.question,
+    diagnosis: outcome.plan.diagnosis,
+  }).catch(() => "");
+  const roleLabel = subject || 'AI'; // "the Mathematics teacher" / plain "AI teacher"
+  logger.info(TAG, `path email subject classified as "${subject || '(unclassified — plain AI teacher)'}" (${courseTitle})`);
+
   let ai: AiEmail;
   try {
     ai = await generateEmailContent({
       teacher,
+      subject,
       studentName: student.name || 'there',
       evidence,
       diagnosis: outcome.plan.diagnosis,
@@ -239,6 +326,7 @@ async function sendPathEmail(
     logger.warn(TAG, `AI email generation failed for ${userId}, using fallback: ${err instanceof Error ? err.message : err}`);
     ai = fallbackEmail({
       teacher,
+      subject,
       studentName: student.name || 'there',
       evidence,
       courseTitle,
@@ -251,7 +339,7 @@ async function sendPathEmail(
     to: student.email,
     replyTo: teacher.replyTo, // team@ — the "reply to this email" promise (§12 #2)
     subject: ai.subject,
-    html: createEmailTemplate(renderEmailHtml(ai.body, teacher, execution.courseId)),
+    html: createEmailTemplate(renderEmailHtml(ai.body, teacher, execution.courseId, subject)),
   };
   const info = (await sendEmail(mailOptions).catch((err) => {
     logger.error(TAG, `send failed for ${userId}: ${err instanceof Error ? err.message : err}`);

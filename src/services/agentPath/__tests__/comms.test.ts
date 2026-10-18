@@ -121,9 +121,9 @@ describe('deliverBrief — email', () => {
   it('sends the AI-written email from the drawn teacher identity with team@ reply-to', async () => {
     const out = await deliverBrief('u1', OUTCOME());
     expect(out.email).toBe(true);
-    expect(mChat).toHaveBeenCalledTimes(1);
+    expect(mChat).toHaveBeenCalledTimes(2); // subject classifier + email writer
     // no hardcoded model: the model option is never passed to chatCompletion
-    const opts = mChat.mock.calls[0][1];
+    const opts = mChat.mock.calls[mChat.mock.calls.length - 1][1];
     expect(opts.model).toBeUndefined();
     expect(opts.responseFormat).toBe('json');
 
@@ -140,7 +140,8 @@ describe('deliverBrief — email', () => {
 
   it('feeds the real missed question + the student answer to the AI (evidence-first, §12)', async () => {
     await deliverBrief('u1', OUTCOME());
-    const userPrompt = mChat.mock.calls[0][0].find((m: { role: string }) => m.role === 'user').content as string;
+    const emailCall = mChat.mock.calls[mChat.mock.calls.length - 1];
+    const userPrompt = emailCall[0].find((m: { role: string }) => m.role === 'user').content as string;
     expect(userPrompt).toContain('A mango costs 60 naira');
     expect(userPrompt).toContain('Their answer: 120');
     expect(userPrompt).toContain('Correct answer: 135');
@@ -181,7 +182,7 @@ describe('deliverBrief — email', () => {
     const out = await deliverBrief('u1', OUTCOME());
     expect(out.email).toBe(true);
     const mail = mSendEmail.mock.calls[0][0];
-    expect(mail.subject).toBe('Chidi, I rebuilt your course for you');
+    expect(mail.subject).toBe('Chidi, your course has changed — here is why');
     expect(mail.subject.length).toBeLessThanOrEqual(60);
     // fallback body still quotes the real evidence
     expect(mail.html).toContain('A mango costs 60 naira');
@@ -212,7 +213,8 @@ describe('deliverBrief — email', () => {
 
   it('uses the user record name for the AI prompt', async () => {
     await deliverBrief('u1', OUTCOME());
-    const userPrompt = mChat.mock.calls[0][0].find((m: { role: string }) => m.role === 'user').content as string;
+    const emailCall = mChat.mock.calls[mChat.mock.calls.length - 1];
+    const userPrompt = emailCall[0].find((m: { role: string }) => m.role === 'user').content as string;
     expect(userPrompt).toContain('Chidi');
   });
 
