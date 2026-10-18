@@ -171,7 +171,7 @@ export async function planForStudent(dossier: Dossier): Promise<PlannerResult> {
     responseFormat: 'json' as const,
     temperature: 0.4, // structured planning; warmth comes from the prompt, not chaos
     maxTokens: 2000, // a ≤6-action plan is small — no need to burn the completion cap
-    timeoutMs: 60000,
+    timeoutMs: 300000, // GLM + thinking on a full dossier takes 2-3 min; 60s timed out every real rebuild
   };
 
   let lastError = 'unknown planner failure';
