@@ -17,15 +17,10 @@ export const TEACHER_MAIL_DOMAIN = "learnrithm.com";
 export const TEACHER_REPLY_TO = "team@learnrithm.com";
 
 const FIRST_NAMES: readonly string[] = [
-  "Rita", "Stacy", "Amara", "Chidi", "Ngozi", "Tunde", "Folake", "Emeka", "Zainab", "Kunle",
-  "Aisha", "Musa", "Halima", "Obinna", "Adaeze", "Femi", "Bisi", "Yusuf", "Chiamaka", "Ibrahim",
-  "Grace", "Samuel", "Deborah", "Esther", "Daniel", "Ruth", "Joseph", "Naomi", "Caleb", "Hannah",
-  "Michael", "Sarah", "David", "Rachel", "Joshua", "Abigail", "Stephen", "Mary", "Peter", "Anna",
-  "Kofi", "Ama", "Kwame", "Abena", "Kojo", "Efua", "Yaw", "Adwoa", "Kwesi", "Akosua",
-  "Chinedu", "Ifeoma", "Nnamdi", "Ogechi", "Uche", "Amaka", "Kelechi", "Nneka", "Tochukwu", "Chinaza",
-  "Sade", "Wale", "Bola", "Remi", "Tayo", "Lara", "Dapo", "Yemi", "Segun", "Nike",
-  "Fatima", "Aliyu", "Zara", "Basir", "Laila", "Idris", "Amina", "Sani", "Hadiza", "Bala",
-  "Joy", "Victor", "Blessing", "Samson", "Precious", "Austin", "Faith", "Collins", "Mercy", "Prince",
+  "James", "Sarah", "Michael", "Emily", "David", "Grace", "Daniel", "Hannah", "Peter", "Anna",
+  "Joseph", "Rachel", "Thomas", "Mary", "Stephen", "Rebecca", "Paul", "Deborah", "John", "Esther",
+  "Mark", "Ruth", "Luke", "Naomi", "Samuel", "Abigail", "Andrew", "Caleb", "Philip", "Judith",
+  "Victor", "Joy", "Blessing", "Precious", "Faith", "Collins", "Mercy", "Austin", "Gloria", "Felix",
   "Ella", "Noah", "Lily", "Leo", "Maya", "Ethan", "Ivy", "Owen", "Ruby", "Finn",
 ];
 
