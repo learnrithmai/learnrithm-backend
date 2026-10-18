@@ -119,7 +119,7 @@ export async function generateAdaptiveAssignment(userId: string): Promise<Adapti
     const devices = await prisma.device.findMany({ where: { userId, isActive: true }, select: { pushToken: true } });
     const tokens = devices.map((d) => d.pushToken).filter(Boolean);
     if (tokens.length) {
-      void sendToDevices(tokens, 'Coach Jerry just gave you an assignment', `It targets ${plan.topic} — tap to start it. Coach Jerry will be watching for your score.`, { destination: `assignments/${assignment.id}` }).catch(() => {});
+      void sendToDevices(tokens, 'Professor Jerry just gave you an assignment', `It targets ${plan.topic} — tap to start it. Professor Jerry will be watching for your score.`, { destination: `assignments/${assignment.id}` }).catch(() => {});
     }
   } catch { /* push never blocks creation */ }
 
