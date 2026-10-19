@@ -267,6 +267,11 @@ class OpenAIService {
       this._openai = new OpenAIClient({
         apiKey: openaiConfig.apiKey,
         baseURL: openaiConfig.baseUrl,
+        // BUG-004/BUG-036 retry-onion fix: the SDK default is 2 transport
+        // retries, which multiplied with our own retryWithBackoff (3 x 3 = 9
+        // transport attempts per chatCompletion) to produce 5-13 minute walls
+        // on dead upstreams. One transport retry here max.
+        maxRetries: 1,
       });
     }
     return this._openai;
@@ -645,6 +650,11 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
       language,
     });
 
+    // BUG-036: per-generation wall-time summary (logged once below) so batch
+    // timeouts vs. retries can be tuned from logs alone.
+    const startedAt = Date.now();
+    let batchRetriesUsed = 0;
+
     // Lightning-fast batching: Generate questions in parallel batches
     // Each batch generates 2 questions, so for 10 questions we make 5 parallel calls
     const questionsPerBatch = 2;
@@ -694,7 +704,8 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
     for (let i = 0; i < settledResults.length; i++) {
       const result = settledResults[i];
       if (result.status === "fulfilled") {
-        successfulContents.push(result.value);
+        successfulContents.push(result.value.content);
+        if (result.value.usedDoubledBudgetRetry) batchRetriesUsed++;
       } else {
         failedBatchIds.push(i + 1);
       }
@@ -746,6 +757,15 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
         failedBatchIds,
       });
 
+      logger.info("Quiz generation complete", {
+        topic,
+        wallMs: Date.now() - startedAt,
+        batches: numberOfBatches,
+        batchesFailed: failedBatchIds.length,
+        batchRetriesUsed,
+        sequentialFallback: false,
+      });
+
       return {
         content: finalContent,
         model: openaiConfig.model,
@@ -761,7 +781,18 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       numberOfQuestions,
     });
 
-    return this.generateQuizSequential(params);
+    const sequentialResult = await this.generateQuizSequential(params);
+
+    logger.info("Quiz generation complete", {
+      topic,
+      wallMs: Date.now() - startedAt,
+      batches: numberOfBatches,
+      batchesFailed: failedBatchIds.length,
+      batchRetriesUsed,
+      sequentialFallback: true,
+    });
+
+    return sequentialResult;
   }
 
   /**
@@ -771,7 +802,15 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
    * - On failure (e.g. truncation): retries once with doubled maxTokens (12000)
    *   on the same default model — never a hardcoded other-provider model.
    *
-   * @returns the raw JSON content string from the LLM.
+   * BUG-004/BUG-036: the 30s window aborted GLM batches mid-flight under the
+   * parallel burst (thinking-ON batches measure 17-85s), then re-issued the
+   * generation at full price. Window is now 90s on BOTH attempts so a single
+   * attempt is allowed to finish, and the transport retry layers are capped
+   * (SDK maxRetries 1 + app retries 1) so a dead upstream costs a bounded
+   * number of attempts instead of the old 9.
+   *
+   * @returns the raw JSON content string from the LLM plus whether the
+   *   doubled-budget retry was used (for the per-generation summary log).
    * @throws if both the primary attempt and the retry fail.
    */
   private async generateQuizBatch(
@@ -779,7 +818,7 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
     numberOfBatches: number,
     systemPrompt: string,
     userPrompt: string,
-  ): Promise<string> {
+  ): Promise<{ content: string; usedDoubledBudgetRetry: boolean }> {
     const batchLabel = `Batch ${batchIndex + 1}/${numberOfBatches}`;
     const messages = [
       { role: "system" as const, content: systemPrompt },
@@ -792,7 +831,8 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       const result = await this.chatCompletion(messages, {
         responseFormat: "json",
         maxTokens: 6000, // raised from 4000 — extra headroom for gpt-5-nano 2-question batches
-        timeoutMs: 30000, // faster timeout for smaller batches
+        timeoutMs: 90000, // BUG-004: was 30000 — thinking-ON GLM batches run 17-85s under load
+        retries: 1, // BUG-036: one app-level retry; the doubled-budget retry below is the batch-level one
       });
 
       if (!result.content || result.content.trim() === "") {
@@ -800,7 +840,7 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       }
 
       logger.info(`${batchLabel}: Success (${result.content.length} chars)`);
-      return result.content;
+      return { content: result.content, usedDoubledBudgetRetry: false };
     } catch (primaryError) {
       // Single retry: doubled token budget, same default model — a hardcoded
       // cross-provider fallback would call a provider whose env may not exist.
@@ -810,8 +850,9 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
 
       const retryResult = await this.chatCompletion(messages, {
         maxTokens: 12000, // doubled budget on retry
-        timeoutMs: 45000, // longer timeout on retry
+        timeoutMs: 90000, // BUG-004: was 45000 — still below measured thinking-ON latency
         responseFormat: "json",
+        retries: 1, // BUG-036: keep the transport layers capped on the retry too
       });
 
       if (!retryResult.content || retryResult.content.trim() === "") {
@@ -819,7 +860,7 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       }
 
       logger.info(`${batchLabel}: Retry success via doubled budget (${retryResult.content.length} chars)`);
-      return retryResult.content;
+      return { content: retryResult.content, usedDoubledBudgetRetry: true };
     }
   }
 
@@ -865,7 +906,13 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       {
         responseFormat: "json",
         maxTokens: 20000,
-        timeoutMs: 90000,
+        // BUG-004: measured 107.4s with thinking ON, so the old 90s window was
+        // exceeded by EVERY attempt — 9 onion'd transport attempts each died
+        // mid-flight and the controller 502'd after 5-13 minutes. 240s lets a
+        // single attempt finish; retries capped at 1 (plus SDK maxRetries 1)
+        // bounds the worst case to 4 transport attempts instead of 9.
+        timeoutMs: 240000,
+        retries: 1,
       },
     );
 

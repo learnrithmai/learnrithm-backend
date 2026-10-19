@@ -2,6 +2,10 @@ import { Request, Response } from 'express';
 import prisma from '@/config/db/prisma';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
 import logger from '@/utils/chalkLogger';
+// BUG-034: the content normalizer + completion pipeline are shared with the
+// course-controller write path (services/course/progressSync) so reads and
+// writes agree on the same content shapes.
+import { normalizeContentSections, syncSubtopicCompletion } from '@/services/course/progressSync';
 
 /**
  * DEAD SIMPLE TOPIC CONTROLLER
@@ -9,29 +13,6 @@ import logger from '@/utils/chalkLogger';
  * - Computes topics from Course.content JSON
  * - NO separate Topic table
  */
-
-/**
- * Course content comes in three shapes:
- *  - legacy:  { sections: [{ title, subtopics: [...] }] }
- *  - adaptive: { <mainTopic>: [{ title, subtopics: [...] }] } (keyed array)
- *  - bare array: [{ title, subtopics: [...] }] (web app save shape)
- * Normalize to the legacy sections shape so every handler works with all.
- */
-const normalizeContentSections = (courseContent: any): any[] => {
-  if (!courseContent || typeof courseContent !== 'object') return [];
-  if (Array.isArray(courseContent.sections)) return courseContent.sections;
-  // bare array of modules (web save shape)
-  if (Array.isArray(courseContent)) {
-    return courseContent.length > 0 && courseContent[0]?.subtopics
-      ? courseContent
-      : [];
-  }
-  // adaptive shape: first array-of-modules value in the object
-  for (const value of Object.values(courseContent)) {
-    if (Array.isArray(value) && value.length > 0 && value[0]?.subtopics) return value;
-  }
-  return [];
-};
 
 /**
  * Parse course content and generate topics array
@@ -228,11 +209,18 @@ export const completeTopicHandler = asyncWrapper(async (req: Request, res: Respo
     // Fetch course
     const course = await prisma.course.findUnique({
       where: { id: courseId },
-      select: { id: true, content: true, userId: true }
+      select: { id: true, content: true, userEmail: true }
     });
 
     if (!course) {
       return res.status(404).json({ success: false, message: 'Course not found' });
+    }
+
+    // Ownership: this endpoint used to only flip a content flag, but completions
+    // now also record a SubtopicCompletion row and move course.progress —
+    // restrict it to the course owner like every other course write.
+    if (course.userEmail !== user.email) {
+      return res.status(403).json({ success: false, message: 'Unauthorized' });
     }
 
     // Parse content
@@ -243,18 +231,24 @@ export const completeTopicHandler = asyncWrapper(async (req: Request, res: Respo
       return res.status(400).json({ success: false, message: 'Invalid course content' });
     }
 
-    // Mark lesson as completed (supports both content shapes)
+    // Resolve the lesson (supports both content shapes) — its TITLE is the
+    // cross-app completion key the shared pipeline records everywhere.
     const sections = normalizeContentSections(courseContent);
-    if (!sections[moduleIndex]?.subtopics?.[lessonIndex]) {
+    const lesson = sections[moduleIndex]?.subtopics?.[lessonIndex];
+    if (!lesson) {
       return res.status(404).json({ success: false, message: 'Topic not found' });
     }
 
-    sections[moduleIndex].subtopics[lessonIndex].done = true;
-
-    // Update course content
-    await prisma.course.update({
-      where: { id: courseId },
-      data: { content: JSON.stringify(courseContent) }
+    // BUG-034: this handler used to ONLY flip content.done, so mobile-only
+    // learners never got a SubtopicCompletion row, Topic.lessonCompleted or
+    // course.progress — the dashboard showed 0% forever. Route the completion
+    // through the shared pipeline instead.
+    await syncSubtopicCompletion({
+      courseId,
+      userEmail: user.email,
+      userId: user.id,
+      subtopicTitle: lesson.title || `Module ${moduleIndex + 1}, Lesson ${lessonIndex + 1}`,
+      topics: typeof lesson.theory === 'string' ? lesson.theory : '',
     });
 
     return res.json({

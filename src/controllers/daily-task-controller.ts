@@ -26,19 +26,26 @@ import {
 import {
   advanceDayStreak,
   AdvanceStreakResult,
+  localDayStartUtc,
   STREAK_FREEZE_CAP,
   STREAK_FREEZE_COST_COINS,
   STREAK_RESTORE_COST_COINS,
   STREAK_RESTORE_WINDOW_HOURS,
 } from "@/utils/streakEngine";
+import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 import { sendStreakExtendedNotification } from "@/services/expoNotificationService";
 
-// ─── Date helpers (UTC, to match `@db.Date` semantics) ──────────────────────
+// ─── Date helpers ────────────────────────────────────────────────────────────
 
-/** Start of today as a UTC midnight Date (stable key for `@db.Date`). */
-function startOfTodayUtc(): Date {
-  const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+/**
+ * Start of the user's LOCAL day as a UTC-midnight Date — the stable key for
+ * the `@db.Date` column AND the exact day boundary the streak engine
+ * advances on (via `localDayString`). Daily-task dedup must key on this
+ * local day, not the server's UTC day, or a UTC-vs-local mismatch can skip
+ * or phantom-break streaks.
+ */
+function startOfTodayLocal(timezone?: string | null): Date {
+  return localDayStartUtc(new Date(), timezone);
 }
 
 /**
@@ -107,7 +114,16 @@ export async function applyDailyTask(
   userId: string,
   taskType: string,
 ): Promise<DailyTaskResult> {
-  const date = startOfTodayUtc();
+  // ── User timezone + local-day key ──
+  // One `UserDailyTask` row per LOCAL day. The same `timezone` feeds both the
+  // day key here and the streak advance below, so the award and the streak
+  // can never disagree about which day it is.
+  const userRow = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { timezone: true },
+  });
+  const timezone = userRow?.timezone ?? null;
+  const date = startOfTodayLocal(timezone);
   const dateStr = date.toISOString().slice(0, 10);
 
   const base: DailyTaskResult = {
@@ -156,17 +172,14 @@ export async function applyDailyTask(
   // The streak advances on the first activity of the user's LOCAL day. Hooked
   // onto `daily_login` so the first progress-fetch of the day grants login XP
   // AND advances the streak in the same transaction (atomic, idempotent).
+  // Reuses the `timezone` already fetched for the day key above.
   let streakAdvance: AdvanceStreakResult | null = null;
   if (taskType === "daily_login") {
-    const userRow = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { timezone: true },
-    });
     streakAdvance = advanceDayStreak({
       prevStreak: Number(progress.currentStreak ?? 0),
       prevMaxStreak: Number(progress.maxStreak ?? 0),
       lastActive: progress.lastActive ?? null,
-      timezone: userRow?.timezone ?? null,
+      timezone,
       freezeCount: progress.streakFreezeCount ?? 0,
     });
   }
@@ -281,15 +294,26 @@ export async function applyDailyTask(
 }
 
 /**
- * Auto-grant `daily_login` XP once per UTC day. Idempotent + best-effort:
- * returns null if no progress row or already granted today. Called from
+ * Auto-grant `daily_login` XP once per the user's LOCAL day. Idempotent +
+ * best-effort: returns null if already granted today. Called from
  * `getProgress` so the first progress fetch of the day grants login XP.
+ *
+ * BUG-030: UserProgress rows previously existed only for users who had saved
+ * a quiz, so login-only users never anchored the daily/streak engine and
+ * their streak read 0 forever. The missing row is now lazily created here —
+ * a brand-new user's first dashboard open creates it (race-safe upsert, not
+ * find-then-create) and the same read starts the streak.
  */
 export async function grantDailyLoginBonus(
   userId: string,
+  userEmail?: string | null,
 ): Promise<DailyTaskResult | null> {
   try {
-    const date = startOfTodayUtc();
+    const userRow = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { timezone: true, email: true },
+    });
+    const date = startOfTodayLocal(userRow?.timezone ?? null);
     const existing = await prisma.userDailyTask.findUnique({
       where: {
         userId_date_taskType: { userId, date, taskType: "daily_login" },
@@ -300,7 +324,17 @@ export async function grantDailyLoginBonus(
       where: { userId },
       select: { id: true },
     });
-    if (!progress) return null; // nothing to grant against yet
+    if (!progress) {
+      await prisma.userProgress.upsert({
+        where: { userId },
+        create: newUserProgressCreate(
+          userId,
+          userEmail ?? userRow?.email ?? "unknown@learnrithm.local",
+          userRow?.timezone ?? null
+        ),
+        update: {},
+      });
+    }
     return await applyDailyTask(userId, "daily_login");
   } catch (err) {
     console.error("[grantDailyLoginBonus] failed", err);
@@ -310,10 +344,14 @@ export async function grantDailyLoginBonus(
 
 // ─── HTTP handlers ──────────────────────────────────────────────────────────
 
-/** GET /api/v2/user/daily-tasks → today's task list with completion status. */
+/** GET /api/v2/user/daily-tasks → today's (local-day) task list w/ status. */
 export const getDailyTasks = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
-  const date = startOfTodayUtc();
+  const userRow = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { timezone: true },
+  });
+  const date = startOfTodayLocal(userRow?.timezone ?? null);
 
   const rows = await prisma.userDailyTask.findMany({
     where: { userId: user.id, date },

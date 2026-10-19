@@ -115,7 +115,26 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
     // Create new user with Google account
     log.info('🆕 Creating new user with Google account');
 
-    // Non-blocking country detection - create user immediately, update country in background
+    const newUser = await prisma.user.create({
+      data: {
+        email: googleUser.email,
+        name: googleUser.name,
+        method: 'google',
+        googleId: googleUser.googleId,
+        image: googleUser.picture,
+        isVerified: true,
+        // BUG-032: leave country null (schema default) — the background IP-geo
+        // fill below sets it; never write the 'Unknown' sentinel.
+        lastLogin: new Date(),
+        createdAt: new Date(),
+        plan: 'free',
+      },
+    });
+
+    // Non-blocking country detection - create user first, update country in
+    // background AFTER create (previously this ran BEFORE create and hit a
+    // TDZ race: "Cannot access 'newUser' before initialization" whenever the
+    // geo promise resolved first, silently skipping the update).
     getUserCountryFromRequest(req)
       .then(detectedCountry => {
         if (detectedCountry) {
@@ -128,21 +147,6 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
         }
       })
       .catch(err => log.warn('Country detection failed:', err.message));
-
-    const newUser = await prisma.user.create({
-      data: {
-        email: googleUser.email,
-        name: googleUser.name,
-        method: 'google',
-        googleId: googleUser.googleId,
-        image: googleUser.picture,
-        isVerified: true,
-        country: 'Unknown', // Will be updated in background
-        lastLogin: new Date(),
-        createdAt: new Date(),
-        plan: 'free',
-      },
-    });
 
     // Non-blocking ad conversion tracking (consistent with email signup)
     dispatchRegistrationEvent({
@@ -479,7 +483,27 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
       // Create new user with Google
       log.info('🆕 Creating new user with Google (server auth code)');
 
-      // Non-blocking country detection - create user immediately, update country in background
+      const newUser = await prisma.user.create({
+        data: {
+          email: googleEmail,
+          name: googleName,
+          image: googlePicture,
+          method: 'google',
+          isVerified: true,
+          privacyPolicy: false,
+          password: null,
+          plan: 'free',
+          lastLogin: new Date().toISOString(),
+          // BUG-032: leave country null (schema default) — the background
+          // IP-geo fill below sets it; never write the 'Unknown' sentinel.
+          createdAt: new Date().toISOString(),
+        },
+      });
+
+      // Non-blocking country detection - create user first, update country in
+      // background AFTER create (previously this ran BEFORE create and hit a
+      // TDZ race: "Cannot access 'newUser' before initialization" whenever the
+      // geo promise resolved first, silently skipping the update).
       getUserCountryFromRequest(req)
         .then(detectedCountry => {
           if (detectedCountry) {
@@ -492,22 +516,6 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
           }
         })
         .catch(err => log.warn('Country detection failed:', err.message));
-
-      const newUser = await prisma.user.create({
-        data: {
-          email: googleEmail,
-          name: googleName,
-          image: googlePicture,
-          method: 'google',
-          isVerified: true,
-          privacyPolicy: false,
-          password: null,
-          plan: 'free',
-          lastLogin: new Date().toISOString(),
-          country: 'Unknown', // Will be updated in background
-          createdAt: new Date().toISOString(),
-        },
-      });
 
       user = newUser;
       // Non-blocking ad conversion tracking (consistent with email signup)

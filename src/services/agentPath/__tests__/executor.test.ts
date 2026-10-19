@@ -35,6 +35,11 @@ vi.mock("@/services/openai/openaiService", () => ({
   },
 }));
 
+// ── Mock video selection (real one would hit YouTube and stall the suite) ───
+vi.mock("@/services/course/adaptive/lessonGenerator", () => ({
+  selectVideoForLesson: vi.fn(async () => null),
+}));
+
 import { applyPlan, internals } from "@/services/agentPath/executor";
 import type { PathPlan, PlanAction } from "@/services/agentPath/types";
 import openaiService from "@/services/openai/openaiService";
@@ -185,6 +190,41 @@ describe("applyPlan — create on first run", () => {
         contentType: "Text",
       }),
     );
+  });
+
+  it("attaches a YouTube video to generated lessons via the adaptive video pipeline", async () => {
+    const { selectVideoForLesson } = await import("@/services/course/adaptive/lessonGenerator");
+    (selectVideoForLesson as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      videoId: "dQw4w9WgXcQ",
+      reason: "test selection",
+    });
+
+    await applyPlan("u1", makePlan([add("Equivalent Fractions")]));
+
+    // The video id rides the lesson object into the persisted sections
+    // (first run persists via createPathCourse; later runs via rebuildPathContent).
+    expect(createPathCourse).toHaveBeenCalledWith(
+      "u1",
+      expect.objectContaining({
+        sections: expect.arrayContaining([
+          expect.objectContaining({
+            subtopics: expect.arrayContaining([
+              expect.objectContaining({ title: expect.any(String), youtube: "dQw4w9WgXcQ" }),
+            ]),
+          }),
+        ]),
+      }),
+    );
+  });
+
+  it("still creates the lesson when video selection fails (video is best-effort)", async () => {
+    const { selectVideoForLesson } = await import("@/services/course/adaptive/lessonGenerator");
+    (selectVideoForLesson as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("yt down"));
+
+    const result = await applyPlan("u1", makePlan([add("Equivalent Fractions")]));
+
+    expect(result.created).toBe(true);
+    expect(result.lessonsAdded).toHaveLength(1);
   });
 
   it("creates nothing when there is no Path and the plan has no add_lesson actions", async () => {

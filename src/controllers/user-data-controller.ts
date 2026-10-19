@@ -78,6 +78,10 @@ export const getMe = async (req: Request, res: Response) => {
     // Profile showed "Not set" after every fresh login (F1 finding).
     birthDate: dbUser.birthDate ? new Date(dbUser.birthDate).toISOString() : null,
     country: dbUser.country,
+    // A1 hydration: the app can restore the AI language on fresh installs
+    // (the picker saves via POST /user/update-language; without this the
+    // backend value was write-only).
+    language: dbUser.language ?? null,
     method: dbUser.method,
     isVerified: dbUser.isVerified,
     // Handle lastLogin - it might be a string from MongoDB or a Date object
@@ -363,9 +367,11 @@ export const getProgress = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
 
   // Auto-grant `daily_login` XP — idempotent via the @@unique upsert, so the
-  // first progress fetch of the UTC day grants login XP exactly once. Errors
+  // first progress fetch of the user's LOCAL day grants login XP exactly once.
+  // Also lazily creates the UserProgress row for brand-new/login-only users
+  // (BUG-030) so the first dashboard open starts the streak engine. Errors
   // are swallowed (best-effort) so progress fetch never breaks on bonus failure.
-  await grantDailyLoginBonus(user.id);
+  await grantDailyLoginBonus(user.id, user.email);
 
   const userProgress = await prisma.userProgress.findUnique({
     where: { userId: user.id },

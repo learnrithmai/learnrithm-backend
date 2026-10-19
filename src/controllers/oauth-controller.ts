@@ -152,7 +152,8 @@ export const handleGoogleCallback = asyncWrapper(
             privacyPolicy: true,
             createdAt: new Date(),
             plan: 'free',
-            country: 'Unknown', // Will be updated in background
+            // BUG-032: leave country null (schema default) — the background
+            // IP-geo fill below sets it; never write the 'Unknown' sentinel.
           } as any,
         });
 
@@ -760,20 +761,12 @@ export const handleAppleCallback = asyncWrapper(
         const generatedPassword = Math.random().toString(36).slice(-12) + "Aa1!";
         const userName = name || "Apple User";
 
-        // OPTIMIZATION: Make country detection non-blocking
-        // Don't await IP geolocation - it can run in background
-        getUserCountryFromRequest(req)
-          .then(detectedCountry => {
-            if (detectedCountry) {
-              log.info(`[Apple OAuth] Background country detection: ${detectedCountry}`);
-              // Update user country in background if detected
-              prisma.user.update({
-                where: { id: newUser.id },
-                data: { country: detectedCountry }
-              }).catch(err => log.warn('Failed to update user country:', err.message));
-            }
-          })
-          .catch(err => log.warn('Country detection failed:', err.message));
+        // BUG-032: the country-detection block that used to sit here ran
+        // BEFORE `const newUser = await prisma.user.create` below and hit a
+        // TDZ race ("Cannot access 'newUser' before initialization") whenever
+        // the geo promise resolved first, silently skipping the update. The
+        // correctly-placed non-blocking fill further down (after create) does
+        // this job — no pre-create duplicate needed.
 
         log.info('📝 Creating user with data:', {
           name: userName,
@@ -795,7 +788,9 @@ export const handleAppleCallback = asyncWrapper(
             createdAt: new Date(),
             lastLogin: new Date(),
             plan: 'free',
-            country: 'Unknown', // Will be updated in background
+            // BUG-032: leave country null (schema default) — the non-blocking
+            // IP-geo fill further down sets it; never write the 'Unknown'
+            // sentinel.
           },
         });
 

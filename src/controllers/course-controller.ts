@@ -25,6 +25,7 @@ import { notifyCourseGenerated } from "@/services/oneSignalService";
 import { notifyTelegramActivity } from "@/services/telegramActivityNotifier";
 import { emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiring';
 import { generateCourseSummary } from '@/services/course/adaptive/courseSummaryService';
+import { syncSubtopicCompletion, parseContentSections } from '@/services/course/progressSync';
 import { extractLessonTitles } from '@/controllers/adaptive-course-controller';
 import { dispatchViewContentEvent } from "@/services/adTracking";
 
@@ -269,6 +270,61 @@ function enrichCourseMetadata(clientMetadata: unknown, content: string, mainTopi
   }
 }
 
+/**
+ * Keys the STRICT Prisma CourseMetadata composite actually accepts
+ * (prisma/schema.prisma `type CourseMetadata`). Hardening: POST /course used
+ * to spread raw client metadata straight into that composite, so any unknown
+ * key made Prisma reject the write and the endpoint 500. Callers are now
+ * allowlisted: known keys are picked, extras get a 400 with a clear message.
+ */
+const COURSE_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "contentPreGenerated",
+  "country",
+  "courseName",
+  "createdAt",
+  "curriculum",
+  "description",
+  "difficulty",
+  "educationLevel",
+  "failedConcepts",
+  "focusAreas",
+  "generatedAt",
+  "learningMaterials",
+  "mainTopic",
+  "materials",
+  "school",
+  "schoolName",
+  "source",
+  "topicsGenerationFailed",
+  "topicsCreated",
+  "topicsCreatedAt",
+  "type",
+]);
+
+/**
+ * Pick only allowlisted CourseMetadata keys out of a client-supplied object.
+ * Returns the picked metadata plus the rejected key names (empty when the
+ * input is missing or not a plain object).
+ */
+export function pickKnownMetadataKeys(metadata: unknown): {
+  metadata: Record<string, unknown>;
+  unknownKeys: string[];
+} {
+  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) {
+    return { metadata: {}, unknownKeys: [] };
+  }
+  const picked: Record<string, unknown> = {};
+  const unknownKeys: string[] = [];
+  for (const [key, value] of Object.entries(metadata as Record<string, unknown>)) {
+    if (COURSE_METADATA_KEYS.has(key)) {
+      picked[key] = value;
+    } else {
+      unknownKeys.push(key);
+    }
+  }
+  return { metadata: picked, unknownKeys };
+}
+
 /** GET /courses — list all courses for the authenticated user */
 export const listCourses = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
@@ -289,7 +345,9 @@ export const listCourses = async (req: Request, res: Response) => {
 /** GET /courses/dashboard — optimized list for dashboard (lightweight, limited) */
 export const listDashboardCourses = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
-  const limit = parseInt(req.query.limit as string) || 10;
+  // Capped: the select below now includes `content` (needed to count lessons
+  // and done flags) so an unbounded ?limit could pull a lot of lesson bodies.
+  const limit = Math.min(parseInt(req.query.limit as string) || 10, 50);
 
   const courses = await prisma.course.findMany({
     where: { userEmail: user.email },
@@ -305,22 +363,22 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
       contentType: true,
       difficulty: true,
       selectedSubtopics: true,
-      // Exclude heavy content and metadata fields
+      // BUG-034: content is the progress source the course-detail screen reads
+      // (sections[].subtopics[].done); it is counted below and stripped from
+      // the response. Metadata stays excluded.
+      content: true,
     },
     orderBy: { createdAt: "desc" }, // Fixed: Show newest created courses first
     take: limit,
   });
 
-  // Compute real lesson counts + completion. The Topic table turned out to be
-  // a dead pathway (nothing in either app's course-creation flow writes it —
-  // 33 rows across 539 courses, none ever completed), so it can only serve as
-  // a fallback. The REAL write path is: lessons = the selectedSubtopics the
-  // course was created with, completions = SubtopicCompletion rows written by
-  // POST /:id/subtopic/complete (both apps), progress = completions/selected —
-  // the exact formula completeSubtopic itself uses to store course.progress.
-  // course.progress is kept only as the last-resort fallback (it's only
-  // recalculated on completion events, so it goes stale when lessons are
-  // un-completed or the selection changes).
+  // Compute real lesson counts + completion. BUG-034: the content JSON is the
+  // PRIMARY source — the same sections/subtopics the course-detail screen
+  // (GET /course/:id/topics) renders — so the dashboard % equals the detail %
+  // by construction. Topic rows (refreshed at write time by
+  // services/course/progressSync) and the SubtopicCompletion ÷
+  // selectedSubtopics formula remain as fallbacks for courses whose content
+  // yields no lessons; stored course.progress stays the last resort.
   const courseIds = courses.map((c) => c.id);
   const [topicTotals, topicCompletions, subCompletions] = await Promise.all([
     prisma.topic.groupBy({
@@ -357,6 +415,15 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
   }
 
   const coursesWithCounts = courses.map((course) => {
+    // Content lesson count + done flags — exactly what the detail screen shows.
+    let contentLessons = 0;
+    let contentDone = 0;
+    for (const section of parseContentSections(course.content)) {
+      const lessons: any[] = section?.subtopics || [];
+      contentLessons += lessons.length;
+      contentDone += lessons.filter((lesson) => lesson?.done === true).length;
+    }
+
     const topics = topicStats.get(course.id);
     const selectedCount = course.selectedSubtopics
       ? course.selectedSubtopics.split(",").filter(Boolean).length
@@ -364,12 +431,18 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
 
     let totalLessons: number;
     let completedLessons: number;
-    if (topics && topics.total > 0) {
-      // Course carries Topic rows (legacy pilot data) — trust them.
+    if (contentLessons > 0) {
+      // Primary: the content JSON both apps render on the detail screen.
+      totalLessons = contentLessons;
+      completedLessons = contentDone;
+    } else if (topics && topics.total > 0) {
+      // Fallback: no parseable content lessons but Topic rows exist. Kept fresh
+      // by progressSync at write time (creation-seeded rows catch up on the
+      // next completion of any lesson in the course).
       totalLessons = topics.total;
       completedLessons = topics.done;
     } else if (selectedCount > 0) {
-      // Standard path: the selected subtopics are the lessons.
+      // Fallback: the selected subtopics are the lessons.
       totalLessons = selectedCount;
       completedLessons = subCompByCourse.get(course.id) ?? 0;
     } else {
@@ -381,8 +454,11 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
       totalLessons > 0
         ? Math.min(Math.round((completedLessons / totalLessons) * 100), 100)
         : course.progress;
+    // content is internal-only — never ship the lesson bodies on the list.
+    const { content: _content, ...courseLite } = course as any;
+    void _content;
     return {
-      ...course,
+      ...courseLite,
       totalLessons,
       completedLessons,
       progress: computedProgress,
@@ -397,6 +473,17 @@ export const listDashboardCourses = async (req: Request, res: Response) => {
 export const createCourse = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string };
   const data = CreateCourseSchema.parse(req.body);
+
+  // Hardening: metadata goes into the STRICT CourseMetadata composite — an
+  // unknown key used to 500 the whole create. Reject extras with a clear
+  // message instead of letting Prisma blow up.
+  const { metadata: clientMetadata, unknownKeys } = pickKnownMetadataKeys(data.metadata);
+  if (unknownKeys.length > 0) {
+    return res.status(400).json({
+      success: false,
+      message: `Invalid course metadata key(s): ${unknownKeys.join(", ")}. Allowed keys: ${[...COURSE_METADATA_KEYS].sort().join(", ")}.`,
+    });
+  }
 
   // Check for existing course with same mainTopic + subtopic
   const existing = await prisma.course.findFirst({
@@ -438,7 +525,7 @@ export const createCourse = async (req: Request, res: Response) => {
       courseIdentifier: data.courseIdentifier,
       videoId: data.videoId ?? null,
       description: data.description,
-      metadata: enrichCourseMetadata(data.metadata, data.content, data.mainTopic),
+      metadata: enrichCourseMetadata(clientMetadata, data.content, data.mainTopic),
       completed: false, // Required field - new courses start as incomplete
       progress: 0, // Required field - new courses start at 0% progress
       isFinalTopic: false, // Required field - new courses start as non-final topics; migration backfills ordering
@@ -660,135 +747,44 @@ export const completeSubtopic = async (req: Request, res: Response) => {
   if (!course) return res.status(404).json({ success: false, message: "Course not found" });
   if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
 
-  // Upsert subtopic completion
-  const existing = await prisma.subtopicCompletion.findFirst({
-    where: { courseId: id, subtopic, userEmail: user.email },
+  // BUG-034: both write paths (web here, mobile completeTopicHandler) now go
+  // through the shared pipeline — content done flag, SubtopicCompletion upsert,
+  // Topic.lessonCompleted refresh and stored course.progress — so every
+  // progress surface agrees no matter which app recorded the completion.
+  const result = await syncSubtopicCompletion({
+    courseId: id,
+    userEmail: user.email,
+    userId: user.id,
+    subtopicTitle: subtopic,
+    topics,
   });
 
-  let completion;
-  if (existing) {
-    if (existing.completed) {
-      return res.json({ success: true, message: "Subtopic already completed", completion: existing });
-    }
-    completion = await prisma.subtopicCompletion.update({
-      where: { id: existing.id },
-      data: { completed: true, topics },
-    });
-  } else {
-    completion = await prisma.subtopicCompletion.create({
-      data: { courseId: id, subtopic, topics, userEmail: user.email, userId: user.id, completed: true, certificateGenerated: false, createdAt: new Date(), updatedAt: new Date() } as any,
-    });
+  if (result.alreadyCompleted) {
+    return res.json({ success: true, message: "Subtopic already completed", completion: result.completion });
   }
 
-  // Recalculate course progress
-  const selectedSubtopics = course.selectedSubtopics ? course.selectedSubtopics.split(",").filter(Boolean) : [];
-  if (selectedSubtopics.length > 0) {
-    const completedCount = await prisma.subtopicCompletion.count({
-      where: { courseId: id, userEmail: user.email, completed: true },
-    });
-    const newProgress = Math.min(Math.round((completedCount / selectedSubtopics.length) * 100), 100);
-    const isComplete = newProgress >= 100;
-
-    await prisma.course.update({
-      where: { id },
-      data: { progress: newProgress, completed: isComplete },
-    });
-
+  if (result.progressUpdated) {
     // Trigger assignment for this subtopic specifically (fire-and-forget)
     triggerAssignmentGeneration(id, user, course, { subtopic, subtopicContent: topics });
 
-    // NEW: If course reached 100%, trigger completion events (certificate only now)
-    if (isComplete) {
+    // If course reached 100%, trigger completion events (certificate only now)
+    if (result.isComplete) {
       ensureCourseCompletionEvents(id, user, course).catch(err => {
         logger.error(`Error in auto-completion events for course ${id}: ${err.message}`);
       });
     }
   }
 
-    // Keep the Topic row in sync so the mobile course-detail progress (which
-    // reads Topic.lessonCompleted) reflects completions made from any app.
-    // Best-effort, non-blocking: the SubtopicCompletion row above is the
-    // source of truth.
-    void prisma.topic
-      .findMany({
-        where: { courseId: id },
-        select: { id: true, title: true },
-      })
-      .then((rows) => {
-        const match = rows.find(
-          (t) =>
-            (t.title || "").trim().toLowerCase() ===
-            (subtopic || "").trim().toLowerCase()
-        );
-        if (match) {
-          return prisma.topic.update({
-            where: { id: match.id },
-            data: { lessonCompleted: true },
-          });
-        }
-        return undefined;
-      })
-      .catch((err) =>
-        logger.warn("[Course] Failed to sync Topic.lessonCompleted:", err.message)
-      );
+  // ── Professor Jerry: subtopic completion = engagement signal (not an assessment) ──
+  void emitSubtopicCompletedEvent({
+    userId: user.id,
+    subtopic,
+    courseId: id,
+    mainTopic: course.mainTopic,
+    courseName: course.title,
+  }).catch(() => { /* engagement log never blocks completion */ });
 
-    // Also flip the lesson's `done` flag inside course.content — the flag the
-    // content-derived topics pipeline (topicControllerSimple) reads for the
-    // mobile course-detail progress bar. Without this, completions recorded
-    // from one app never move the other app's progress. Best-effort.
-    void (async () => {
-      try {
-        const fresh = await prisma.course.findUnique({
-          where: { id },
-          select: { content: true },
-        });
-        if (!fresh?.content) return;
-        const content = JSON.parse(fresh.content);
-        const sections = Array.isArray(content)
-          ? content
-          : Array.isArray(content?.sections)
-            ? content.sections
-            : Object.values(content || {}).find(
-                (v: unknown) => Array.isArray(v)
-              );
-        if (!Array.isArray(sections)) return;
-        let changed = false;
-        for (const section of sections as any[]) {
-          for (const lesson of section?.subtopics || []) {
-            if (
-              (lesson?.title || "").trim().toLowerCase() ===
-                (subtopic || "").trim().toLowerCase() &&
-              !lesson.done
-            ) {
-              lesson.done = true;
-              changed = true;
-            }
-          }
-        }
-        if (changed) {
-          await prisma.course.update({
-            where: { id },
-            data: { content: JSON.stringify(content) },
-          });
-        }
-      } catch (err) {
-        logger.warn(
-          "[Course] Failed to sync content done flag:",
-          (err as Error).message
-        );
-      }
-    })();
-
-    // ── Professor Jerry: subtopic completion = engagement signal (not an assessment) ──
-    void emitSubtopicCompletedEvent({
-      userId: user.id,
-      subtopic,
-      courseId: id,
-      mainTopic: course.mainTopic,
-      courseName: course.title,
-    }).catch(() => { /* engagement log never blocks completion */ });
-
-  res.json({ success: true, message: "Subtopic completed", completion });
+  res.json({ success: true, message: "Subtopic completed", completion: result.completion });
 };
 
 /** POST /courses/:id/complete — mark course as complete + create certificate */

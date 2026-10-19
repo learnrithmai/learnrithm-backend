@@ -10,6 +10,10 @@
  *  POST   /course/certificate/claim        — claim certificate (auth)
  *  GET    /course/certificate/verify       — verify certificate (no auth)
  *  GET    /course/stats                    — course + quiz stats
+ *  GET    /course/bookmarks                — my bookmarked courses (BUG-035)
+ *  PUT    /course/:id/bookmark             — bookmark course (BUG-035)
+ *  DELETE /course/:id/bookmark             — remove bookmark (BUG-035)
+ *  GET    /course/:id/bookmark             — bookmark status (BUG-035)
  *  GET    /course/:id                      — get single course
  *  PUT    /course/:id                      — update course
  *  DELETE /course/:id                      — delete course
@@ -47,6 +51,12 @@ import {
   verifyCertificate,
   submitFeedback,
 } from "@/controllers/course-controller";
+import {
+  addCourseBookmark,
+  removeCourseBookmark,
+  getCourseBookmarkStatus,
+  listCourseBookmarks,
+} from "@/controllers/courseBookmarkController";
 import { createTopicsInBackground } from "@/controllers/courseTopicsController";
 import { getCourseTopicsHandler as getCourseTopics } from "@/controllers/topicControllerSimple";
 import { generateRoadmap } from "@/controllers/roadmapController";
@@ -71,6 +81,14 @@ router.post("/fix-completion-status", frontendSessionAuth, asyncWrapper(fixCompl
 router.post("/certificate/claim", frontendSessionAuth, asyncWrapper(claimCertificate));
 router.get("/stats", frontendSessionAuth, asyncWrapper(getCourseStats));
 router.post("/feedback", frontendSessionAuth, asyncWrapper(submitFeedback));
+
+// ─── Course bookmarks (BUG-035 — per-user, server-side) ─────────────────
+// NOTE: /bookmarks MUST be registered before GET /:id below, or Express
+// would treat "bookmarks" as a course id.
+router.get("/bookmarks", frontendSessionAuth, asyncWrapper(listCourseBookmarks));
+router.put("/:id/bookmark", frontendSessionAuth, asyncWrapper(addCourseBookmark));
+router.delete("/:id/bookmark", frontendSessionAuth, asyncWrapper(removeCourseBookmark));
+router.get("/:id/bookmark", frontendSessionAuth, asyncWrapper(getCourseBookmarkStatus));
 
 // ─── Adaptive / personalized (Professor Jerry course engine) ─────────────
 router.post("/adaptive/remediation", frontendSessionAuth, aiRateLimiter, buildRemediationHandler);

@@ -33,6 +33,7 @@ import {
   appendDecisionLog,
 } from "./pathCourse";
 import openaiService from "../openai/openaiService";
+import { selectVideoForLesson } from "../course/adaptive/lessonGenerator";
 import logger from "../../utils/chalkLogger";
 
 // ---------------------------------------------------------------------------
@@ -60,6 +61,8 @@ export interface GeneratedLesson {
   theory: string;
   objective: string;
   done: boolean;
+  /** Attached at generation so mobile shows a video instantly (web self-heals). */
+  youtube?: string;
 }
 
 export interface JudgeVerdict {
@@ -116,7 +119,24 @@ async function generateLessonContent(
     language: "English",
   });
   const theory = result?.content ?? "";
-  return { title: topic, theory, objective, done: false };
+
+  // Same video pipeline as adaptive lessons (objective-aware query, scored
+  // candidates, quota-free search chain) — Path courses were shipping with
+  // zero videos because only the adaptive generator attached them. Best-effort:
+  // a failed search must never fail the lesson.
+  let youtube: string | undefined;
+  try {
+    const video = await selectVideoForLesson(
+      { title: topic, objective, concepts: [topic], estimatedMinutes: 10, difficulty: "medium" },
+      subject || topic,
+      difficultyToLevel(difficulty),
+    );
+    youtube = video?.videoId || undefined;
+  } catch (err) {
+    logger.warn("AgentPath", `video selection failed for "${topic}": ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  return { title: topic, theory, objective, done: false, youtube };
 }
 
 function parseVerdict(raw: string): JudgeVerdict {

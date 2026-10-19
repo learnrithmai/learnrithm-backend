@@ -232,10 +232,12 @@ describe('deliverBrief — push', () => {
     expect(out.push).toBe(true);
     // The push title carries the SAME random teacher who sent the email
     // ("Professor <name> …"), so the notification matches the email.
+    // Copy is deliberately SHORT (Peter 2026-10-18): notifications truncate and
+    // the diagnosis belongs in the email, never in the push.
     expect(mPush).toHaveBeenCalledWith(
       ['ExpoPushToken[abc]'],
-      expect.stringMatching(/^Professor \w+ assigned a course to you based on your weak points$/),
-      expect.stringContaining('word problems'),
+      'Professor Rita assigned you a new course',
+      'Based on your recent quizzes — tap to start it.',
       { destination: 'course/detail/507f1f77bcf86cd799439011' }
     );
     expect(mp.notificationLog.create).toHaveBeenCalledWith({
