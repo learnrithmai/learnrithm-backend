@@ -36,7 +36,6 @@ import type { PathRunOutcome, DossierMissedQuestion } from './types';
 
 const TAG = 'AgentPathComms';
 const MAX_SUBJECT_LEN = 60;
-const PUSH_BODY_MAX = 120;
 
 // Same onelink pattern as professorJerryComms — deep link straight into the
 // Path course on mobile (web falls back to the onelink landing page).
@@ -51,8 +50,6 @@ const BTN = (courseId: string) =>
   `<div style="text-align:center;margin:24px 0;"><a href="${COURSE_LINK(courseId)}" style="display:inline-block;padding:14px 36px;background:#4f46e5;color:#fff;text-decoration:none;border-radius:12px;font-weight:600;font-size:17px;">Start your course</a></div>`;
 const SIGN = (name: string, subject?: string) =>
   `<div class="signature"><p>— Professor ${name}${subject ? `, ${subject} Teacher` : ``}</p><p>Learnrithm AI</p></div>`;
-
-const truncate = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
 
 // ─── Evidence: the real missed question the email quotes (§12) ──────────────
 
@@ -377,16 +374,10 @@ async function sendPathPush(userId: string, outcome: PathRunOutcome, teacherName
     return false;
   }
 
-  // Peter's copy (2026-10-18): "Path" is internal jargon students never see —
-  // say what it is and WHY they got it (the planner's diagnosis is written in
-  // plain student language by design). Falls back to Jerry's own message.
-  const title = `Professor ${teacherName} assigned a course to you based on your weak points`;
-  const body = truncate(
-    outcome.plan.diagnosis
-      ? `Jerry spotted this in your recent quizzes: ${outcome.plan.diagnosis}`
-      : outcome.plan.student_message || 'Jerry rebuilt your course for you.',
-    PUSH_BODY_MAX,
-  );
+  // Peter's copy (2026-10-18): short hook — notifications get truncated and the
+  // diagnosis belongs in the email body, not here.
+  const title = `Professor ${teacherName} assigned you a new course`;
+  const body = 'Based on your recent quizzes — tap to start it.';
   const destination = `course/detail/${courseId}`;
 
   let anySent = false;

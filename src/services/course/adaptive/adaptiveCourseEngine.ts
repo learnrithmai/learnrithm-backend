@@ -96,7 +96,11 @@ export interface AdaptiveCourseResult {
 }
 
 const ENGINE_VERSION = 'adaptive-course-engine-v1';
-const MAX_CONCURRENT_LESSONS = 6;
+// BUG-004: at 6 concurrent workers, GLM throughput (~40 tok/s) made 15-30
+// lesson courses take 150-260s. 10 workers cut the wall roughly in half while
+// staying under the rate limits observed on the OpenAI-compat endpoint. No env
+// override existed for this; add one before making it tunable.
+const MAX_CONCURRENT_LESSONS = 10;
 
 // ---------------------------------------------------------------------------
 // Engine

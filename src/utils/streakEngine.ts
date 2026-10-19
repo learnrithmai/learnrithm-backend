@@ -33,6 +33,18 @@ export function localDayString(date: Date, timezone?: string | null): string {
   }
 }
 
+/**
+ * UTC-midnight `Date` for the calendar day `localDayString` names — i.e. the
+ * START of the user's LOCAL day expressed as a UTC instant. Use this as the
+ * storage/partition key for per-day rows (e.g. `UserDailyTask.date`) so
+ * "one row per day" means one row per LOCAL day — the exact same boundary
+ * `advanceDayStreak` advances on. It is a day key only; never compare it
+ * against wall-clock times.
+ */
+export function localDayStartUtc(date: Date, timezone?: string | null): Date {
+  return new Date(localDayString(date, timezone) + 'T00:00:00Z');
+}
+
 /** The user's current local hour (0–23) for scheduling the evening sweep. */
 export function localHour(date: Date, timezone?: string | null): number {
   const tz = timezone || 'UTC';

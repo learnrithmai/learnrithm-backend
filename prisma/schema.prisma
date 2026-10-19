@@ -1641,6 +1641,20 @@ model SubtopicCompletion {
   updatedAt            DateTime @db.Date
   userEmail            String
   userId               String   @db.ObjectId
+
+  @@index([courseId, userEmail, completed])
+}
+
+/// BUG-035 (2026-10-19): course bookmarks — server-side so they follow the
+/// user across devices (Peter's call; the collections feature stays local).
+model CourseBookmark {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  courseId  String   @db.ObjectId
+  createdAt DateTime @default(now())
+
+  @@unique([userId, courseId])
+  @@index([userId])
 }
 
 model Token {
@@ -1670,6 +1684,8 @@ model Topic {
   title           String
   updatedAt       DateTime @db.Date
   youtubeVideoId  String
+
+  @@index([courseId])
 }
 
 model TopicCount {
