@@ -62,6 +62,7 @@ export async function generateAdaptiveAssignment(userId: string): Promise<Adapti
       difficulty: plan.difficulty,
       estimatedMinutes: generated.estimatedMinutes,
       learningObjective: generated.learningObjective,
+      readingPassages: generated.passages ?? [],
       promptVersion: plan.promptVersion,
       strategy: plan.strategy,
       sourceType: plan.sourceType,

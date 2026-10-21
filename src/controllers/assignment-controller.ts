@@ -127,6 +127,9 @@ export const getAssignment = async (req: Request, res: Response) => {
 
     const assignmentWithRelations = {
       ...assignment,
+      // Normalize absent/null readingPassages (older assignments) to [] so clients
+      // can rely on the field's shape.
+      readingPassages: Array.isArray(assignment.readingPassages) ? assignment.readingPassages : [],
       submission: submission ? {
         ...submission,
         grade
@@ -167,7 +170,10 @@ export const getAssignmentQuestions = async (req: Request, res: Response) => {
       const { correctAnswer, acceptableAnswers, ...rest } = q;
       return rest;
     });
-    res.json({ success: true, questions });
+    // Reading passages the questions refer to (adaptive engine). Rendered above
+    // the questions by clients; [] for assignments without passage-based questions.
+    const readingPassages = Array.isArray(assignment.readingPassages) ? assignment.readingPassages : [];
+    res.json({ success: true, questions, readingPassages });
   } catch (error) {
     logger.error("Assignment", `Error in getAssignmentQuestions: ${error}`);
     res.status(500).json({ success: false, message: "Internal server error" });

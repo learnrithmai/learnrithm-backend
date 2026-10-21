@@ -31,7 +31,7 @@ export const ADAPTIVE_CONFIG = {
 
   // AI generation
   MODEL: undefined as string | undefined, // inherit openAIService default (OPENAI_MODEL)
-  MAX_TOKENS: 1600, // cost ceiling per call — a 5-question JSON w/ 1-line explanations fits in ~1000; gpt-5 reasoning no longer inflates this (reasoning_effort minimal)
+  MAX_TOKENS: 4000, // cost ceiling per call — a 5-question JSON w/ explanations ~1000; reading-comprehension assignments may add 2-3 passages × up to 350 words (~1400 tokens), which truncated at the old 1600 ceiling
   TIMEOUT_MS: 120000,
   GENERATION_RETRIES: 1, // one zod-failure retry (re-prompt)
 } as const;
