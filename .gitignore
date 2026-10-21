@@ -64,3 +64,6 @@ eslint.config.js
 /nelly-report.ts
 /suppression-check.ts
 /.probe-*.ts
+
+# local scratch/e2e scripts (contain no secrets but stay local)
+.*.ts
