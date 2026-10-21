@@ -66,11 +66,19 @@ export interface GeneratedQuestion {
   explanation?: string;
 }
 
+/** A reading passage the assignment's questions refer to ("the text", "the passage"). */
+export interface ReadingPassage {
+  title: string;
+  text: string;
+}
+
 /** The AI generator's output: a full question-based assignment. */
 export interface GeneratedAdaptiveAssignment {
   title: string;
   description: string;
   learningObjective: string;
   estimatedMinutes: number;
+  /** Reading passages referenced by the questions ([] when no question cites a text). */
+  passages: ReadingPassage[];
   questions: GeneratedQuestion[];
 }

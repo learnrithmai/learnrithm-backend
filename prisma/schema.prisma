@@ -1153,6 +1153,10 @@ model Assignment {
   sourceType         String?
   sourceIds          String[] @db.ObjectId
   conceptIds         String[] @db.ObjectId
+  /// Reading passages referenced by this assignment's questions (adaptive engine).
+  /// Array of { title: string, text: string }. Optional — older assignments and
+  /// pure-math assignments have none.
+  readingPassages    Json?
   title            String
   userEmail        String
   userId           String   @db.ObjectId

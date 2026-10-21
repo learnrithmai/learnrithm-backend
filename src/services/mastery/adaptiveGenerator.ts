@@ -6,7 +6,7 @@
  */
 import openAIService from '@/services/openai/openaiService';
 import { ADAPTIVE_CONFIG as C } from '@/services/mastery/adaptiveConfig';
-import { parseGeneratedAssignment } from '@/services/mastery/adaptiveValidator';
+import { parseGeneratedAssignment, questionReferencesPassage } from '@/services/mastery/adaptiveValidator';
 import { findArithmeticErrors } from '@/services/mastery/adaptiveMathCheck';
 import type { AdaptivePlan, GeneratedAdaptiveAssignment } from '@/services/mastery/adaptiveTypes';
 
@@ -23,12 +23,19 @@ PLAN:
 - Assignment type: ${plan.assignmentType}
 - Target difficulty: ${plan.difficulty}
 
+PASSAGES (reading-comprehension support):
+- If ANY question references "the text", "the passage", or similar, you MUST include every referenced passage in "passages" — as full, self-contained reading texts the student can actually read.
+- Questions that reference a passage are ONLY allowed if that passage exists in "passages". Do not reference texts that don't exist.
+- Each passage is { "title": string, "text": string } where "text" is the complete reading text, 150-350 words.
+- If no question references a text, return "passages": [].
+
 Generate a JSON object EXACTLY like:
 {
   "title": string (short, must include the topic),
   "description": string (1-2 sentences),
   "learningObjective": string,
   "estimatedMinutes": number (5-30),
+  "passages": [ { "title": string, "text": string (150-350 words, the actual reading text) } ] (follow the PASSAGES rules; [] when no question cites a text),
   "questions": exactly ${count} items, each:
     { "type": "mcq"|"true_false"|"numeric"|"short_answer", "prompt": string, "options": string[] (for mcq only), "correctAnswer": string, "acceptableAnswers": string[] (optional, for numeric/short_answer), "points": number, "difficulty": "foundation"|"standard"|"intermediate"|"advanced"|"challenge", "explanation": string (ONE sentence, under 25 words) }
 }
@@ -64,6 +71,18 @@ export async function generateAssignment(plan: AdaptivePlan): Promise<GeneratedA
         throw new Error(
           `Arithmetic check failed on ${bad.length} question(s): ` +
             bad.map((b) => `"${b.prompt.slice(0, 50)}" → ${b.answer}, expected ${b.expected}`).join('; '),
+        );
+      }
+      // Deterministic passage-grounding check: a question that cites "the text"
+      // / "the passage" with NO passages in the payload is unusable — the student
+      // sees questions about texts they were never given (the phantom-passage
+      // bug). Failing the attempt triggers the existing retry loop.
+      if (
+        assignment.questions.some((q) => questionReferencesPassage(q.prompt)) &&
+        assignment.passages.length === 0
+      ) {
+        throw new Error(
+          'Passage grounding check failed: question(s) reference "the text"/"the passage" but "passages" is empty',
         );
       }
       return assignment;
