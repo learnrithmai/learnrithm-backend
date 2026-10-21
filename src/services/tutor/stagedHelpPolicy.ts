@@ -19,7 +19,7 @@
  * flips off permanently once a full answer is revealed (answerRevealed).
  *
  * SCOPE / CONSTRAINTS
- *  - Nothing here touches the live tutor loop. See INTEGRATION.md for the
+ *  - Nothing here touches the live tutor loop. See docs/tutor-staged-help-INTEGRATION.md for the
  *    exact wiring point (langchain-chat-service.ts streamChat).
  *  - Measurement records are PLAIN DATA. Deliberately NO Prisma model — that
  *    is a human decision flagged in INTEGRATION.md.
