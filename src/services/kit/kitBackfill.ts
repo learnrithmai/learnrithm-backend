@@ -99,7 +99,7 @@ async function runBackfill(): Promise<void> {
       } catch (err) {
         state.failed++;
         state.lastError = err instanceof Error ? err.message.slice(0, 160) : String(err);
-        if (state.failedEmails.length < 25) state.failedEmails.push(u.email);
+        if (state.failedEmails.length < 2000) state.failedEmails.push(u.email);
         logger.warn(`[KitBackfill] ${u.email} failed: ${state.lastError}`);
       }
       await sleep(CALL_GAP_MS);
