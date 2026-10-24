@@ -20,6 +20,8 @@ interface BackfillState {
   startedAt: string | null;
   finishedAt: string | null;
   lastError: string | null;
+  /** First N failing emails — consistent 404s look like Kit-suppressed accounts. */
+  failedEmails: string[];
 }
 
 const state: BackfillState = {
@@ -31,6 +33,7 @@ const state: BackfillState = {
   startedAt: null,
   finishedAt: null,
   lastError: null,
+  failedEmails: [],
 };
 
 export function getKitBackfillStatus(): BackfillState {
@@ -96,6 +99,7 @@ async function runBackfill(): Promise<void> {
       } catch (err) {
         state.failed++;
         state.lastError = err instanceof Error ? err.message.slice(0, 160) : String(err);
+        if (state.failedEmails.length < 25) state.failedEmails.push(u.email);
         logger.warn(`[KitBackfill] ${u.email} failed: ${state.lastError}`);
       }
       await sleep(CALL_GAP_MS);
@@ -121,6 +125,7 @@ export function startKitBackfill(): BackfillState {
   state.startedAt = new Date().toISOString();
   state.finishedAt = null;
   state.lastError = null;
+  state.failedEmails = [];
   // Fire-and-forget — survives the HTTP request like the schedulers do
   void runBackfill();
   return getKitBackfillStatus();
