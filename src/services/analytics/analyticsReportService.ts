@@ -1590,7 +1590,7 @@ async function sendAnalyticsEmail(
         to: email,
         subject: title,
         html: emailContent
-      });
+      }, { kind: "internal" });
     }
 
     // Update report as sent - using console log until Prisma client is updated

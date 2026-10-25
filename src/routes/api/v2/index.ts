@@ -19,6 +19,7 @@ import adminRouter from "./admin";
 import paymentRouter from "./payment";
 import streakRouter from "./streak";
 import emailWebhookRouter from "./emailWebhook";
+import emailUnsubscribeRouter from "./emailUnsubscribe";
 import aiRouter from "./ai";
 import chatRouter from "./chat";
 import avatarRouter from "./avatar";
@@ -58,6 +59,7 @@ router.use("/oauth", oauthRouter);
 router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhooks
 router.use("/exams", examsRouter); // exam bank catalog (public — powers pre-signup exam picker)
 router.use("/webhooks", emailWebhookRouter); // email-provider webhooks (auth via producer-signature HMAC)
+router.use("/email", emailUnsubscribeRouter); // one-click unsubscribe (auth via HMAC token in URL — PUBLIC by design)
 
 //* ---------- Protected routes ------------
 router.use("/user", user);

@@ -15,6 +15,7 @@ export const SUPPRESSION_TYPES = {
   hard: "email_bounce_hard",
   soft: "email_bounce_soft",
   complaint: "email_spam_complaint",
+  unsub: "email_unsubscribed",
 } as const;
 
 const SOFT_BOUNCE_WINDOW_DAYS = 14;
@@ -65,6 +66,26 @@ export async function isEmailSuppressed(email: string): Promise<boolean> {
   } catch (err) {
     // Never block mail because the suppression lookup failed
     logger.error("EmailSuppression", `suppression check failed for ${normalized}: ${err instanceof Error ? err.message : err}`);
+    return false;
+  }
+}
+
+/**
+ * True if the recipient one-click-unsubscribed (RFC 8058) or used the footer
+ * link. Blocks NON-essential mail only — account security mail (verification,
+ * password reset) still delivers, per transactional-mail exception.
+ */
+export async function isEmailUnsubscribed(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  try {
+    const n = await prisma.notifier.count({
+      where: { email: normalized, notifyType: SUPPRESSION_TYPES.unsub },
+    });
+    return n > 0;
+  } catch (err) {
+    // Never block mail because the lookup failed
+    logger.error("EmailSuppression", `unsub check failed for ${normalized}: ${err instanceof Error ? err.message : err}`);
     return false;
   }
 }
