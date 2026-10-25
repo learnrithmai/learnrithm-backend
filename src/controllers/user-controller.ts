@@ -742,7 +742,7 @@ ${JSON.stringify(userDataExport, null, 2)}
           to: user.email,
           subject,
           html: emailContent,
-        });
+        }, { kind: "essential" });
 
         res.status(200).json({
           success: true,

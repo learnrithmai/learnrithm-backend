@@ -6,7 +6,9 @@ import nodemailer, { SendMailOptions, SentMessageInfo } from "nodemailer";
 import { Attachment } from "nodemailer/lib/mailer";
 import { STANDARD_FROM_ADDRESS } from "@/config/email/emailConstants";
 import { TEACHER_REPLY_TO, pickRandomTeacher } from "@/services/email/teacherIdentity";
-import { isEmailSuppressed } from "@/services/email/emailSuppression";
+import { isEmailSuppressed, isEmailUnsubscribed } from "@/services/email/emailSuppression";
+import { evaluateSend, isEssentialOnlyMode, EmailKind } from "@/services/email/emailGate";
+import { unsubUrls, LIST_UNSUBSCRIBE_MAILTO } from "@/services/email/unsubscribeToken";
 import dns from 'dns';
 import { promisify } from 'util';
 import * as path from 'path';
@@ -112,10 +114,23 @@ const resolveHost = async (hostname: string, maxRetries = 3): Promise<string> =>
   throw new Error(`Failed to resolve ${hostname} after ${maxRetries} attempts`);
 };
 
+/** Fake-success info for gate-suppressed sends — callers proceed unchanged. */
+const fakeSendInfo = (response: string, from: string, to: string): SentMessageInfo =>
+  ({
+    messageId: `gate-${Date.now()}`,
+    accepted: [] as string[],
+    rejected: [to],
+    response,
+    envelope: { from, to },
+    messageTime: Date.now(),
+    messageSize: 0,
+  }) as unknown as SentMessageInfo;
+
 export const sendEmail = async (
   mailOptions: SendMailOptions,
-  retries = 3
+  opts?: { retries?: number; kind?: EmailKind }
 ): Promise<SentMessageInfo | null> => {
+  const retries = opts?.retries ?? 3;
   const env = getNodeEnv();
   const isTestEnv = env === 'test';
   const isDevEnv = env === 'development';
@@ -159,21 +174,51 @@ export const sendEmail = async (
     throw new Error('SMTP credentials not configured');
   }
 
-  // Reputation guard: never mail an address that hard-bounced, soft-bounced
-  // recently, or marked us as spam (fed by the ZeptoMail webhook). Skipped
-  // sends return a fake-success info so callers keep working unchanged.
+  // --- Send gate (services/email/emailGate.ts) ---
+  // Layers: bounce/complaint suppression (always blocks) → unsubscribe
+  // (blocks non-essential only) → EMAIL_ESSENTIAL_ONLY recovery switch
+  // (blocks "standard" kinds; Jerry/teacher-pool/assignment mail ships via
+  // push instead). Suppressed sends return fake-success so caller flows are
+  // unaffected. The kind is chosen at each call site: essential wrappers and
+  // the data-export controller pass "essential"; analytics reports pass
+  // "internal"; everything else defaults to "standard".
+  const kind: EmailKind = opts?.kind ?? "standard";
   const firstTo = (Array.isArray(mailOptions.to) ? String(mailOptions.to[0]) : String(mailOptions.to ?? "")).trim().toLowerCase();
-  if (firstTo && (await isEmailSuppressed(firstTo))) {
-    logger.warn(`[EMAIL] Skipping ${firstTo} — suppressed (bounce/complaint history)`);
-    return {
-      messageId: `suppressed-${Date.now()}`,
-      accepted: [] as string[],
-      rejected: [firstTo],
-      response: "250 2.0.0 suppressed (bounce/complaint history)",
-      envelope: { from: mailOptions.from as string || "", to: [firstTo] },
-      messageTime: Date.now(),
-      messageSize: 0,
-    } as unknown as SentMessageInfo;
+  if (firstTo) {
+    const [hardSuppressed, unsubscribed] = await Promise.all([
+      isEmailSuppressed(firstTo),
+      isEmailUnsubscribed(firstTo),
+    ]);
+    const decision = evaluateSend(kind, {
+      hardSuppressed,
+      unsubscribed,
+      essentialOnly: isEssentialOnlyMode(),
+    });
+    if (!decision.allow) {
+      logger.warn(
+        `[EMAIL] ⛔ Gate blocked ${kind} email to ${firstTo} (${decision.reason}) — subject: ${mailOptions.subject}`,
+      );
+      return fakeSendInfo(`250 2.0.0 gate: ${decision.reason}`, mailOptions.from as string || "", firstTo);
+    }
+
+    // RFC 8058 unsubscribe headers — Google/Yahoo bulk-sender requirement.
+    if (firstTo.includes("@")) {
+      const { oneClickUrl } = unsubUrls(firstTo);
+      mailOptions.headers = {
+        ...((mailOptions.headers as Record<string, string>) ?? {}),
+        "List-Unsubscribe": `<${oneClickUrl}>, ${LIST_UNSUBSCRIBE_MAILTO}`,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      };
+
+      // Visible unsubscribe link appended to the rendered body of essential
+      // mail (done here, once, so every template gets it for free).
+      if (kind === "essential" && typeof mailOptions.html === "string") {
+        mailOptions.html = mailOptions.html.replace(
+          /<\/body>/i,
+          `<div style="text-align:center;padding:16px;color:#9ca3af;font-size:12px;"><a href="${unsubUrls(firstTo).linkUrl}" style="color:#9ca3af;">Unsubscribe</a></div></body>`,
+        );
+      }
+    }
   }
 
   const attemptSend = async (attempt = 1): Promise<SentMessageInfo | null> => {
@@ -507,7 +552,7 @@ export const sendResetPasswordEmail = async (
     attachments,
   };
 
-  const mailInfo = await sendEmail(mailOptions);
+  const mailInfo = await sendEmail(mailOptions, { kind: "essential" });
   console.log("Message: %s", JSON.stringify(mailInfo));
   logger.info(
     `An e-mail has been sent to ${user.email} with further instructions.`,
@@ -541,7 +586,7 @@ export const sendSuccessResetPasswordEmail = async (
     attachments,
   };
 
-  const mailInfo = await sendEmail(mailOptions);
+  const mailInfo = await sendEmail(mailOptions, { kind: "essential" });
   console.log("Message: %s", JSON.stringify(mailInfo));
   logger.info(
     `An e-mail has been sent to ${user.email} with further instructions.`,
@@ -601,7 +646,7 @@ export const sendVerificationEmail = async (
       attachments,
     };
 
-    const mailInfo = await sendEmail(mailOptions);
+    const mailInfo = await sendEmail(mailOptions, { kind: "essential" });
     console.log(`[VERIFICATION] ✅ Verification email sent successfully to ${user.email}`);
     logger.info(`An e-mail has been sent to ${user.email} with verification instructions.`);
     return mailInfo;
@@ -667,7 +712,7 @@ export const sendRegisterEmail = async (user: User): Promise<void> => {
     attachments,
   };
 
-  const mailInfo = await sendEmail(mailOptions);
+  const mailInfo = await sendEmail(mailOptions, { kind: "essential" });
   console.log("Message: %s", JSON.stringify(mailInfo));
   logger.info(`A welcome email has been sent to ${user.email}`);
 };
@@ -778,7 +823,7 @@ export const sendSocialChannelsInvitationEmail = async (user: User): Promise<voi
     attachments,
   };
 
-  const mailInfo = await sendEmail(mailOptions);
+  const mailInfo = await sendEmail(mailOptions, { kind: "essential" });
   console.log("Social channels invitation email sent: %s", JSON.stringify(mailInfo));
   logger.info(`A social channels invitation email has been sent to ${user.email}`);
 };
@@ -1190,7 +1235,7 @@ export const sendDynamicEmail = async (
   };
 
   try {
-    const mailInfo = await sendEmail(mailOptions);
+    const mailInfo = await sendEmail(mailOptions, { kind: "essential" });
     logger.info(
       `Email sent to ${user.email} for event ${event} with info: ${JSON.stringify(
         mailInfo
