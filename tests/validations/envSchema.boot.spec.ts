@@ -38,19 +38,22 @@ function runBootProbe(env: Record<string, string | undefined>) {
 }
 
 describe('boot-time env validation', () => {
-  it('fails boot when JWT_SECRET is absent', () => {
+  // Each case spawns a real child process (tsx + full env parse); under a
+  // loaded parallel suite that can take >10s, so give these a generous
+  // per-test timeout instead of the 5s default.
+  it('fails boot when JWT_SECRET is absent', { timeout: 120_000 }, () => {
     const res = runBootProbe({});
     expect(res.status, `expected non-zero exit, got stdout=${res.stdout} stderr=${res.stderr}`).not.toBe(0);
     expect(`${res.stdout}\n${res.stderr}`).toContain('JWT_SECRET');
   });
 
-  it('fails boot when JWT_SECRET is an empty string', () => {
+  it('fails boot when JWT_SECRET is an empty string', { timeout: 120_000 }, () => {
     const res = runBootProbe({ JWT_SECRET: '' });
     expect(res.status).not.toBe(0);
     expect(`${res.stdout}\n${res.stderr}`).toContain('JWT_SECRET');
   });
 
-  it('boots clean when JWT_SECRET is provided (positive control)', () => {
+  it('boots clean when JWT_SECRET is provided (positive control)', { timeout: 120_000 }, () => {
     const res = runBootProbe({ JWT_SECRET: 'test-only-boot-secret-for-probe' });
     expect(res.status, `expected exit 0, got stdout=${res.stdout} stderr=${res.stderr}`).toBe(0);
     expect(res.stdout).toContain('ENV_BOOT_OK');
