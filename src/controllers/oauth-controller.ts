@@ -1080,7 +1080,19 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
 export const linkSocialAccount = asyncWrapper(
   async (req: Request, res: Response) => {
     try {
-      const { userId, provider } = req.body;
+      const { userId: bodyUserId, provider } = req.body;
+      // SECURITY: this route is mounted behind frontendSessionAuth. The target
+      // account is the SESSION user's — the body userId (legacy) may only
+      // restate it, and the route was previously open to any unauthenticated
+      // caller flipping any account's auth method.
+      const sessionUserId = (req as any).user?.id;
+      if (!sessionUserId) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      if (bodyUserId && bodyUserId !== sessionUserId) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const userId = sessionUserId;
 
       const user = await prisma.user.findUnique({
         where: { id: userId },
@@ -1127,7 +1139,17 @@ export const linkSocialAccount = asyncWrapper(
 export const unlinkSocialAccount = asyncWrapper(
   async (req: Request, res: Response) => {
     try {
-      const { userId, provider } = req.body;
+      const { userId: bodyUserId, provider } = req.body;
+      // SECURITY: session-owned target only (see linkSocialAccount) — this
+      // route previously mutated any userId's auth method unauthenticated.
+      const sessionUserId = (req as any).user?.id;
+      if (!sessionUserId) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+      if (bodyUserId && bodyUserId !== sessionUserId) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const userId = sessionUserId;
 
       const user = await prisma.user.findUnique({
         where: { id: userId },

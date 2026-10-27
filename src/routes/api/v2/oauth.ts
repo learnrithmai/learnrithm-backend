@@ -11,6 +11,7 @@ import {
   appleOAuthHealthCheck,
 } from "@controllers/oauth-controller";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
+import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { z } from "zod";
 
 const router = Router({ mergeParams: true });
@@ -238,6 +239,8 @@ const linkSocialAccountSchema = {
  *   post:
  *     summary: Link social account to existing email account
  *     tags: [OAuth]
+ *     security:
+ *       - bearerAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -277,7 +280,16 @@ const linkSocialAccountSchema = {
  *                 user:
  *                   $ref: '#/components/schemas/User'
  */
-router.post("/link", validate(linkSocialAccountSchema), asyncWrapper(linkSocialAccount));
+// SECURITY: these mutate auth methods and were previously unauthenticated
+// (any caller could flip any userId's auth method). Both now require a
+// verified session, and the controllers verify the session user owns the
+// target account.
+router.post(
+  "/link",
+  frontendSessionAuth,
+  validate(linkSocialAccountSchema),
+  asyncWrapper(linkSocialAccount),
+);
 
 const unlinkSocialAccountSchema = {
   body: z.object({
@@ -292,6 +304,8 @@ const unlinkSocialAccountSchema = {
  *   post:
  *     summary: Unlink social account from user account
  *     tags: [OAuth]
+ *     security:
+ *       - bearerAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -322,6 +336,11 @@ const unlinkSocialAccountSchema = {
  *                 user:
  *                   $ref: '#/components/schemas/User'
  */
-router.post("/unlink", validate(unlinkSocialAccountSchema), asyncWrapper(unlinkSocialAccount));
+router.post(
+  "/unlink",
+  frontendSessionAuth,
+  validate(unlinkSocialAccountSchema),
+  asyncWrapper(unlinkSocialAccount),
+);
 
 export default router;
