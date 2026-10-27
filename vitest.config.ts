@@ -19,8 +19,10 @@ export default defineConfig({
     testTimeout: 20_000,
     hookTimeout: 30_000,
     // Cap worker parallelism: forks x NODE_OPTIONS heap (4096MB) on an 8GB
-    // machine OOMs/swaps at the default parallelism.
-    poolOptions: { forks: { maxForks: 4, minForks: 1 } },
+    // machine (with a local mongod running) OOMs at the default parallelism —
+    // at 4 forks a worker was killed during teardown (ERR_IPC_CHANNEL_CLOSED
+    // took the reporter down with it). 2 forks keeps the full run stable.
+    poolOptions: { forks: { maxForks: 2, minForks: 1 } },
   },
   resolve: {
     alias: {
