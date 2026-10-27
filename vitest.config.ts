@@ -6,6 +6,21 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     setupFiles: ['./tests/setup.ts'],
+    // Scope to this checkout's own suites only. Without an explicit include,
+    // vitest also collects every git worktree under .worktrees/ (other
+    // branches with their own tests + alias expectations), which doubles the
+    // file count (236 vs ~125), inflates collect time by minutes, and
+    // reports mass failures that do not belong to this tree.
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'tests/**/*.{test,spec}.{ts,tsx}'],
+    // dd stabilization: the real-Mongo e2e suites (avatar ledger, quiz
+    // journeys) legitimately run multi-second journeys and only breach the
+    // 5s default when the suite runs 12-wide on a loaded machine. 20s keeps
+    // genuine hangs visible without flagging load-induced timeouts.
+    testTimeout: 20_000,
+    hookTimeout: 30_000,
+    // Cap worker parallelism: forks x NODE_OPTIONS heap (4096MB) on an 8GB
+    // machine OOMs/swaps at the default parallelism.
+    poolOptions: { forks: { maxForks: 4, minForks: 1 } },
   },
   resolve: {
     alias: {
