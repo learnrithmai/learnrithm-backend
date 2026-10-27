@@ -97,10 +97,13 @@ router.get("/apple/health", asyncWrapper(appleOAuthHealthCheck));
  *                 description: Apple user identifier (sub from JWT)
  *               name:
  *                 type: string
- *                 description: User's full name (only on first sign-in)
+ *                 description: User's full name (only on first sign-in; display hint)
  *               email:
  *                 type: string
- *                 description: User's email (only on first sign-in)
+ *                 description: >
+ *                   Client-supplied email. DISPLAY HINT ONLY — ignored for
+ *                   identity matching, linking, and account creation. Identity
+ *                   always comes from the verified identity token's email.
  *     responses:
  *       200:
  *         description: Login/signup successful

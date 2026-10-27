@@ -543,8 +543,22 @@ export const handleAppleCallback = asyncWrapper(
         // Normalize name (use frontend-provided name as fallback)
         const normalizedName = normalizeAppleName(appleName, tokenName);
 
-        // For returning users, prioritize stored email/name from frontend over token
-        const email = appleEmail || tokenEmail;
+        // SECURITY: the identity email comes ONLY from the cryptographically
+        // verified Apple identity token. It previously preferred the raw
+        // request body (`appleEmail || tokenEmail`), so any caller holding a
+        // valid Apple identity token for THEIR OWN Apple ID could post a
+        // victim's address and be matched + auto-linked into the victim's
+        // account (the email below drives the findUnique and every
+        // appleId-binding update). The client body `email` is a display hint
+        // at most and is never used for identity matching, linking, or
+        // account creation.
+        if (appleEmail && tokenEmail && appleEmail.trim().toLowerCase() !== tokenEmail) {
+          log.warn('[Apple OAuth] Client-supplied email ignored for identity (differs from verified token email)', {
+            hasClientEmail: true,
+            matchesToken: false
+          });
+        }
+        const email = tokenEmail;
         const name = normalizedName || appleName;
 
         // Handle private email case
@@ -901,10 +915,37 @@ export const handleAppleCallback = asyncWrapper(
 export const handleAppleWithPrivateEmail = asyncWrapper(
   async (req: Request, res: Response) => {
     try {
-      const { appleId, email, name, accessToken, refreshToken } = req.body;
+      // SECURITY: this endpoint previously issued session tokens for any
+      // method:'apple' account given ONLY an email address — no Apple
+      // credential was verified anywhere (accessToken/refreshToken were
+      // destructured and never checked). That was the takeover leg of the
+      // Apple OAuth chain. Login into an EXISTING account now requires a
+      // verified Apple identity token bound to that account; a bare email can
+      // only ever create a brand-new unverified account.
+      const { appleId, email, name, identityToken } = req.body;
 
       if (!appleId || !email) {
         return res.status(400).json({ error: 'Apple ID and email are required' });
+      }
+
+      // Verify the Apple identity token when the client presents one.
+      let verifiedSub: string | null = null;
+      if (identityToken) {
+        try {
+          const payload = await appleSignin.verifyIdToken(identityToken, {
+            audience: appleOAuthConfig.appId,
+          });
+          if (payload.sub !== appleId) {
+            log.warn('[Apple private-email] identity token sub does not match body appleId');
+            return res.status(401).json({ error: 'Apple user ID mismatch' });
+          }
+          verifiedSub = payload.sub;
+        } catch (verifyError: any) {
+          log.warn('[Apple private-email] identity token verification failed', {
+            name: verifyError?.name
+          });
+          return res.status(401).json({ error: 'Invalid Apple identity token' });
+        }
       }
 
       // Check if user already exists with this email and Apple method
@@ -916,11 +957,36 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
       });
 
       if (existingUserByAppleId) {
-        // User already signed up - log them in
-        const authData = await generateAuthTokens(existingUserByAppleId as any);
-        const userInterface = toUserInterface(existingUserByAppleId);
+        // Logging into an existing account requires proof that the caller owns
+        // the Apple ID bound to it. An email alone (even one that matches an
+        // Apple-method account) must never yield tokens for that account.
+        if (!verifiedSub) {
+          log.warn('[Apple private-email] login attempt for existing account without verified Apple credential');
+          return res.status(401).json({
+            error: 'Apple identity token is required to sign in to an existing account.',
+          });
+        }
+        const ownsAccount =
+          !existingUserByAppleId.appleId || existingUserByAppleId.appleId === verifiedSub;
+        if (!ownsAccount) {
+          log.warn('[Apple private-email] verified Apple ID does not own the matched account');
+          return res.status(403).json({ error: 'This Apple account is not linked to that email address.' });
+        }
 
-        log.info(`Apple login with private email for existing user: ${email}`);
+        // Bind the Apple ID if the account predates binding (migration case).
+        let userToLogin = existingUserByAppleId;
+        if (!existingUserByAppleId.appleId) {
+          userToLogin = await prisma.user.update({
+            where: { id: existingUserByAppleId.id },
+            data: { appleId: verifiedSub, lastLogin: new Date() },
+          });
+        }
+
+        // User verified - log them in
+        const authData = await generateAuthTokens(userToLogin as any);
+        const userInterface = toUserInterface(userToLogin);
+
+        log.info('Apple login with private email for existing user (verified Apple ID)');
         return res.json({
           success: "Login successful: " + userInterface.name + "!",
           userData: {
@@ -962,6 +1028,13 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
           method: 'apple',
           isVerified: false, // Private email needs verification
           privacyPolicy: true,
+          // Bind the Apple ID only when a verified identity token proves the
+          // caller owns it. NOTE: account creation itself still works without
+          // an identity token (the current mobile client does not send one on
+          // this path) — that only ever yields a brand-new unverified account,
+          // never access to an existing one. The client should pass
+          // identityToken here so new accounts get bound to the Apple ID.
+          ...(verifiedSub && { appleId: verifiedSub }),
           ...(detectedCountry && { country: detectedCountry }),
         } as any,
       });
