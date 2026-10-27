@@ -93,7 +93,16 @@ describe('runDailyAssignmentGenerationForCohort', () => {
   });
 
   it('warns loudly when a full run produces zero assignments for a non-empty cohort', async () => {
-    mp.user.findMany.mockResolvedValue([{ id: 'u1' }]);
+    // dd test-fix: this mock MUST honor the cursor-pagination contract —
+    // once the walker cursors at u1, the next page is everything AFTER u1
+    // (i.e. []). The previous mockResolvedValue([{id:'u1'}]) re-returned the
+    // same row for the cursor-at-u1 page, which no real DB can do, so the
+    // service's pagination loop never terminated and the vi.fn call log grew
+    // until the worker heap-OOM'd (this silently killed whole runs with
+    // ERR_IPC_CHANNEL_CLOSED).
+    mp.user.findMany.mockImplementation(({ cursor }: { cursor?: { id: string } }) =>
+      Promise.resolve(cursor ? [] : [{ id: 'u1' }])
+    );
     mp.assignment.count.mockResolvedValue(0);
     mg.mockResolvedValue({ created: false }); // engine silently skips everyone
 
