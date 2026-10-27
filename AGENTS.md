@@ -20,7 +20,8 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
 
 **Environment — `.env.development.local` is the real dev file.** `npm run dev` and the prisma scripts load `.env.development.local` **explicitly** (via `tsx --env-file` / `dotenv -e`), NOT `.env`. Reference `.env.example` for the full set; values are Zod-validated into `ENV` (see `src/validations/envSchema.ts`).
 
-- Several env keys have **unsafe defaults** so the server boots with bogus values: `JWT_SECRET`, `OPENAI_API_KEY`. When debugging auth or AI failures, verify the real value in `ENV.*`, not just `process.env`.
+- Several env keys have **unsafe defaults** so the server boots with bogus values: `OPENAI_API_KEY`. When debugging auth or AI failures, verify the real value in `ENV.*`, not just `process.env`.
+- `JWT_SECRET` is **required with no default** (boot fails fast without it): production gets it as a Cloudflare secret (forwarded via `FORWARD_ENV` in `cloudflare/container.ts`), dev loads `.env.development.local`, and tests inject one in `tests/setup.ts`.
 - `NODE_ENV=production` changes error responses (`errorHandler.ts` strips detail). Tests asserting error shape may behave differently under prod.
 - `DEBUG_PRISMA=true` enables SQL-like query logging; `MOCK_REFERRALS=true` fakes referrals in dev. Most ad-tracking/notification services silently no-op when their env keys are missing.
 
