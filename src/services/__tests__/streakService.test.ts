@@ -35,11 +35,20 @@ vi.mock('@/services/notificationRouter', () => ({
   },
 }));
 
+// dd test-fix: emitSideEffects migrated from the raw notification router to
+// the engine pipeline (sendImmediateNotification — templates, preferences,
+// quiet hours, dedup logging; see streakService.ts emitSideEffects comment).
+// Mock THAT sender and assert against it.
+vi.mock('@/services/notifications/sender', () => ({
+  sendImmediateNotification: vi.fn().mockResolvedValue({ success: true }),
+}));
+
 // ─── Imports (after mocks) ───────────────────────────────────────────────────
 
 import prisma from '@/config/db/prisma';
 import * as notificationRouter from '@/services/notificationRouter';
-import { NotificationType } from '@/notifications/constants';
+import * as notificationSender from '@/services/notifications/sender';
+import { NotificationType, NotificationReason } from '@/notifications/constants';
 import { applyStreakAdvanceOnActivity } from '@/services/streakService';
 import { runStreakAtRiskSweep } from '@/services/scheduler/streakReminderService';
 
@@ -55,6 +64,7 @@ const userProgressUpdateMany = () => prisma.userProgress.updateMany as unknown a
 const userFindUnique = () => prisma.user.findUnique as unknown as Mock;
 const userActivityEventCreate = () => prisma.userActivityEvent.create as unknown as Mock;
 const sendNotification = () => notificationRouter.sendNotification as unknown as Mock;
+const sendImmediate = () => notificationSender.sendImmediateNotification as unknown as Mock;
 
 /** Build a UserProgress row with BigInt fields (matches Prisma runtime shape). */
 function makeProgress(overrides: Partial<{
@@ -122,13 +132,14 @@ describe('applyStreakAdvanceOnActivity', () => {
         streakFreezeCount: 0,
       }),
     });
-    // 3 is a milestone in the engine's STREAK_MILESTONES → milestone path.
-    expect(sendNotification()).toHaveBeenCalledWith(
-      NotificationType.STREAK_MILESTONE,
+    // 3 is a milestone in the engine's STREAK_MILESTONES → milestone path
+    // via the engine sender: sendImmediateNotification(reason, userId, data, opts).
+    expect(sendImmediate()).toHaveBeenCalledTimes(1);
+    expect(sendImmediate()).toHaveBeenCalledWith(
+      NotificationReason.STREAK_MILESTONE,
       'u1',
-      expect.any(String),
-      expect.any(String),
-      expect.objectContaining({ streak: 3 })
+      expect.objectContaining({ streak: 3 }),
+      expect.objectContaining({ entityType: 'streak' })
     );
   });
 
@@ -184,13 +195,12 @@ describe('applyStreakAdvanceOnActivity', () => {
     await applyStreakAdvanceOnActivity('u1', now);
     await flushSideEffects();
 
-    expect(sendNotification()).toHaveBeenCalledTimes(1);
-    expect(sendNotification()).toHaveBeenCalledWith(
-      NotificationType.STREAK_MILESTONE,
-      expect.any(String),
-      expect.any(String),
-      expect.any(String),
-      expect.anything()
+    expect(sendImmediate()).toHaveBeenCalledTimes(1);
+    expect(sendImmediate()).toHaveBeenCalledWith(
+      NotificationReason.STREAK_MILESTONE,
+      'u1',
+      expect.objectContaining({ streak: 7 }),
+      expect.objectContaining({ entityType: 'streak' })
     );
   });
 

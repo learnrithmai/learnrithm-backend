@@ -33,6 +33,10 @@ const mocks = vi.hoisted(() => ({
   // prisma.notificationLog (the only prisma model the router touches directly)
   logFindFirst: vi.fn(),
   logUpdate: vi.fn(),
+  // dd test-fix: POST /expo-token also persists the client's IANA timezone on
+  // User (best-effort, fire-and-forget) — prisma.user must exist on the mock
+  // or the handler throws synchronously and returns 500.
+  userTimezoneUpdate: vi.fn().mockResolvedValue({}),
   // server bootstrap calls prisma.$connect() — must exist so startServer does
   // not reject and call process.exit(1).
   prismaConnect: vi.fn(),
@@ -44,6 +48,9 @@ vi.mock('@/config/db/prisma', () => ({
     notificationLog: {
       findFirst: mocks.logFindFirst,
       update: mocks.logUpdate,
+    },
+    user: {
+      update: mocks.userTimezoneUpdate,
     },
   },
 }));
@@ -149,7 +156,7 @@ describe('POST /api/v2/notifications/expo-token', () => {
     );
   });
 
-  it('forwards optional timezone / deviceId / appVersion into upsertDevice', async () => {
+  it('forwards optional deviceId / appVersion into upsertDevice and persists timezone on User', async () => {
     const res = await auth('post', '/api/v2/notifications/expo-token').send({
       expoToken: TOKEN_A,
       platform: 'android',
@@ -160,15 +167,24 @@ describe('POST /api/v2/notifications/expo-token', () => {
     });
 
     expect(res.status).toBe(200);
+    // dd test-fix: the Device model has no timezone column — the route
+    // deliberately persists the client timezone on User instead (see the
+    // expo-token handler's comment), so upsertDevice must NOT receive it.
     expect(mocks.upsertDevice).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: 'u1',
         pushToken: TOKEN_A,
         platform: 'android',
-        timezone: 'America/New_York',
         deviceId: 'native-uuid-123',
         appVersion: '1.4.2',
         bundleId: 'com.learnrithm.app',
+      })
+    );
+    expect(mocks.upsertDevice.mock.calls[0][0]).not.toHaveProperty('timezone');
+    expect(mocks.userTimezoneUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'u1' },
+        data: { timezone: 'America/New_York' },
       })
     );
   });

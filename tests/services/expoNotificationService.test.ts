@@ -33,7 +33,11 @@ describe('sendExpoNotification', () => {
   it('should reject invalid token format', async () => {
     const result = await sendExpoNotification('invalid', 'Test', 'Message');
     expect(result.success).toBe(false);
-    expect(result.code).toBe('INVALID_TOKEN');
+    // dd test-fix: DeliveryResult dropped the ad-hoc `code` field — the
+    // invalid-token branch now reports via status + errorMessage
+    // (see sendExpoNotification in src/services/expoNotificationService.ts).
+    expect(result.status).toBe('failed');
+    expect(result.errorMessage).toBe('Invalid Expo token format');
   });
 
   it('should handle network errors gracefully', async () => {
