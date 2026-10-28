@@ -18,13 +18,20 @@ interface ScoreData {
 
 export const StreakHandler = asyncWrapper(
   async (req: Request, res: Response) => {
-    // Get Email
-    const email: string | null = req.body.email;
+    // SECURITY (dd remediation): self-scoped. The route previously trusted the
+    // body email with no auth middleware, so anyone could create or log
+    // activity on any account's streak. The body email is IGNORED — streak
+    // writes apply to the AUTHENTICATED user only.
+    const email: string | null = (req as any).user?.email ?? null;
     // Get Activity
     const activity: StreakActivity | null = req.body.activity;
-    // Check if Email and Acticity exists
-    if (!email || !activity) {
-      return res.status(400).json({ error: "Email or Activity not provided" });
+    // Email comes from the session (middleware guarantees it); activity must
+    // still be supplied by the caller.
+    if (!email) {
+      return res.status(401).json({ error: "Authentication required" });
+    }
+    if (!activity) {
+      return res.status(400).json({ error: "Activity not provided" });
     }
     try {
       // Case 1: Today's first login. Create new streak
@@ -82,10 +89,11 @@ export const StreakHandler = asyncWrapper(
   });
 
 export const GetStreakHandler = asyncWrapper(async (req: Request, res: Response) => {
-  // Get email
-  const email: string | null = req.body.email;
+  // SECURITY (dd remediation): self-scoped — the body email is ignored and the
+  // read is limited to the AUTHENTICATED user's streak.
+  const email: string | null = (req as any).user?.email ?? null;
   if (!email) {
-    return res.status(400).json({ error: "Missing email" });
+    return res.status(401).json({ error: "Authentication required" });
   }
 
   // Get streak
