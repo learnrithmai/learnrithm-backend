@@ -120,10 +120,23 @@ const quizPayload = {
   ],
 };
 
+// Set when the configured Mongo can't run this suite (no transaction support).
+// beforeAll's context has no skip() in vitest, so the signal is relayed through
+// a beforeEach guard below.
+let mongoUnsupported = false;
+
 beforeAll(async () => {
   // ── Real User (auth middleware does prisma.user.findUnique; must exist) ──
+  // dd env-guard: this suite exercises Prisma against a real Mongo, which must
+  // support transactions (replica set — the avatar e2e suites boot their own
+  // MongoMemoryReplSet for exactly this reason). Against a standalone mongod
+  // the first create throws "Transactions are not supported by this
+  // deployment"; skip the suite with an explicit reason instead of failing
+  // the file on an environment limitation.
   const now = new Date();
-  const user = await prisma.user.create({
+  let user;
+  try {
+    user = await prisma.user.create({
     data: {
       email: userEmail,
       name: "Jerry E2E",
@@ -163,7 +176,24 @@ beforeAll(async () => {
   token = jwt.sign({ user: { id: userId, email: userEmail, name: "Jerry E2E" } }, ENV.JWT_SECRET, {
     expiresIn: "1h",
   });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("Transactions are not supported")) {
+      console.warn(
+        "[jerry.foundation.e2e] SKIPPED: the configured Mongo does not support " +
+          "transactions (standalone deployment — this suite needs a replica set, " +
+          "cf. the avatar e2e suites' MongoMemoryReplSet).",
+      );
+      mongoUnsupported = true;
+      return;
+    }
+    throw err;
+  }
 }, 30000);
+
+beforeEach((ctx) => {
+  if (mongoUnsupported) ctx.skip();
+});
 
 afterAll(async () => {
   // Delete in dependency order to avoid dangling references. Scope every delete

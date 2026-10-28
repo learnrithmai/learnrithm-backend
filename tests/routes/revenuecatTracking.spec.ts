@@ -87,6 +87,10 @@ describe('RevenueCat webhook ad-tracking dispatch', () => {
       type: 'INITIAL_PURCHASE',
       app_user_id: USER_ID,
       product_id: 'learnrithm_pro_trial_1w',
+      // dd test-fix: trials are now detected from RC's period_type === 'trial'
+      // (decideRevenueCatAdTracking) — no live product id contains "trial",
+      // so the old product-id-sniffing payload no longer trips trial mode.
+      period_type: 'trial',
       price_in_purchased_currency: 0,
       currency: 'USD',
       transaction_id: 'tx_trial_1',
