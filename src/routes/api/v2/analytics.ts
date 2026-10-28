@@ -1,8 +1,16 @@
 import { Router } from 'express';
 import { generateReport, getAnalyticsStatus } from '../../../controllers/analytics-controller';
 import { asyncWrapper } from '../../../middleware/asyncWrapper';
+import requireAdminKey from '../../../middleware/requireAdminKey';
 
 const router = Router();
+
+/**
+ * SECURITY (dd remediation): report generation and system status were
+ * publicly triggerable ("Admin only (to be enforced with middleware)" was
+ * never enforced). Both now require the server x-admin-key.
+ */
+router.use(requireAdminKey);
 
 /**
  * @route POST /api/v2/analytics/report

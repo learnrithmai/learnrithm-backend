@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
+import requireAdminKey from "@/middleware/requireAdminKey";
 import { Request, Response } from "express";
 import {
   getInactiveUsers,
@@ -8,6 +9,16 @@ import {
 } from "@/services/scheduler/inactiveUserEmailService";
 
 const router = Router();
+
+/**
+ * SECURITY (dd remediation): these routes trigger tenant-wide reengagement
+ * email campaigns from the company's sending domains and enumerate inactive
+ * users — they shipped with NO guard ("Admin only (to be enforced with
+ * middleware)" never happened). Every route now requires the server
+ * x-admin-key (same gate as /admin/backfill-kit). No app-internal callers —
+ * the scheduler invokes the service layer directly.
+ */
+router.use(requireAdminKey);
 
 /**
  * Get count of inactive users

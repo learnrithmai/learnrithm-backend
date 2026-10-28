@@ -94,7 +94,14 @@ export const envSchema = z.object({
   ),
 
   // JWT Configuration
-  JWT_SECRET: z.string().default("learnrithm_test_secret_key"),
+  // SECURITY (dd remediation): REQUIRED — no default. A known-plaintext
+  // fallback here meant a deployment that missed JWT_SECRET would boot and
+  // verify (and mint!) tokens under a public literal. Production supplies it
+  // as a Cloudflare secret (see `wrangler secret list` / FORWARD_ENV in
+  // cloudflare/container.ts, which forwards it into the container); dev loads
+  // it from .env.development.local; the test suite injects one in
+  // tests/setup.ts. Boot now fails fast if it is missing or empty.
+  JWT_SECRET: z.string().min(1),
   JWT_ACCESS_EXPIRATION_MINUTES: z.preprocess(
     (x) => (x ? Number(x) : undefined),
     numberSchema.min(1).default(30),

@@ -61,12 +61,19 @@ const buildReqRes = (event: any) => {
   return { req, res };
 };
 
-const testEvent = { type: 'TEST', app_user_id: 'u1', environment: 'PRODUCTION' };
+// Fixed timestamp so the 60s dedupe bucket in buildRevenueCatEventId is
+// deterministic: floor(1700000000000 / 60_000) = 28333333.
+const testEvent = {
+  type: 'TEST',
+  app_user_id: 'u1',
+  environment: 'PRODUCTION',
+  event_timestamp_ms: 1700000000000,
+};
 
 describe('B-4: durable RevenueCat webhook', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('enqueues the event before returning 200, then marks it processed', async () => {
+  it('enqueues the event before returning 200; an unresolvable user is left unprocessed for replay', async () => {
     prismaMock.webhookEvent.upsert.mockResolvedValue({ eventId: 'id', processed: false });
     prismaMock.user.findFirst.mockResolvedValue(null); // no user → handler returns cleanly
     const { req, res } = buildReqRes(testEvent);
@@ -76,14 +83,18 @@ describe('B-4: durable RevenueCat webhook', () => {
     // enqueue happened
     expect(prismaMock.webhookEvent.upsert).toHaveBeenCalledTimes(1);
     const eventId = prismaMock.webhookEvent.upsert.mock.calls[0][0].where.eventId;
-    expect(eventId).toMatch(/^rc_TEST_u1_notx_0$/);
+    // dd test-fix: event ids are now 60s-bucketed from the event timestamp
+    // (buildRevenueCatEventId — retries inside the window dedupe), not a
+    // monotonic counter. Assert the exact bucket deterministically.
+    expect(eventId).toBe('rc_TEST_u1_notx_28333333');
 
     // 200 returned
     expect(res.status).toHaveBeenCalledWith(200);
-    // processed flagged true after the (trivial) handler ran
-    expect(prismaMock.webhookEvent.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { eventId }, data: expect.objectContaining({ processed: true }) }),
-    );
+    // dd test-fix: unresolvable users no longer mark the event processed —
+    // handler outcome 'user_unresolved' deliberately leaves processed=false so
+    // a later replay (TRANSFER linking / matching login) can pick it up
+    // (see the handler's user_unresolved branch).
+    expect(prismaMock.webhookEvent.update).not.toHaveBeenCalled();
   });
 
   it('returns 500 and captures to Sentry when enqueue fails (so RC retries)', async () => {
