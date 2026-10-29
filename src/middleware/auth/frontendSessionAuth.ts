@@ -82,10 +82,17 @@ const frontendSessionAuth = async (
 
     const token = authHeader.substring(7);
 
-    // Verify the JWT with the shared secret
+    // Verify the JWT with the frontend session HMAC key. SECURITY (dd
+    // remediation): this used to verify with JWT_SECRET directly, so the
+    // backend session-signing secret doubled as the frontend HMAC key.
+    // FRONTEND_HMAC_KEY splits the roles; JWT_SECRET stays as the fallback
+    // (front-end contract — sessions must keep verifying until the web-app
+    // is deployed signing with the new key). Rotating it is a coordinated
+    // backend + web-app change.
+    const frontendHmacKey = ENV.FRONTEND_HMAC_KEY || ENV.JWT_SECRET;
     let payload: FrontendSessionPayload;
     try {
-      payload = jwt.verify(token, ENV.JWT_SECRET) as FrontendSessionPayload;
+      payload = jwt.verify(token, frontendHmacKey) as FrontendSessionPayload;
       if (isDev) logger.debug("FrontendSessionAuth", "Token verified");
     } catch (err) {
       if (isDev) {
