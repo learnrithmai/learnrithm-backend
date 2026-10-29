@@ -102,6 +102,27 @@ export const envSchema = z.object({
   // it from .env.development.local; the test suite injects one in
   // tests/setup.ts. Boot now fails fast if it is missing or empty.
   JWT_SECRET: z.string().min(1),
+
+  // SECURITY (dd remediation): JWT_SECRET used to do triple duty — backend
+  // session-JWT signing key, frontend session-HMAC key AND the x-admin-key
+  // value. These two optional vars split those roles so one leaked secret no
+  // longer unlocks everything.
+  //
+  // ADMIN_API_KEY: dedicated key for the x-admin-key server-to-server routes
+  // (requireAdminKey: /admin/*, analytics, notification admin). REQUIRED IN
+  // PRODUCTION — requireAdminKey has NO JWT_SECRET fallback there, so a
+  // deployment that only sets JWT_SECRET fails admin calls (fail-closed)
+  // until this is provisioned as a Cloudflare secret. Dev/test deployments
+  // keep falling back to JWT_SECRET so nothing breaks before provisioning.
+  ADMIN_API_KEY: z.string().min(1).optional(),
+
+  // FRONTEND_HMAC_KEY: the secret the web frontend signs session JWTs with
+  // (frontendSessionAuth verifies them). Optional — JWT_SECRET remains the
+  // fallback so the frontend contract cannot break at deploy time. Set this
+  // (plus the matching web-app env) only when you actually want to rotate
+  // the frontend session HMAC off JWT_SECRET; rotating it requires a
+  // coordinated backend + web-app deploy.
+  FRONTEND_HMAC_KEY: z.string().min(1).optional(),
   JWT_ACCESS_EXPIRATION_MINUTES: z.preprocess(
     (x) => (x ? Number(x) : undefined),
     numberSchema.min(1).default(30),
