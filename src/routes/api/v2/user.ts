@@ -56,18 +56,28 @@ router.get("/usage", frontendSessionAuth, asyncWrapper(async (req: any, res: any
   }
 }));
 
+// SECURITY (dd remediation): the four routes below shipped with no auth
+// middleware at all — anyone could read any account's plan/country by email,
+// rewrite any account's profile by user id, run password-guessing against any
+// account, or trigger a full data-export email for any address. They now all
+// require an authenticated frontend session, and the controllers self-scope
+// to that session user (body id / :email params are ignored or ownership-checked).
+// NOTE for callers: web-app callers that posted without an Authorization
+// header must send the frontend session token (same contract /update-language
+// and /delete-user already use).
 // Get user country and plan for real time processing
-router.get("/get-country-plan/:email", validate(getUserSchema), getUserPlanCountry);
+router.get("/get-country-plan/:email", frontendSessionAuth, validate(getUserSchema), getUserPlanCountry);
 
 // Update user password
 router.post(
   "/update-password",
+  frontendSessionAuth,
   validate(updatePasswordSchema),
   UpdateUserPassword,
 );
 
 // Update user infos
-router.post("/update-info", validate(updateInfoSchema), updateUserInfo);
+router.post("/update-info", frontendSessionAuth, validate(updateInfoSchema), updateUserInfo);
 
 // Update user language — AUTH + self-scoped: the endpoint previously had no
 // auth middleware and trusted the body id, so anyone with a user id could set
@@ -78,8 +88,10 @@ router.post("/update-language", frontendSessionAuth, validate(updateLanguageSche
 // Delete date user infos (with confirmation to prevent accidental deletion)
 router.post("/delete-user/:email", frontendSessionAuth, deleteAccountRateLimiter, validate(deleteUserSchema), DeleteUserInfo);
 
-// Export user data
-router.post("/export-data/:email", validate(getUserSchema), exportUserData);
+// Export user data — SECURITY (dd remediation): was unauthenticated; anyone
+// could trigger the full data-export email for any address. Now
+// session-authenticated and self-scoped in the controller.
+router.post("/export-data/:email", frontendSessionAuth, validate(getUserSchema), exportUserData);
 
 // â"€â"€â"€ Phase 6: New user endpoints (all require frontendSessionAuth) â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 import {

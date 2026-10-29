@@ -82,7 +82,22 @@ export const getUser = asyncWrapper(
 export const getUserPlanCountry = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const { email } = req.params;
+      // SECURITY (dd remediation): self-scoped. The route previously had no
+      // auth middleware, so anyone could read any account's plan + country
+      // (and confirm the account exists) just by hitting /:email.
+      const authenticatedEmail = (req as any).user?.email;
+      if (!authenticatedEmail) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      if (req.params.email !== authenticatedEmail) {
+        res.status(403).json({
+          error: "You can only access your own account",
+          code: "UNAUTHORIZED_EMAIL",
+        });
+        return;
+      }
+      const email = authenticatedEmail as string;
 
       const user = await prisma.user.findUnique({
         where: { email },
@@ -127,7 +142,6 @@ export const updateUserInfo = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     try {
       const {
-        id,
         name,
         lastLogin,
         image,
@@ -141,9 +155,13 @@ export const updateUserInfo = asyncWrapper(
         x,
       } = req.body;
 
-      // Validate that the user ID is provided 
+      // SECURITY (dd remediation): self-scoped. The route previously trusted
+      // the body id with no auth middleware, so anyone with a user id could
+      // rewrite anyone's profile fields. The body id is IGNORED — the update
+      // applies to the AUTHENTICATED user only (clients still send it).
+      const id = (req as any).user?.id;
       if (!id) {
-        res.status(400).json({ errorMsg: "User ID is required" });
+        res.status(401).json({ error: "Authentication required" });
         return;
       }
       // Validate ObjectID format
@@ -285,11 +303,16 @@ export const UpdateUserLanguage = asyncWrapper(
 export const UpdateUserPassword = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const { id, password, newPassword } = req.body;
+      const { password, newPassword } = req.body;
 
-      // Validate input
+      // SECURITY (dd remediation): self-scoped. The route previously had no
+      // auth middleware and trusted the body id — an unauthenticated,
+      // unlimited-rate password oracle against any account id. The body id is
+      // IGNORED — the password is changed on the AUTHENTICATED user only, and
+      // the current-password check below still applies.
+      const id = (req as any).user?.id;
       if (!id) {
-        res.status(400).json({ errorMsg: "User ID is required" });
+        res.status(401).json({ error: "Authentication required" });
         return;
       }
       // Validate ObjectID format
@@ -565,7 +588,23 @@ export const uploadProfileImage = asyncWrapper(
 export const exportUserData = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const { email } = req.params;
+      // SECURITY (dd remediation): self-scoped. The route previously had no
+      // auth middleware, so anyone could trigger the full data-export email
+      // (profile, courses, quizzes, subscriptions) for any address — an
+      // inbox-flooding and account-enumeration vector.
+      const authenticatedEmail = (req as any).user?.email;
+      if (!authenticatedEmail) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      if (req.params.email !== authenticatedEmail) {
+        res.status(403).json({
+          error: "You can only export your own data",
+          code: "UNAUTHORIZED_EMAIL",
+        });
+        return;
+      }
+      const email = authenticatedEmail as string;
 
       const user = await prisma.user.findUnique({
         where: { email },
