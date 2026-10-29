@@ -410,11 +410,39 @@ export const registerUser = asyncWrapper(
 // LOGIN
 // ────────────────────────────────────────────────────────────────
 
+/** Provider label for the social methods the login schema accepts. */
+const SOCIAL_LOGIN_PROVIDERS: Record<string, string> = {
+  google: "Google",
+  facebook: "Facebook",
+  apple: "Apple",
+  instagram: "Instagram",
+  twitter: "X (Twitter)",
+};
+
 export const login = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
-    const { email, password, image, method, timezone } = req.body as LoginBody;
+    const { email, password, method, timezone } = req.body as LoginBody;
     const normalizedIdentifier = email.toLowerCase();
     try {
+      // SECURITY (dd remediation): /auth/login is the EMAIL+PASSWORD endpoint.
+      // The client-asserted `method` used to switch on the stored account's
+      // method and skip every credential check for google/facebook/apple/
+      // instagram/twitter — so anyone who knew (or guessed) a social user's
+      // email could mint that user's full auth tokens with
+      // { email, method: "google" } and no password at all. Social accounts
+      // authenticate exclusively through the OAuth flows (/auth/google-native,
+      // /auth/google-server-code, /oauth/*), which verify the provider token.
+      if (method && method !== "normal") {
+        res.status(403).json({
+          error: `This account uses ${SOCIAL_LOGIN_PROVIDERS[method] ?? method} sign-in. Password login is not available for it — please continue with ${
+            SOCIAL_LOGIN_PROVIDERS[method] ?? method
+          }.`,
+          code: "PROVIDER_LOGIN_REQUIRED",
+          method,
+        });
+        return;
+      }
+
       // First, check if this email has been soft-deleted
       // This handles cases where user tries to log in with "deleted" email
       const deletedUserCheck = await prisma.user.findFirst({
@@ -448,11 +476,14 @@ export const login = asyncWrapper(
         return;
       }
 
-      // Find user by email (only active, non-deleted accounts)
+      // Find user by email (only active, non-deleted accounts). The stored
+      // method is deliberately NOT part of this filter: past the gate above a
+      // login is always email+password, and a historically-social account that
+      // was later given a password backup must still be able to sign in that
+      // way (password login is its only non-provider path).
       const user = await prisma.user.findFirst({
         where: {
           email: normalizedIdentifier,
-          method: method as AuthType,
           archived: false
         },
       });
@@ -462,36 +493,26 @@ export const login = asyncWrapper(
         return;
       }
 
-      if (user?.method === "normal") {
-        if (!email || !password) {
-          res.status(404).json({ error: "User with that email not found" });
-          return;
-        }
-
-        const userPassword = await prisma.user.findFirst({
-          where: { email: normalizedIdentifier, method: "normal" as AuthType },
-          select: { password: true },
-        });
-
-        if (!userPassword?.password) {
-          res.status(404).json({ error: "User with that email not found" });
-          return;
-        }
-
-        // Verify password match
-        if (!(await isPasswordMatch(password, userPassword?.password))) {
-          res.status(401).json({ error: "Invalid password" });
-          return;
-        }
-      } else if (user?.method === "google") {
-        if (!email) {
-          res.status(404).json({ error: "User with that email not found" });
-          return;
-        }
-        if (image) {
-          await prisma.user.update({ where: { email }, data: { image } });
-        }
+      // Email + password verification — the ONLY credential path through this
+      // endpoint. A social-method account with no password backup stays
+      // provider-only: it gets the same 404 an unknown email gets (unchanged
+      // enumeration surface), never tokens.
+      if (!email || !password) {
+        res.status(404).json({ error: "User with that email not found" });
+        return;
       }
+
+      if (!user.password) {
+        res.status(404).json({ error: "User with that email not found" });
+        return;
+      }
+
+      // Verify password match
+      if (!(await isPasswordMatch(password, user.password))) {
+        res.status(401).json({ error: "Invalid password" });
+        return;
+      }
+
       // Update the lastLogin timestamp to the current date and time.
       // Also persist the client's IANA timezone (if provided) so the streak
       // engine can resolve the user's local-day boundary.
@@ -555,8 +576,11 @@ export const login = asyncWrapper(
             },
           });
           // Re-fetch the now-cleaned user and complete the login inline.
+          // No method filter — past the social-method gate every login here is
+          // email+password, and the account may legitimately be a
+          // historically-social one with a password backup.
           const recoveredUser = await prisma.user.findFirst({
-            where: { email: normalizedIdentifier, method: method as AuthType, archived: false },
+            where: { email: normalizedIdentifier, archived: false },
           });
           if (!recoveredUser) {
             res.status(404).json({
@@ -605,7 +629,6 @@ export const login = asyncWrapper(
           const user = await prisma.user.findFirst({
             where: {
               email: normalizedIdentifier,
-              method: method as AuthType,
               archived: false
             },
             select: {
