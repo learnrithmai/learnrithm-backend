@@ -13,6 +13,10 @@ export const FORWARD_ENV: readonly string[] = [
   "DATABASE_URL", "DB_NAME", "DB_USER", "DB_HOST", "DB_PORT",
   // OpenAI / AI
   "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL", "RESPAN_API_KEY",
+  // Anam avatar tutor — the secrets EXIST in CF (wrangler secret put) but were
+  // missing from this allowlist, so buildContainerEnv dropped them and every
+  // session mint 503'd with "ANAM_API_KEY is not configured" (live 2026-11-04).
+  "ANAM_API_KEY", "ANAM_TUTOR_NAME", "ANAM_TUTOR_PERSONA_ID",
   // Email (ZeptoMail + legacy Zoho)
   "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT", "EMAIL_SMTP_USERNAME", "EMAIL_SMTP_PASSWORD",
   "EMAIL_FROM", "EMAIL_FROM_NAME", "EMAIL_WEBHOOK_KEY",
