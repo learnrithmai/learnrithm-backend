@@ -481,11 +481,20 @@ export const login = asyncWrapper(
       // login is always email+password, and a historically-social account that
       // was later given a password backup must still be able to sign in that
       // way (password login is its only non-provider path).
+      //
+      // omit:false is REQUIRED here: the shared prisma client is constructed
+      // with `omit: { user: { password: true } }` (config/db/prisma.ts) so API
+      // responses never leak hashes. Current prisma 6.19.x ENFORCES that omit
+      // on every read, which made `user.password` undefined below and 404'd
+      // EVERY email+password login as "User with that email not found"
+      // (live 2026-10-30 → 2026-11-04; register auto-login and OAuth masked
+      // it). This query opts back in — the ONLY reader that needs the hash.
       const user = await prisma.user.findFirst({
         where: {
           email: normalizedIdentifier,
           archived: false
         },
+        omit: { password: false },
       });
 
       if (!user) {
