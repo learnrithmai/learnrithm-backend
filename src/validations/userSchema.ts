@@ -11,6 +11,11 @@ type subscriptionProfile = {
   subscriptionStartAt: Date;
   subscriptionEndAt: Date;
   billingReason: string;
+  // Synthesized (non-Paystack) grants only — RevenueCat/promo/community.
+  // Empty subscriptionId + managedBy tells the web the plan isn't cancellable
+  // through the billing portal.
+  managedBy?: "community" | "app";
+  partnerCommunity?: string;
 }
 
 export type profile = {
