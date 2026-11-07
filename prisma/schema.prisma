@@ -1803,9 +1803,46 @@ model User {
   subscriptionPlan            String?
   subscriptionPurchasedAt     DateTime? @db.Date
   subscriptionStatus          String?
+  partnerCommunity            String?
+  partnerCommunitySlug        String?
+  partnerRedeemedAt           DateTime?
   whoAreYou                   String?
   x                           String?
   timezone              String?
+}
+
+/// Community partner redemption code — grants Pro for durationMonths months.
+/// Admin-minted (POST /api/v2/admin/community-codes); redeemed via
+/// POST /api/v2/subscriptions/redeem-community-code.
+model CommunityCode {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  code           String    @unique
+  communityName  String
+  communitySlug  String
+  durationMonths Int       @default(12)
+  maxRedemptions Int?      // null = unlimited
+  active         Boolean   @default(true)
+  validUntil     DateTime?
+  createdBy      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  @@index([communitySlug])
+}
+
+/// One redemption per user (unique userId) — the insert IS the double-redeem
+/// guard (P2002 → 409 ALREADY_REDEEMED).
+model CommunityRedemption {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId        String   @unique
+  email         String
+  code          String
+  communitySlug String
+  communityName String
+  redeemedAt    DateTime @default(now())
+  ip            String?
+  userAgent     String?
+  @@index([communitySlug])
+  @@index([code])
 }
 
 model UserActivity {

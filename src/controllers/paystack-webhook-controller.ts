@@ -13,6 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { notifyWelcomePro } from '@/services/oneSignalService';
 import { applyUserEntitlement } from '@/utils/paymentUtils';
 import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
+import { sendPlanStartedEmail } from '@/services/email/planStartedEmail';
 import {
   buildPaystackChargeInvoice,
   isPaystackSubscriptionPayment,
@@ -403,6 +404,41 @@ async function handlePaymentSuccess(data: PaystackWebhookBody['data']): Promise<
         log.info(
           `Granted Pro entitlement to user ${user.id} (${customer?.email}), plan=${grantedPlan}`,
         );
+
+        // "Plan started" transactional email — fire-and-forget, first PAID
+        // charge of a plan only. Renewals intentionally don't email: mirror
+        // buildPaystackChargeInvoice's renewal detection (subscription-cron
+        // charges carry metadata.invoice_action; any charge tied to an
+        // existing subscription_code is also a cycle). An unknown interval
+        // (grantedPlan 'free') would mislabel the plan, so it is skipped too.
+        const isPaystackRenewal =
+          Boolean(data.metadata && 'invoice_action' in data.metadata) ||
+          Boolean(data.subscription_code || data.subscription?.subscription_code);
+        const paystackEndsAt = data.next_payment_date
+          ? new Date(data.next_payment_date)
+          : invoice
+            ? new Date(invoice.subscriptionEndAt)
+            : null;
+        if (
+          grantedPlan !== 'free' &&
+          !isPaystackRenewal &&
+          paystackEndsAt &&
+          !Number.isNaN(paystackEndsAt.getTime())
+        ) {
+          sendPlanStartedEmail({
+            userId: user.id,
+            email: user.email,
+            name: user.name ?? null,
+            planLabel:
+              grantedPlan === 'charged_yearly'
+                ? 'yearly'
+                : grantedPlan === 'charged_weekly'
+                  ? 'weekly'
+                  : 'monthly',
+            planEndsAt: paystackEndsAt,
+            source: 'paystack',
+          }).catch(() => {});
+        }
       }
 
       // Email notification stub

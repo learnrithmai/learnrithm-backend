@@ -28,10 +28,12 @@ import {
   buildRevenueCatEventId,
   decideRevenueCatAdTracking,
   estimatePriceFromProductId,
+  mapRevenueCatBillingReason,
   resolveRevenueCatPlanType,
   type RevenueCatProductMeta,
 } from '@/utils/webhookInvoiceUtils';
 import { grantCredits, hasLedgerEntry, clawbackCredits } from '@/services/avatar/creditService';
+import { sendPlanStartedEmail } from '@/services/email/planStartedEmail';
 
 const router = Router();
 
@@ -823,6 +825,28 @@ async function handleRevenueCatEvent(
         planType,
         countryCode: country_code ?? null,
       }).catch(() => {});
+
+      // "Plan started" transactional email — fire-and-forget, never blocks the
+      // webhook. Renewals intentionally don't email (one confirmation per plan
+      // start, not per billing cycle); trials and $0 events are skipped with
+      // the same decideRevenueCatAdTracking logic that gates the ad platforms.
+      const planEmailEndsAt = expiration_at_ms ? new Date(expiration_at_ms) : null;
+      if (
+        !decision.isTrial &&
+        decision.amount > 0 &&
+        mapRevenueCatBillingReason(type) !== 'renewal' &&
+        planEmailEndsAt
+      ) {
+        sendPlanStartedEmail({
+          userId: user.id,
+          email: user.email,
+          name: user.name ?? null,
+          planLabel:
+            planType === 'charged_yearly' ? 'yearly' : planType === 'charged_weekly' ? 'weekly' : 'monthly',
+          planEndsAt: planEmailEndsAt,
+          source: 'revenuecat',
+        }).catch(() => {});
+      }
 
       break;
     }
