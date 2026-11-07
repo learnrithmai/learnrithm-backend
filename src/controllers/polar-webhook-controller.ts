@@ -5,6 +5,7 @@ import { notifyWelcomePro } from '@/services/oneSignalService';
 import { applyUserEntitlement } from '../utils/paymentUtils';
 import { claimWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEvents';
 import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
+import { sendPlanStartedEmail } from '@/services/email/planStartedEmail';
 import { buildPolarOrderInvoice } from '@/utils/webhookInvoiceUtils';
 
 interface PolarWebhookEvent {
@@ -245,6 +246,36 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
         product: productName,
         planType,
     }).catch(() => {});
+
+    // "Plan started" transactional email — fire-and-forget, first PAID order
+    // only: the invoice builder marks recurring cycle charges billingReason
+    // 'renewal' and a $0/missing-price order reports amount 0, so both are
+    // skipped (renewals intentionally don't email — one confirmation per plan
+    // start, not per billing cycle). Entitlement-only re-grants from
+    // subscription.updated/created are intentionally NOT hooked here: this
+    // handler is the money-moved source of truth for a Polar purchase.
+    const polarEndsAt = data.current_period_end || data.subscription?.current_period_end;
+    const polarEndsDate = polarEndsAt
+        ? new Date(polarEndsAt)
+        : invoice
+          ? new Date(invoice.subscriptionEndAt)
+          : null;
+    if (
+        invoice &&
+        invoice.billingReason === 'initial' &&
+        invoice.amount > 0 &&
+        polarEndsDate &&
+        !Number.isNaN(polarEndsDate.getTime())
+    ) {
+        sendPlanStartedEmail({
+            userId: user.id,
+            email: user.email,
+            name: user.name ?? null,
+            planLabel: planType === 'charged_yearly' ? 'yearly' : 'monthly',
+            planEndsAt: polarEndsDate,
+            source: 'polar',
+        }).catch(() => {});
+    }
 }
 
 async function handleOrderRefunded(event: PolarWebhookEvent): Promise<void> {

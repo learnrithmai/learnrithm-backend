@@ -6,6 +6,8 @@
  *   /find <email|name> — user card (includes a LIVE RevenueCat entitlement check)
  *   /revenue [Nd]      — daily money for the last N days (default 7), live, + chart
  *   /churn             — cancelled/expired subscriptions
+ *   /community <slug>  — one partner community: code, cap, who came in
+ *   /communities       — all partner communities, ranked by redemptions
  *   /help              — command list
  *
  * Format rules: plain words, one fact per line, blank lines between sections,
@@ -39,6 +41,8 @@ const HELP_TEXT = [
   '<code>/find email@x.com</code> — everything about one user',
   '<code>/revenue 7</code> — money per day, last N days',
   '<code>/churn</code> — cancelled subscriptions',
+  '<code>/community nlp-academy</code> — one community: code, cap, who came in',
+  '<code>/communities</code> — all partner communities, ranked',
   '<code>/help</code> — this list',
 ].join('\n');
 
@@ -64,6 +68,12 @@ export async function handleTelegramCommand(rawText: string): Promise<CommandRep
 
     case '/churn':
       return { text: await buildChurnText() };
+
+    case '/community':
+      return { text: await buildCommunityText(args[0] ?? '') };
+
+    case '/communities':
+      return { text: await buildCommunitiesText() };
 
     default:
       return { text: `I don't know <code>${escapeHtml(command)}</code> yet.\n\n${HELP_TEXT}` };
@@ -178,13 +188,19 @@ async function buildFindText(query: string): Promise<string> {
   // Live RevenueCat check — the app records say one thing, the store says the truth.
   const rcUser = await prisma.user.findUnique({
     where: { id: user.id },
-    select: { revenuecatUserId: true },
+    select: { revenuecatUserId: true, partnerCommunity: true, partnerRedeemedAt: true },
   });
   if (rcUser?.revenuecatUserId) {
     const live = await revenueCatEntitlement(rcUser.revenuecatUserId);
     if (live.available) {
       lines.push(`RevenueCat (checked live): ${live.pro ? 'PRO' : 'not pro'}${live.expiresAt ? ` — expires ${fmt(new Date(live.expiresAt))}` : ''}`);
     }
+  }
+
+  // Community partner redemption — how this user got in.
+  if (rcUser?.partnerCommunity) {
+    lines.push('');
+    lines.push(`🎓 Community: ${escapeHtml(rcUser.partnerCommunity)} (redeemed ${relativeDate(rcUser.partnerRedeemedAt)})`);
   }
 
   return lines.join('\n');
@@ -289,5 +305,144 @@ async function buildChurnText(): Promise<string> {
   }
   lines.push('');
   lines.push('(We do not record the exact cancel date — this is the current state.)');
+  return lines.join('\n');
+}
+
+// ────────────────────────────────────────────────────────────────
+// /community <slug-or-code> and /communities
+// ────────────────────────────────────────────────────────────────
+
+/** "just now", "3 hours ago", "2 days ago", "5 weeks ago", "4 months ago". */
+function relativeDate(d: Date | null | undefined): string {
+  if (!d) return 'date unknown';
+  const mins = Math.floor((Date.now() - new Date(d).getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`;
+  const weeks = Math.floor(days / 7);
+  if (weeks < 5) return `${weeks} week${weeks === 1 ? '' : 's'} ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? '' : 's'} ago`;
+  const years = Math.floor(days / 365);
+  return `${years} year${years === 1 ? '' : 's'} ago`;
+}
+
+/**
+ * All communities, one row per slug — the newest code of each slug stands in
+ * for the community (a slug can carry several codes). Unsorted.
+ */
+interface CommunityRow {
+  communityName: string;
+  communitySlug: string;
+  active: boolean;
+}
+
+async function allCommunities(): Promise<CommunityRow[]> {
+  const codes = await prisma.communityCode.findMany({
+    orderBy: { createdAt: 'desc' },
+    select: { communityName: true, communitySlug: true, active: true },
+  });
+  const seen = new Set<string>();
+  const rows: CommunityRow[] = [];
+  for (const c of codes) {
+    if (seen.has(c.communitySlug)) continue;
+    seen.add(c.communitySlug);
+    rows.push(c);
+  }
+  return rows;
+}
+
+async function buildCommunityText(slugOrCode: string): Promise<string> {
+  const query = slugOrCode.trim();
+
+  if (!query) {
+    const rows = await allCommunities();
+    const lines: string[] = ['Tell me which community, like:', '<code>/community nlp-academy</code>', ''];
+    if (!rows.length) lines.push('No communities yet.');
+    else if (rows.length <= 10) lines.push(`Available: ${rows.map((r) => escapeHtml(r.communitySlug)).join(', ')}`);
+    else lines.push(`There are ${rows.length} communities — give me the slug or code.`);
+    return lines.join('\n');
+  }
+
+  // Slugs are lowercase, codes are usually uppercase — fall back to that if
+  // the founder typed the wrong case.
+  const cc =
+    (await prisma.communityCode.findFirst({ where: { OR: [{ communitySlug: query }, { code: query }] } })) ??
+    (await prisma.communityCode.findFirst({
+      where: { OR: [{ communitySlug: query.toLowerCase() }, { code: query.toUpperCase() }] },
+    }));
+  if (!cc) return `I could not find a community matching <code>${escapeHtml(query)}</code>`;
+
+  // Redemptions are keyed by communitySlug, so this counts across every code
+  // the community has ever had.
+  const redeemed = await prisma.communityRedemption.findMany({
+    where: { communitySlug: cc.communitySlug },
+    select: { userId: true },
+  });
+
+  const [stillPro, lastFive] = await Promise.all([
+    prisma.user.count({ where: { id: { in: redeemed.map((r) => r.userId) }, isPro: true } }),
+    prisma.communityRedemption.findMany({
+      where: { communitySlug: cc.communitySlug },
+      orderBy: { redeemedAt: 'desc' },
+      take: 5,
+      select: { email: true, redeemedAt: true },
+    }),
+  ]);
+
+  const fmt = (d: Date | null) =>
+    d ? new Date(d).toISOString().replace('T', ' ').slice(0, 16) + ' UTC' : 'no expiry';
+
+  const lines: string[] = [];
+  lines.push(`<b>${escapeHtml(cc.communityName)}</b>`);
+  lines.push(`Code: <code>${escapeHtml(cc.code)}</code>`);
+  lines.push(`Active: ${cc.active ? 'yes' : 'no'}`);
+  lines.push(`Cap: ${cc.maxRedemptions ?? 'unlimited'}`);
+  lines.push(`Valid until: ${cc.validUntil ? fmt(cc.validUntil) : 'no expiry'}`);
+  lines.push('');
+  lines.push(`Redemptions: ${redeemed.length}`);
+  if (!redeemed.length) {
+    lines.push('Nobody has redeemed this yet.');
+    return lines.join('\n');
+  }
+  lines.push(`Still Pro: ${stillPro} of ${redeemed.length}`);
+  lines.push('');
+  lines.push('<b>Latest redemptions</b>');
+  for (const r of lastFive) {
+    lines.push(`• ${escapeHtml(r.email)} — redeemed ${relativeDate(r.redeemedAt)}`);
+  }
+  return lines.join('\n');
+}
+
+async function buildCommunitiesText(): Promise<string> {
+  const rows = await allCommunities();
+  if (!rows.length) return 'No communities yet.';
+
+  const counts = await prisma.communityRedemption.groupBy({
+    by: ['communitySlug'],
+    _count: { _all: true },
+  });
+  const bySlug = new Map<string, number>(
+    (counts as Array<{ communitySlug: string; _count: { _all: number } }>).map((g) => [
+      g.communitySlug,
+      g._count._all,
+    ]),
+  );
+
+  const ranked = rows
+    .map((r) => ({ ...r, count: bySlug.get(r.communitySlug) ?? 0 }))
+    .sort((a, b) => b.count - a.count || a.communityName.localeCompare(b.communityName));
+
+  const lines: string[] = [];
+  lines.push('<b>Communities</b>');
+  lines.push('');
+  ranked.forEach((r, i) => {
+    lines.push(
+      `${i + 1}. ${escapeHtml(r.communityName)} (${escapeHtml(r.communitySlug)}) — ${r.count} redemption${r.count === 1 ? '' : 's'} · ${r.active ? 'active' : 'inactive'}`,
+    );
+  });
   return lines.join('\n');
 }

@@ -11,6 +11,8 @@ import { Container } from "@cloudflare/containers";
 export const FORWARD_ENV: readonly string[] = [
   // Database
   "DATABASE_URL", "DB_NAME", "DB_USER", "DB_HOST", "DB_PORT",
+  // Admin API (x-admin-key) — external admin dashboard authenticates with this
+  "ADMIN_API_KEY",
   // OpenAI / AI
   "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL", "RESPAN_API_KEY",
   // Anam avatar tutor — the secrets EXIST in CF (wrangler secret put) but were

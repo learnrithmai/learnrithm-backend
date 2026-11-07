@@ -16,6 +16,7 @@ import onboardingContextRouter from "./onboardingContext";
 import appRedirectRouter from "./appRedirect";
 import analyticsRouter from "./analytics";
 import adminRouter from "./admin";
+import communityAdminRouter from "./admin/community";
 import paymentRouter from "./payment";
 import streakRouter from "./streak";
 import emailWebhookRouter from "./emailWebhook";
@@ -85,6 +86,7 @@ router.use("/assignments", frontendSessionAuth, assignmentRouter);
 router.use("/subscriptions", subscriptionsRouter);
 router.use("/admin/notifications", notificationRouter);
 router.use("/admin", adminRouter);
+router.use("/admin", communityAdminRouter); // community partner codes + redemptions
 router.use("/analytics", analyticsRouter);
 
 export default router;
