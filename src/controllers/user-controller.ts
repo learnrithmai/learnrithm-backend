@@ -31,7 +31,46 @@ export const getUser = asyncWrapper(
 
       const subscriptions = await getUserSubscriptions(AllSubscriptions as any);
 
-      const currentSubscription = await getCurrentSubscription(AllSubscriptions as any)
+      let currentSubscription = await getCurrentSubscription(AllSubscriptions as any);
+
+      // Unified Pro truth (2026-11-07): invoice-derived subscriptions miss
+      // RevenueCat / promotional / community-partner grants entirely, so those
+      // users showed a "Free" badge and a greyed subscription tab on the
+      // profile despite being Pro. Synthesize the current subscription from
+      // the user record when no provider subscription exists. subscriptionId
+      // stays empty — the web treats it as "not manageable via Paystack".
+      if (!currentSubscription && user.isPro === true) {
+        const planStr = String(user.subscriptionPlan ?? user.plan ?? "");
+        const planLabel = user.partnerCommunity
+          ? `Pro — ${user.partnerCommunity} (Community)`
+          : /promo/i.test(planStr)
+            ? "Pro (Promotional)"
+            : /yearly|annual/i.test(planStr)
+              ? "Yearly Pro"
+              : /month/i.test(planStr)
+                ? "Monthly Pro"
+                : /week/i.test(planStr)
+                  ? "Weekly Pro"
+                  : "Pro";
+        currentSubscription = {
+          subscriptionId: "",
+          orderId: "",
+          status: user.subscriptionStatus || "active",
+          product: planLabel,
+          subscriptionStartAt:
+            user.subscriptionPurchasedAt ?? user.partnerRedeemedAt ?? user.createdAt,
+          subscriptionEndAt:
+            user.subscriptionExpiresAt ??
+            new Date((user.createdAt?.getTime?.() ?? Date.now()) + 365 * 24 * 60 * 60 * 1000),
+          billingReason: user.partnerCommunity
+            ? "community_grant"
+            : /promo/i.test(planStr)
+              ? "promo_grant"
+              : "provider_grant",
+          managedBy: user.partnerCommunity ? "community" : "app",
+          partnerCommunity: user.partnerCommunity ?? undefined,
+        } as any;
+      }
 
       const userProfile: profile = {
         userId: user.id,
