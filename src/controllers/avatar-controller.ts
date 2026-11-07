@@ -129,9 +129,13 @@ export const startTutorSessionHandler = async (req: Request, res: Response): Pro
   // Mint the Anam token with the lesson + learner context baked in
   let sessionToken: string;
   const sessionStartedAt = Date.now();
+  // Stream orientation: the web video-call view requests landscape; anything
+  // else (and the mobile app, which sends no layout) keeps the portrait stage.
+  const layout = req.body?.layout === "landscape" ? "landscape" as const : "portrait" as const;
   try {
     const learnerContext = await learnerContextOrNull(user.id, course.subtopic ?? "");
     sessionToken = await mintTutorSessionToken({
+      layout,
       systemPrompt: buildTutorSystemPrompt({
         lesson,
         courseMeta: {
