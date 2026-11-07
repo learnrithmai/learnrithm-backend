@@ -324,6 +324,9 @@ describe('POST /api/v2/subscriptions/redeem-community-code — grant', () => {
     expect(dbUser?.isPro).toBe(true);
     expect(dbUser?.subscriptionStatus).toBe('active');
     expect(dbUser?.subscriptionPlan).toBe('charged_yearly');
+    // plan too — the web video gate reads User.plan via get-country-plan
+    // ('free' → paywall). Live-caught 2026-11-07.
+    expect(dbUser?.plan).toBe('charged_yearly');
     expect(dbUser?.subscriptionExpiresAt?.getTime()).toBe(expiresAt.getTime());
     expect(dbUser?.subscriptionPurchasedAt).toBeTruthy(); // stamped — was NOT Pro
     expect(dbUser?.revenuecatEntitlements).toContain('pro');
