@@ -274,6 +274,11 @@ router.post(
         isPro: true,
         subscriptionStatus: 'active',
         subscriptionPlan: 'charged_yearly',
+        // plan MUST be set too: the web video gate reads User.plan via
+        // get-country-plan ('free' → paywall), and plan surfaces show it
+        // verbatim. Live-caught 2026-11-07: a redeemed user had
+        // subscriptionPlan=charged_yearly but plan='free' → paywall shown.
+        plan: 'charged_yearly',
         subscriptionExpiresAt: newExpiry,
         ...(user.isPro !== true ? { subscriptionPurchasedAt: now } : {}),
         revenuecatEntitlements: entitlements,
