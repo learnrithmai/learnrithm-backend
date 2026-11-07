@@ -256,6 +256,9 @@ export async function mintTutorSessionToken(input: {
    *  session is attributed in Anam usage exports (enables the fair-refund
    *  sweep: reconcile Anam billed minutes against our credit ledger). */
   sessionId?: string;
+  /** Stream orientation. Portrait (default) serves the phone UI; the web
+   *  video-call view requests landscape so the avatar fills a laptop screen. */
+  layout?: "portrait" | "landscape";
 }): Promise<string> {
   const apiKey = process.env.ANAM_API_KEY;
   if (!apiKey) throw new AnamError("ANAM_API_KEY is not configured on the server", 503);
@@ -274,8 +277,10 @@ export async function mintTutorSessionToken(input: {
       ...(input.sessionId ? { clientLabel: input.sessionId } : {}),
       personaConfig: await resolvePersonaConfig(input),
       sessionOptions: {
-        videoWidth: 768, // portrait — phone UI
-        videoHeight: 1152,
+        // landscape = web video-call view (16:9 fills a laptop screen);
+        // portrait (default) = the phone UI's 2:3 stage.
+        videoWidth: input.layout === "landscape" ? 1280 : 768,
+        videoHeight: input.layout === "landscape" ? 720 : 1152,
         videoQuality: VIDEO_QUALITY,
         maxSessionLengthSeconds,
       },
