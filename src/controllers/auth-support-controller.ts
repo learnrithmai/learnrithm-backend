@@ -9,16 +9,10 @@
 
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
+import { DISPOSABLE_EMAIL_DOMAINS, isBlockedEmailDomain } from "@/utils/disposableEmailDomains";
 
-// ─── Disposable Email Domains ──────────────────────────────
-
-const disposableEmailDomains = [
-  "mailinator.com", "tempmail.com", "10minutemail.com", "guerrillamail.com",
-  "sharklasers.com", "grr.la", "getairmail.com", "yopmail.com", "dispostable.com",
-  "tempmail.net", "temp-mail.org", "fakeinbox.com", "mailnesia.com", "tempmailaddress.com",
-  "getnada.com", "wegwerfmail.de", "trashmail.com", "emailondeck.com", "eelmail.com",
-  "temp-mail.io", "mailinator.net", "mailinator.org", "guerrillamailblock.com", "burnermail.io",
-];
+// Disposable/blocklisted domains now live in @/utils/disposableEmailDomains
+// (shared with /auth/register's authoritative enforcement).
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -45,7 +39,7 @@ export const validateSignupEmail = async (req: Request, res: Response) => {
 
   // Step 2: Disposable domain check
   const emailDomain = email.split("@")[1].toLowerCase();
-  result.isDisposable = disposableEmailDomains.includes(emailDomain);
+  result.isDisposable = DISPOSABLE_EMAIL_DOMAINS.has(emailDomain);
 
   if (result.isDisposable) {
     result.message = "Please use a non-disposable email address";

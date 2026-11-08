@@ -3,6 +3,7 @@ import prisma from "@/config/db/prisma";
 import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { isPasswordMatch } from "@/utils/authUtils";
+import { isBlockedEmailDomain } from "@/utils/disposableEmailDomains";
 import log from "@/utils/chalkLogger";
 import { randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
@@ -69,6 +70,15 @@ export const registerUser = asyncWrapper(
       } = req.body as RegisterUserBody;
 
       const normalizedEmail = email.toLowerCase();
+
+      // Blocked-domain enforcement — AUTHORITATIVE here (the validate-signup-email
+      // pre-check alone is bypassable by scripted registrations).
+      if (isBlockedEmailDomain(normalizedEmail)) {
+        return res.status(403).json({
+          errorMsg: "Sign-ups from this email domain are not allowed.",
+          code: "EMAIL_DOMAIN_BLOCKED",
+        });
+      }
 
       // Check if user exists (including archived accounts)
       const existingUser = await prisma.user.findUnique({
