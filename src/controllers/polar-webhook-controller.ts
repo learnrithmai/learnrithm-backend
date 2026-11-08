@@ -6,6 +6,7 @@ import { applyUserEntitlement } from '../utils/paymentUtils';
 import { claimWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEvents';
 import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
 import { sendPlanStartedEmail } from '@/services/email/planStartedEmail';
+import { grantCredits, hasLedgerEntry } from '@/services/avatar/creditService';
 import { buildPolarOrderInvoice } from '@/utils/webhookInvoiceUtils';
 
 interface PolarWebhookEvent {
@@ -148,6 +149,41 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
             amount: amount ? Number(amount) / 100 : undefined,
             currency: (data.currency || 'USD').toUpperCase(),
             product: productName,
+        }).catch(() => {});
+        return;
+    }
+
+    // CREDIT PACKS (Polar one-off purchases, 2026-11-08) — the international
+    // rail for tutor credits. Checkouts created with purpose 'credit_pack'
+    // carry metadata { userId, credits } and must:
+    //   - credit the tutor ledger ONCE per order (hasLedgerEntry guard makes
+    //     Polar webhook retries idempotent), and
+    //   - NEVER grant subscription entitlements (a $4.99 credit pack must not
+    //     make anyone Pro), never fire the plan-start email, and never pay
+    //     partner referral commissions (partners are compensated on
+    //     subscriptions, not packs).
+    const orderMetadata = (data.metadata ?? {}) as Record<string, unknown>;
+    if (orderMetadata.purpose === 'credit_pack') {
+        const credits = Number(orderMetadata.credits);
+        const packUserId = String(orderMetadata.userId ?? '');
+        if (!credits || !packUserId) {
+            log.error(`credit_pack order ${data.id}: missing/invalid metadata (credits=${orderMetadata.credits}, userId=${packUserId}) — order NOT credited, needs a manual ledger grant`);
+            return;
+        }
+        const ledgerReason = `polar:${data.id}`;
+        if (await hasLedgerEntry(packUserId, 'PURCHASE', ledgerReason)) {
+            log.info(`credit_pack order ${data.id} already credited — retry ignored (idempotent)`);
+            return;
+        }
+        await grantCredits({ userId: packUserId, amount: credits, type: 'PURCHASE', reason: ledgerReason });
+        log.info(`credit_pack order ${data.id}: +${credits} credits → user ${packUserId}`);
+        notifyTelegramPurchase({
+            eventType: 'purchase',
+            platform: 'Polar',
+            user: { id: packUserId, email },
+            amount: amount ? Number(amount) / 100 : undefined,
+            currency: (data.currency || 'USD').toUpperCase(),
+            product: `${credits} tutor credits`,
         }).catch(() => {});
         return;
     }
