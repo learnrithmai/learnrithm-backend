@@ -319,8 +319,11 @@ export const createPolarCreditCheckout = async (
     if (!response.ok) {
       const errorBody = await response.text();
       logger.error("PaymentController", `Polar credit checkout error: ${response.status} ${errorBody.slice(0, 300)}`);
+      // Surface Polar's own detail (e.g. "product not published") — the
+      // admin/owner needs the real reason to fix dashboard-side config.
       res.status(response.status === 422 ? 422 : 502).json({
         error: "Failed to create the credit checkout. Please try again.",
+        detail: errorBody.slice(0, 200),
       });
       return;
     }
