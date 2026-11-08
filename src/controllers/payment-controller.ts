@@ -323,7 +323,7 @@ export const createPolarCreditCheckout = async (
       // admin/owner needs the real reason to fix dashboard-side config.
       res.status(response.status === 422 ? 422 : 502).json({
         error: "Failed to create the credit checkout. Please try again.",
-        detail: errorBody.slice(0, 200),
+        detail: errorBody.slice(0, 800),
       });
       return;
     }
