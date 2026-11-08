@@ -277,10 +277,12 @@ export async function mintTutorSessionToken(input: {
       ...(input.sessionId ? { clientLabel: input.sessionId } : {}),
       personaConfig: await resolvePersonaConfig(input),
       sessionOptions: {
-        // landscape = web video-call view (16:9 fills a laptop screen);
-        // portrait (default) = the phone UI's 2:3 stage.
-        videoWidth: input.layout === "landscape" ? 1280 : 768,
-        videoHeight: input.layout === "landscape" ? 720 : 1152,
+        // Anam supports exactly two pairs for cara-4 (unsupported pairs are
+        // rejected with 400 — verified live 2026-11-08): landscape 1152×768
+        // for the web video-call view (their docs recommend landscape for
+        // desktop web), portrait 768×1152 for the phone UI's 2:3 stage.
+        videoWidth: input.layout === "landscape" ? 1152 : 768,
+        videoHeight: input.layout === "landscape" ? 768 : 1152,
         videoQuality: VIDEO_QUALITY,
         maxSessionLengthSeconds,
       },
