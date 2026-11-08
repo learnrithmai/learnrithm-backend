@@ -189,6 +189,155 @@ export const createPolarCheckout = async (
 };
 
 // ---------------------------------------------------------------------------
+// 1b. POST /polar/credit-checkout — tutor credit packs (one-off, international)
+// ---------------------------------------------------------------------------
+// Nigerians keep the Paystack ₦ flow (the frontend routes them there); this
+// endpoint serves everyone else through Polar (merchant-of-record: VAT/sales
+// tax handled globally). Product IDs come from POLAR_CREDIT_PACK_PRODUCTS
+// (JSON {"10":"uuid","30":"uuid","60":"uuid"}) — Polar prices the packs in
+// USD in the dashboard, so the sheet reads live prices from Polar rather
+// than duplicating them here.
+
+const POLAR_CREDIT_PACK_PRODUCTS: Record<number, string> = (() => {
+  try {
+    const parsed = JSON.parse(process.env.POLAR_CREDIT_PACK_PRODUCTS || "") as Record<string, string>;
+    const out: Record<number, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const n = parseInt(k, 10);
+      if (n > 0 && typeof v === "string" && v.trim()) out[n] = v.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+})();
+
+const NIGERIA_COUNTRY = "Nigeria";
+
+export const getPolarCreditPacks = async (req: Request, res: Response): Promise<void> => {
+  const entries = Object.entries(POLAR_CREDIT_PACK_PRODUCTS);
+  if (!entries.length) {
+    res.status(503).json({ error: "Credit packs are not available right now." });
+    return;
+  }
+  const polarApiUrl = getPolarApiUrl();
+  try {
+    let key: string;
+    try {
+      key = getPolarApiKey();
+    } catch {
+      res.status(503).json({ error: "Credit packs are not available right now." });
+      return;
+    }
+    // Prices live in the Polar dashboard products — read them live so the
+    // sheet can never drift from what checkout actually charges. Best-effort:
+    // a price fetch failure degrades that pack to price:null (button without
+    // a price) rather than failing the whole list.
+    const packs = await Promise.all(
+      entries.map(async ([creditsStr, productId]) => {
+        let amount: number | null = null;
+        let currency: string | null = null;
+        try {
+          const r = await fetch(`${polarApiUrl}/v1/products/${productId}`, {
+            headers: { Authorization: `Bearer ${key}` },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (r.ok) {
+            const product = (await r.json()) as {
+              prices?: { price_amount?: number; price_currency?: string }[];
+            };
+            const price = product.prices?.[0];
+            if (price?.price_amount != null) {
+              amount = price.price_amount; // cents (Polar stores USD cents)
+              currency = (price.price_currency || "USD").toUpperCase();
+            }
+          }
+        } catch {
+          // degrade per-pack
+        }
+        return { credits: Number(creditsStr), productId, amount, currency };
+      }),
+    );
+    res.json({ success: true, packs });
+  } catch (error) {
+    logger.error("PaymentController", `credit packs fetch failed: ${error instanceof Error ? error.message : error}`);
+    res.status(500).json({ error: "Failed to load credit packs" });
+  }
+};
+
+export const createPolarCreditCheckout = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const user = req.user as { id: string; email: string; country?: string };
+
+  // Country split: Nigerians pay ₦ via Paystack; Polar USD checkout serves
+  // everyone else. Enforced here too (defense in depth — the frontend split
+  // is cosmetic).
+  if (user.country === NIGERIA_COUNTRY) {
+    res.status(400).json({
+      error: "Nigerian accounts pay tutor credits in Naira via the Paystack flow.",
+      code: "USE_PAYSTACK_FLOW",
+    });
+    return;
+  }
+
+  const credits = Number(req.body?.credits);
+  const productId = POLAR_CREDIT_PACK_PRODUCTS[credits];
+  if (!productId) {
+    res.status(400).json({
+      error: "Invalid credit pack",
+      supported: Object.keys(POLAR_CREDIT_PACK_PRODUCTS).map(Number),
+    });
+    return;
+  }
+
+  const clientUrl = ENV.CLIENT_URL || "https://app.learnrithm.com";
+  const successUrl = `${clientUrl}/payment/success?checkoutId={CHECKOUT_ID}`;
+
+  try {
+    const response = await fetch(`${getPolarApiUrl()}/v1/checkouts`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${getPolarApiKey()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        product_id: productId,
+        customer_email: user.email,
+        success_url: successUrl,
+        // Rides the checkout → order payload; the webhook credits the ledger
+        // from these (idempotent, and never grants subscription entitlements).
+        metadata: {
+          userId: user.id,
+          credits,
+          purpose: "credit_pack",
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      logger.error("PaymentController", `Polar credit checkout error: ${response.status} ${errorBody.slice(0, 300)}`);
+      res.status(response.status === 422 ? 422 : 502).json({
+        error: "Failed to create the credit checkout. Please try again.",
+      });
+      return;
+    }
+
+    const checkoutData: PolarCheckoutResponse = await response.json();
+    res.json({
+      checkoutUrl: checkoutData.url,
+      checkoutId: checkoutData.id,
+      credits,
+    });
+  } catch (error) {
+    logger.error("PaymentController", `credit checkout failed: ${error instanceof Error ? error.message : error}`);
+    res.status(500).json({ error: "Failed to create the credit checkout" });
+  }
+};
+
+// ---------------------------------------------------------------------------
 // 2. POST /paystack/checkout  — Create Paystack Checkout Session
 // ---------------------------------------------------------------------------
 

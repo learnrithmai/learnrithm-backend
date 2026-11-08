@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { polarWebhookHandler, getWebhookStatus } from '@/controllers/polar-webhook-controller';
 import {
   createPolarCheckout,
+  createPolarCreditCheckout,
+  getPolarCreditPacks,
   createPaystackCheckout,
   cancelSubscription,
   manageBilling,
@@ -111,6 +113,11 @@ router.get('/security/status', (req, res) => {
  * Body: { planId: string }
  */
 router.post('/checkout', frontendSessionAuth, asyncWrapper(createPolarCheckout));
+
+// Tutor credit packs — international (Polar one-off, USD). Nigerians are
+// routed to the Paystack ₦ flow (enforced in the controller too).
+router.get('/polar/credit-packs', asyncWrapper(getPolarCreditPacks));
+router.post('/polar/credit-checkout', frontendSessionAuth, asyncWrapper(createPolarCreditCheckout));
 
 /**
  * POST /paystack/checkout â€” Create a Paystack checkout session

@@ -13,6 +13,8 @@ export const FORWARD_ENV: readonly string[] = [
   "DATABASE_URL", "DB_NAME", "DB_USER", "DB_HOST", "DB_PORT",
   // Admin API (x-admin-key) — external admin dashboard authenticates with this
   "ADMIN_API_KEY",
+  // Polar one-off credit-pack product map {"10":id,"30":id,"60":id}
+  "POLAR_CREDIT_PACK_PRODUCTS",
   // OpenAI / AI
   "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL", "RESPAN_API_KEY",
   // Anam avatar tutor — the secrets EXIST in CF (wrangler secret put) but were
