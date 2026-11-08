@@ -91,6 +91,11 @@ router.post('/verify', frontendSessionAuth, asyncWrapper(async (req: Request, re
       subscriptionExpiresAt: unifiedStatus.expiresAt?.toISOString() || null,
       entitlements: dbUser.revenuecatEntitlements || [],
       plan: dbUser.plan || 'free',
+      // Community-partner grant marker — set by community-code redemption.
+      // The web ad gate reads this: redeemed Pro users KEEP seeing ads
+      // (owner decision 2026-11-08); only PAYING subscribers go ad-free.
+      partnerCommunity: dbUser.partnerCommunity || null,
+      partnerCommunitySlug: dbUser.partnerCommunitySlug || null,
       // Additional unified information
       subscriptionSource: unifiedStatus.source,
       subscriptionDetails: unifiedStatus.details,
