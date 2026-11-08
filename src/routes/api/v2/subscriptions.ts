@@ -61,6 +61,11 @@ router.post('/verify', frontendSessionAuth, asyncWrapper(async (req: Request, re
           subscriptionPurchasedAt: true,
           revenuecatEntitlements: true,
           plan: true,
+          // Ad-gate marker — the web hides ads for paying Pro but shows them
+          // for community-redeemed users. MUST be selected or the marker is
+          // always undefined (live-caught 2026-11-08: response returned null).
+          partnerCommunity: true,
+          partnerCommunitySlug: true,
         },
       }),
       prisma.subscription.findMany({
