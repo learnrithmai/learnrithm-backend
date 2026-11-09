@@ -81,7 +81,12 @@ app.use(sentryPerformanceTracker);
 const swaggerSpec = swaggerJsDoc(swaggerOptions);
 
 // Mount Swagger UI at /api-docs
-app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+// API docs are a development-only recon surface — an attacker reading the
+// full interactive API documentation on production is a gift (live 2026-11-08
+// audit: mounted unconditionally).
+if (process.env.NODE_ENV === 'development') {
+  app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+}
 
 //? Morgan console logger
 app.use(morgan("dev"));
