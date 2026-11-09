@@ -14,7 +14,25 @@ import { sendEmail } from "@/utils/emailUtils";
 export const getUser = asyncWrapper(
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const { email } = req.params;
+      // SECURITY (dd-hardening follow-up, 2026-11-08): self-scoped. This
+      // endpoint previously returned ANY user's full profile (name, birthDate,
+      // age, lastLogin, subscription state) to unauthenticated callers and
+      // enabled account enumeration (404 vs 200). Web reads it through the
+      // session-auth proxy /api/user/profile-data; the mobile app sends its
+      // own token. Mirror of the getUserPlanCountry gate.
+      const authenticatedEmail = (req as any).user?.email;
+      if (!authenticatedEmail) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      if (req.params.email !== authenticatedEmail) {
+        res.status(403).json({
+          error: "You can only access your own account",
+          code: "UNAUTHORIZED_EMAIL",
+        });
+        return;
+      }
+      const email = authenticatedEmail;
 
       const user = await prisma.user.findUnique({
         where: { email },
