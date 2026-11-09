@@ -137,8 +137,12 @@ router.post("/streak/restore", frontendSessionAuth, asyncWrapper(restoreStreak))
 // Bare :email param route — MUST come after every literal GET route (/progress,
 // /daily-tasks, /power-ups, /recent-quizzes, /quiz-data, /me, ...) so it doesn't
 // shadow them. (Previously registered near the top, which broke those endpoints.)
-// Get single user
-router.get("/:email", validate(getUserSchema), getUser);
+// Get single user — SELF-SCOPED (dd-hardening follow-up): previously ANY
+// caller could read any account's full profile + subscription state and
+// enumerate registered emails (404 vs 200). frontendSessionAuth + the
+// controller's self-scope check now require the caller's own email. The web
+// reads this through the session-auth proxy /api/user/profile-data.
+router.get("/:email", frontendSessionAuth, validate(getUserSchema), getUser);
 
 export default router;
 
