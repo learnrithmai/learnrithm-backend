@@ -84,6 +84,16 @@ describe('adIntentPool', () => {
     expect(gen.single).not.toHaveBeenCalled();
   });
 
+  it('does not retry a failing refill on every request', async () => {
+    const gen = fakeGenerators([[]]); // every batch comes back empty
+    await prewarmIntents(['k'], gen);
+    const callsAfterFirstRefill = gen.batch.mock.calls.length;
+    expect(callsAfterFirstRefill).toBe(2);
+    for (let i = 0; i < 5; i++) await takeIntent('k', gen);
+    await settle();
+    expect(gen.batch.mock.calls.length).toBe(callsAfterFirstRefill);
+  });
+
   it('keeps separate queues per input', async () => {
     const gen = fakeGenerators([VARIED, []]);
     await prewarmIntents(['a'], gen);
@@ -106,5 +116,9 @@ describe('ad-intent helpers', () => {
       commercial: false,
     });
     expect(parseBatchMessages('not json')).toEqual({ messages: [], commercial: false });
+    // Cut off mid-list (model ran out of output tokens): keep what was finished.
+    expect(
+      parseBatchMessages('{"messages":["How do plants make food?","Explain the \\"light\\" stage","I am revising chloro'),
+    ).toEqual({ messages: ['How do plants make food?', 'Explain the "light" stage'], commercial: false });
   });
 });

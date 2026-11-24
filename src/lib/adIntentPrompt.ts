@@ -61,19 +61,51 @@ export function buildBatchInstruction(count: number): string {
   return `BATCH MODE. Ignore the JSON shape above. Write ${count} DIFFERENT sentences for the same input and respond ONLY with minified JSON: {"messages":["<string>", ...],"commercial":<boolean>}. Every sentence must follow all the rules above. Within the list: no two sentences may begin with the same two words; mix questions, requests and statements roughly evenly; mix short (5 to 8 words) and long (12 to 16 words); no two sentences may share more than half of their words; each must take a different angle on the same activity or topic.`;
 }
 
-/** Parse a batch answer into sanitized sentences (junk entries dropped). */
-export function parseBatchMessages(raw: unknown): { messages: string[]; commercial: boolean } {
-  let parsed: { messages?: unknown; commercial?: unknown };
-  try {
-    parsed = typeof raw === "string" ? JSON.parse(raw) : {};
-  } catch {
-    return { messages: [], commercial: false };
+/**
+ * Sentences from a batch answer that was cut off mid-JSON (the model ran out
+ * of output tokens): every COMPLETE quoted string after "messages":[ is kept,
+ * the unfinished last one is dropped.
+ */
+function salvageBatchStrings(raw: string): string[] {
+  const start = raw.search(/"messages"\s*:\s*\[/);
+  if (start === -1) return [];
+  const body = raw.slice(raw.indexOf("[", start) + 1);
+  const end = body.indexOf("]");
+  const list = end === -1 ? body : body.slice(0, end);
+  const found: string[] = [];
+  const quoted = /"((?:[^"\\]|\\.)*)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = quoted.exec(list)) !== null) {
+    try {
+      found.push(JSON.parse(`"${match[1]}"`) as string);
+    } catch {
+      // Unparseable escape: skip this one.
+    }
   }
-  const list = Array.isArray(parsed?.messages) ? parsed.messages : [];
+  return found;
+}
+
+/**
+ * Parse a batch answer into sanitized sentences (junk entries dropped). A
+ * truncated answer still yields the sentences that were completed: throwing
+ * the whole batch away left that input's queue permanently empty (seen live
+ * 2026-11-24 on two inputs, which then repeated one sentence).
+ */
+export function parseBatchMessages(raw: unknown): { messages: string[]; commercial: boolean } {
+  if (typeof raw !== "string") return { messages: [], commercial: false };
+  let list: unknown[] = [];
+  let commercial = false;
+  try {
+    const parsed = JSON.parse(raw) as { messages?: unknown; commercial?: unknown };
+    list = Array.isArray(parsed?.messages) ? parsed.messages : [];
+    commercial = parsed?.commercial === true;
+  } catch {
+    list = salvageBatchStrings(raw);
+  }
   const messages = list
     .map((m) => sanitizeModelMessage(m))
     .filter((m): m is string => m !== null);
-  return { messages, commercial: messages.length > 0 && parsed?.commercial === true };
+  return { messages, commercial: messages.length > 0 && commercial };
 }
 
 const normalizeSentence = (text: string): string =>
