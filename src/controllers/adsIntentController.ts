@@ -19,9 +19,10 @@
  * to its static force-fill message, so this endpoint must never be the reason
  * a banner disappears or an error surfaces in the app.
  */
-import { Request, Response } from "express";
-import openaiService from "@/services/openai/openaiService";
-import { asyncWrapper } from "@/middleware/asyncWrapper";
+import { Request, Response } from 'express';
+import openaiService from '@/services/openai/openaiService';
+import { asyncWrapper } from '@/middleware/asyncWrapper';
+import logger from '@/utils/chalkLogger';
 import {
   SYSTEM_PROMPT,
   MAX_CONTENT_CHARS,
@@ -32,13 +33,14 @@ import {
   buildBatchInstruction,
   parseBatchMessages,
   type IntentMessage,
-} from "@/lib/adIntentPrompt";
+} from '@/lib/adIntentPrompt';
 import {
   takeIntent,
   prewarmIntents,
+  setRefillFailureListener,
   type IntentGenerators,
   type IntentResult,
-} from "@/services/adIntentPool";
+} from '@/services/adIntentPool';
 
 const NO_MESSAGE: IntentResult = { message: null, commercial: false };
 
@@ -47,8 +49,8 @@ async function generateSingle(prompt: string): Promise<IntentResult> {
   try {
     const result = await openaiService.chatCompletion(
       [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: prompt },
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: prompt },
       ],
       {
         // inherit openaiService default model (OPENAI_MODEL) — a hardcoded
@@ -58,8 +60,8 @@ async function generateSingle(prompt: string): Promise<IntentResult> {
         temperature: 0.8,
         maxTokens: 60,
         timeoutMs: 4000,
-        responseFormat: "json",
-      },
+        responseFormat: 'json',
+      }
     );
     const parsed = JSON.parse(result.content);
     const message = sanitizeModelMessage(parsed.message);
@@ -74,24 +76,49 @@ async function generateSingle(prompt: string): Promise<IntentResult> {
 
 /** A batch of sentences, off the request path (see adIntentPool). */
 async function generateBatch(prompt: string, count: number) {
-  const result = await openaiService.chatCompletion(
-    [
-      { role: "system", content: `${SYSTEM_PROMPT}\n\n${buildBatchInstruction(count)}` },
-      { role: "user", content: prompt },
-    ],
-    {
-      temperature: 1,
-      // ~30 tokens a sentence plus the JSON wrapper.
-      maxTokens: count * 40 + 80,
-      // Background call: nobody is waiting on it, so give the model room.
-      timeoutMs: 30000,
-      responseFormat: "json",
-    },
-  );
-  return parseBatchMessages(result.content);
+  let result: { content: string };
+  try {
+    result = await openaiService.chatCompletion(
+      [
+        { role: 'system', content: `${SYSTEM_PROMPT}\n\n${buildBatchInstruction(count)}` },
+        { role: 'user', content: prompt },
+      ],
+      {
+        temperature: 1,
+        // ~30 tokens a sentence plus the JSON wrapper, with wide headroom: on
+        // reasoning models the hidden reasoning tokens come out of this same
+        // budget, and a tight cap cut the JSON off mid-list.
+        maxTokens: count * 60 + 1200,
+        // Background call: nobody is waiting on it, so give the model room.
+        timeoutMs: 30000,
+        responseFormat: 'json',
+      }
+    );
+  } catch (error) {
+    logger.warn(
+      'AdIntentPool',
+      `batch call failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+    throw error;
+  }
+  const parsed = parseBatchMessages(result.content);
+  if (parsed.messages.length === 0) {
+    logger.warn(
+      'AdIntentPool',
+      `batch answer had no usable sentences: ${String(result.content).slice(0, 200)}`
+    );
+  }
+  return parsed;
 }
 
 const generators: IntentGenerators = { single: generateSingle, batch: generateBatch };
+
+setRefillFailureListener(key => {
+  logger.warn(
+    'AdIntentPool',
+    `refill added nothing for: ${key.slice(0, 160).replace(/\n/g, ' | ')}`
+  );
+});
 
 /**
  * Inputs with no per-user text: one short placeholder turn (the app sends
@@ -112,20 +139,20 @@ function isPoolable(messages: IntentMessage[]): boolean {
  * on first use.
  */
 const KNOWN_INPUTS: [string, string | null][] = [
-  ["Learnrithm study app", null],
-  ["Learnrithm study app", "user is picking their grade level during onboarding"],
-  ["Learnrithm study app", "user is picking their study level during onboarding"],
-  ["Learnrithm study app", "user is entering the subjects they want to learn"],
-  ["Learnrithm study app", "user is describing their study struggles"],
-  ["Learnrithm study app", "user is watching the app demo during onboarding"],
-  ["Learnrithm study app", "user is setting up a new course"],
-  ["Learnrithm study app", "user just created their course"],
-  ["Learnrithm study app", "user is answering quiz questions"],
-  ["Learnrithm study app", "user just finished a quiz"],
-  ["Learnrithm study app", "user is reading a lesson"],
-  ["Learnrithm welcome screen", null],
-  ["Learnrithm dashboard", "user is on their learning dashboard"],
-  ["user is chatting with the AI helper", "user is chatting with the AI helper"],
+  ['Learnrithm study app', null],
+  ['Learnrithm study app', 'user is picking their grade level during onboarding'],
+  ['Learnrithm study app', 'user is picking their study level during onboarding'],
+  ['Learnrithm study app', 'user is entering the subjects they want to learn'],
+  ['Learnrithm study app', 'user is describing their study struggles'],
+  ['Learnrithm study app', 'user is watching the app demo during onboarding'],
+  ['Learnrithm study app', 'user is setting up a new course'],
+  ['Learnrithm study app', 'user just created their course'],
+  ['Learnrithm study app', 'user is answering quiz questions'],
+  ['Learnrithm study app', 'user just finished a quiz'],
+  ['Learnrithm study app', 'user is reading a lesson'],
+  ['Learnrithm welcome screen', null],
+  ['Learnrithm dashboard', 'user is on their learning dashboard'],
+  ['user is chatting with the AI helper', 'user is chatting with the AI helper'],
 ];
 
 let prewarmed = false;
@@ -134,30 +161,28 @@ function prewarmOnce() {
   prewarmed = true;
   void prewarmIntents(
     KNOWN_INPUTS.map(([content, context]) =>
-      buildIntentPrompt([{ role: "user", content: content.slice(0, MAX_CONTENT_CHARS) }], context),
+      buildIntentPrompt([{ role: 'user', content: content.slice(0, MAX_CONTENT_CHARS) }], context)
     ),
-    generators,
+    generators
   );
 }
 
-export const AdIntentHandler = asyncWrapper(
-  async (req: Request, res: Response) => {
-    const messages = sanitizeMessages(req.body?.messages);
-    if (messages.length === 0) {
-      res.status(200).json(NO_MESSAGE);
-      return;
-    }
+export const AdIntentHandler = asyncWrapper(async (req: Request, res: Response) => {
+  const messages = sanitizeMessages(req.body?.messages);
+  if (messages.length === 0) {
+    res.status(200).json(NO_MESSAGE);
+    return;
+  }
 
-    prewarmOnce();
+  prewarmOnce();
 
-    const prompt = buildIntentPrompt(messages, sanitizeContext(req.body?.context));
-    try {
-      const result = isPoolable(messages)
-        ? await takeIntent(prompt, generators)
-        : await generateSingle(prompt);
-      res.status(200).json(result);
-    } catch {
-      res.status(200).json(NO_MESSAGE);
-    }
-  },
-);
+  const prompt = buildIntentPrompt(messages, sanitizeContext(req.body?.context));
+  try {
+    const result = isPoolable(messages)
+      ? await takeIntent(prompt, generators)
+      : await generateSingle(prompt);
+    res.status(200).json(result);
+  } catch {
+    res.status(200).json(NO_MESSAGE);
+  }
+});
