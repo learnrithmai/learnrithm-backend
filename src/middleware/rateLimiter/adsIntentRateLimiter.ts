@@ -12,9 +12,11 @@ import { getClientIp } from "../../utils/clientIp";
  * isolated per-IP bucket bounds the cost/abuse surface without touching the
  * rest of the API (same pattern as onboardingRateLimiter).
  *
- * Limit: 240 requests / hour / IP by default. The app asks at most once per
- * screen or conversation state, and campus networks put many learners behind
- * one address, so the bucket is generous.
+ * Limit: 10,000 requests / hour / IP by default (owner decision 2026-11-24).
+ * The app asks at most once per screen or conversation state, and campus
+ * networks and mobile carriers put many learners behind one address, so the
+ * bucket is deliberately large. At this size it stops a runaway client, not
+ * a determined abuser: each request is one model call, so watch the AI spend.
  *
  * Over the limit the endpoint answers its normal "no message" shape with a
  * 200, not a 429: the client then shows no AI message, and this endpoint must
@@ -22,7 +24,7 @@ import { getClientIp } from "../../utils/clientIp";
  */
 const points = (() => {
   const parsed = parseInt(process.env.ADS_INTENT_RATE_LIMIT_PER_HOUR || "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 240;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 10000;
 })();
 
 const limiter = new RateLimiterMemory({
