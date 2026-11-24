@@ -12,6 +12,7 @@ import express from 'express';
 
 import { adsIntentRateLimiter } from '../../middleware/rateLimiter/adsIntentRateLimiter';
 import adsRouter from '../api/v2/ads';
+import { SYSTEM_PROMPT, buildIntentPrompt } from '../../lib/adIntentPrompt';
 
 const { chatCompletion } = vi.hoisted(() => {
   // Read once when the limiter module loads, so it must be set before imports.
@@ -80,8 +81,7 @@ describe('ad-intent message content', () => {
     });
   });
 
-  it('tells the model to describe the real topic and never invent shopping interest', async () => {
-    const { SYSTEM_PROMPT, buildIntentPrompt } = await import('../../lib/adIntentPrompt');
+  it('tells the model to describe the real topic and never invent shopping interest', () => {
     expect(SYSTEM_PROMPT).toContain('ACADEMIC HELP');
     expect(SYSTEM_PROMPT).toContain('Never invent shopping interest');
     // The expo harness extracts the template literal by regex.
