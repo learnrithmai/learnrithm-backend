@@ -63,3 +63,31 @@ describe('POST /ads/intent without a session', () => {
     expect(typeof other.body.message).toBe('string');
   });
 });
+
+describe('ad-intent message content', () => {
+  it('passes a study-help sentence through (the old guard nulled tutoring/homework terms)', async () => {
+    chatCompletion.mockReset();
+    chatCompletion.mockResolvedValue({
+      content: JSON.stringify({ message: 'I need homework help with basic algebra before my test prep', commercial: false }),
+    });
+    const res = await request(buildApp())
+      .post('/ads/intent')
+      .set('cf-connecting-ip', '203.0.113.20')
+      .send({ messages: [{ role: 'user', content: 'Learnrithm study app' }], context: 'user is answering quiz questions on basic algebra' });
+    expect(res.body).toEqual({
+      message: 'I need homework help with basic algebra before my test prep',
+      commercial: false,
+    });
+  });
+
+  it('tells the model to describe the real topic and never invent shopping interest', async () => {
+    const { SYSTEM_PROMPT, buildIntentPrompt } = await import('../../lib/adIntentPrompt');
+    expect(SYSTEM_PROMPT).toContain('ACADEMIC HELP');
+    expect(SYSTEM_PROMPT).toContain('Never invent shopping interest');
+    // The expo harness extracts the template literal by regex.
+    expect(SYSTEM_PROMPT).not.toContain('`');
+    expect(
+      buildIntentPrompt([{ role: 'user', content: 'Learnrithm study app' }], 'user is reading a lesson about photosynthesis'),
+    ).toBe('user: Learnrithm study app\nContext: the user is currently on: user is reading a lesson about photosynthesis');
+  });
+});
