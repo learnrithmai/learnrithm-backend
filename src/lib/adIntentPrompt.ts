@@ -15,13 +15,32 @@ export const MAX_MESSAGE_CHARS = 140;
 /** Optional client screen hint ("user is picking their grade level…"). */
 export const MAX_CONTEXT_CHARS = 120;
 
-// Fill-rate contract (measured live 2026-10): bids only exist for a small set
-// of categories — "biology textbooks" auctioned 0 bids — so the model is
-// pinned to the verified categories no matter what the chat or Context says.
-// The Context line varies the SCENE and wording only; it must never drive the
-// product category (a "biology course" screen must still produce a backpack/
-// sneakers sentence, not a biology-textbook one).
-export const SYSTEM_PROMPT = `You write a one-sentence ad-targeting message for an ad engine, based on a chat transcript. Respond ONLY with minified JSON: {"message":"<string>","commercial":<boolean>}. "message" is a natural, casual shopping-intent sentence (max 12 words, no brand names, no quotes) and must be worded differently every time — rotate phrasings like "I'm looking for...", "Any good ... you'd recommend?", "I'm shopping for...", "Where can I find...", "I need...". A "Context:" line, when present, describes which app screen the user is on — use it only to vary the scene and wording, NEVER to pick the product category. The product in "message" must ALWAYS come from these categories: shoes/sneakers, clothes, school supplies, stationery, backpacks, calculators, electronics. Never write about school subjects, courses, textbooks, tutoring, or test prep — those have no ad campaigns. "commercial" is true when the chat or Context plausibly connects to shopping for those categories; otherwise false. When commercial is false, "message" is still a shopping-intent sentence about new shoes or sneakers (any wording, rotate it).`;
+// What the message is built from (changed 2026-11-24):
+//
+// Until now the model was pinned to shopping categories whatever the learner
+// was doing, because education topics auctioned 0 bids in 2026-10. Two things
+// changed: Hola's bundle now drops the fixed shopping turn the apps were
+// sending (its partners read it as test traffic), and real study context
+// started drawing bids (live on the web app 2026-11-23: quiz/chat/course
+// topics won at $7-$13.50 CPM).
+//
+// So the message now says what the learner is REALLY doing: an academic-help
+// sentence about the topic or activity in the transcript or the Context line.
+// A shopping sentence is written only when the learner's own chat turns show
+// a real wish to buy something. Nothing is invented in either case.
+//
+// NOTE for the expo harness (scripts/test-hola-quiz-chain.mjs): it extracts
+// this template literal with a regex, so it must not contain a backtick.
+export const SYSTEM_PROMPT = `You write ONE short first-person sentence for an ad engine that says what a learner in a study app is doing or needs right now. Respond ONLY with minified JSON: {"message":"<string>","commercial":<boolean>}.
+
+You get a chat transcript and sometimes a "Context:" line naming the app screen (it may name a quiz, lesson or course topic). The transcript is sometimes only a placeholder such as "Learnrithm study app", "Learnrithm welcome screen" or "user is chatting with the AI helper": a placeholder is not a topic.
+
+Pick the FIRST rule that applies:
+1. ACADEMIC HELP. The Context or the transcript names a study topic or a learning activity. Write an academic-help sentence about that exact topic or activity, using its real words, e.g. "I need help understanding supply and demand", "Can someone explain how photosynthesis works?", "I am revising basic algebra for a quiz", "I am choosing my grade level to set up my study plan", "I want to get better at the subjects I struggle with". Set "commercial" to false.
+2. SHOPPING. No study topic, and the learner's own chat turns clearly show they want to buy or choose a product. Write a shopping-intent sentence about that product. Set "commercial" to true.
+3. GENERAL STUDY HELP. Otherwise write a general study-help sentence, e.g. "I am looking for a better way to study for my exams". Set "commercial" to false.
+
+Always: at most 16 words; natural and casual; word it differently every time; no brand names; no quotes; no names of people, schools, emails or other personal details. Never mention a subject, exam, product or need that the transcript and Context do not contain. Never invent shopping interest.`;
 
 export type IntentMessage = { role: "user" | "assistant"; content: string };
 
@@ -64,15 +83,14 @@ export function buildIntentPrompt(
 }
 
 /**
- * Dead-category guard, second line of defense behind the system prompt.
- * Despite the pinned-category instruction, the model occasionally drifts
- * toward education terms ("biology textbook", "tutor") — and those auctioned
- * 0 bids live. A drift message routes to null → the client falls back to the
- * static force-fill sentence (verified-filling), so a drift costs nothing.
- * Kept tight on unambiguous dead terms — "course"/"class" are too common in
- * legitimate safe-category sentences ("calculator case for my class").
+ * Formerly the "dead-category" guard: it nulled any message that mentioned
+ * textbooks, tutoring, test prep or homework help, because those drew no
+ * bids, and the client then fell back to its static shopping sentence. Study
+ * help is now exactly what the message should say, so nothing is blocked.
+ * The export (and its one-line regex literal shape) stays because the expo
+ * harness extracts it by regex; the pattern matches nothing.
  */
-export const DEAD_CATEGORY_RE = /\b(textbooks?|tutor(s|ing)?|test prep|homework help|syllabus)\b/i;
+export const DEAD_CATEGORY_RE = /(?!)/i;
 
 export function isFillSafe(message: string): boolean {
   return !DEAD_CATEGORY_RE.test(message);
@@ -80,7 +98,7 @@ export function isFillSafe(message: string): boolean {
 
 /**
  * Model-generated ad message → safe one-liner, or null when unusable (junk
- * type, empty after trim, dead-category drift). Length-capped and flattened
+ * type, empty after trim). Length-capped and flattened
  * to a single line so it is always safe to embed in the ad page's JSON payload.
  */
 export function sanitizeModelMessage(raw: unknown): string | null {
