@@ -8,10 +8,11 @@
  * src/lib/adIntentPrompt.ts (pure, no deps) so the live test harness
  * (expo/scripts/test-hola-quiz-chain.mjs) runs the EXACT production pipeline.
  *
- * Token-lean by design: gpt-4o-mini, JSON mode, max_tokens 60, transcript
- * capped at the last 12 messages × 300 chars. The client is expected to cache
- * per conversation state (the expo adIntentService does), so this fires at
- * most once per new message, ~150 tokens/call.
+ * Most requests carry no per-user text (a placeholder turn plus the screen),
+ * so their sentences are written ahead of time in batches and handed out
+ * from a queue with no model call on the request path (services/adIntentPool).
+ * A real conversation is answered with one small model call. Transcript
+ * capped at the last 12 messages × 300 chars.
  *
  * NEVER hard-fails: any validation/AI/parse problem degrades to
  * { message: null, commercial: false } with a 200 — the client then falls back
@@ -23,56 +24,140 @@ import openaiService from "@/services/openai/openaiService";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import {
   SYSTEM_PROMPT,
+  MAX_CONTENT_CHARS,
   sanitizeMessages,
   sanitizeContext,
   sanitizeModelMessage,
   buildIntentPrompt,
+  buildBatchInstruction,
+  parseBatchMessages,
+  type IntentMessage,
 } from "@/lib/adIntentPrompt";
+import {
+  takeIntent,
+  prewarmIntents,
+  type IntentGenerators,
+  type IntentResult,
+} from "@/services/adIntentPool";
+
+const NO_MESSAGE: IntentResult = { message: null, commercial: false };
+
+/** One sentence, on the request path. Never throws. */
+async function generateSingle(prompt: string): Promise<IntentResult> {
+  try {
+    const result = await openaiService.chatCompletion(
+      [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: prompt },
+      ],
+      {
+        // inherit openaiService default model (OPENAI_MODEL) — a hardcoded
+        // model bypasses the provider switch and calls OpenAI directly.
+        // Warm (NOT 0) on purpose — the whole point is the model phrasing
+        // the message differently on every call.
+        temperature: 0.8,
+        maxTokens: 60,
+        timeoutMs: 4000,
+        responseFormat: "json",
+      },
+    );
+    const parsed = JSON.parse(result.content);
+    const message = sanitizeModelMessage(parsed.message);
+    // A nulled message (junk) never ships with a commercial flag — the null
+    // shape stays consistent for the client.
+    return { message, commercial: message ? parsed.commercial === true : false };
+  } catch {
+    // AI outage / rate limit / unparseable output — degrade, never fail.
+    return NO_MESSAGE;
+  }
+}
+
+/** A batch of sentences, off the request path (see adIntentPool). */
+async function generateBatch(prompt: string, count: number) {
+  const result = await openaiService.chatCompletion(
+    [
+      { role: "system", content: `${SYSTEM_PROMPT}\n\n${buildBatchInstruction(count)}` },
+      { role: "user", content: prompt },
+    ],
+    {
+      temperature: 1,
+      // ~30 tokens a sentence plus the JSON wrapper.
+      maxTokens: count * 40 + 80,
+      // Background call: nobody is waiting on it, so give the model room.
+      timeoutMs: 30000,
+      responseFormat: "json",
+    },
+  );
+  return parseBatchMessages(result.content);
+}
+
+const generators: IntentGenerators = { single: generateSingle, batch: generateBatch };
+
+/**
+ * Inputs with no per-user text: one short placeholder turn (the app sends
+ * "Learnrithm study app" and the like) plus an optional screen hint. Their
+ * answer depends on that input alone, so it can be written ahead of time.
+ * A real conversation is different for everyone and is answered directly.
+ */
+const POOLABLE_MAX_CHARS = 80;
+function isPoolable(messages: IntentMessage[]): boolean {
+  return messages.length === 1 && messages[0].content.length <= POOLABLE_MAX_CHARS;
+}
+
+/**
+ * The screens the mobile app is known to ask from, as (placeholder, context)
+ * pairs, exactly as it sends them. Their queues are filled on the first
+ * request after boot so even the first learner on each screen is answered
+ * from the queue. Screens whose context carries a topic (quiz, lesson) fill
+ * on first use.
+ */
+const KNOWN_INPUTS: [string, string | null][] = [
+  ["Learnrithm study app", null],
+  ["Learnrithm study app", "user is picking their grade level during onboarding"],
+  ["Learnrithm study app", "user is picking their study level during onboarding"],
+  ["Learnrithm study app", "user is entering the subjects they want to learn"],
+  ["Learnrithm study app", "user is describing their study struggles"],
+  ["Learnrithm study app", "user is watching the app demo during onboarding"],
+  ["Learnrithm study app", "user is setting up a new course"],
+  ["Learnrithm study app", "user just created their course"],
+  ["Learnrithm study app", "user is answering quiz questions"],
+  ["Learnrithm study app", "user just finished a quiz"],
+  ["Learnrithm study app", "user is reading a lesson"],
+  ["Learnrithm welcome screen", null],
+  ["Learnrithm dashboard", "user is on their learning dashboard"],
+  ["user is chatting with the AI helper", "user is chatting with the AI helper"],
+];
+
+let prewarmed = false;
+function prewarmOnce() {
+  if (prewarmed) return;
+  prewarmed = true;
+  void prewarmIntents(
+    KNOWN_INPUTS.map(([content, context]) =>
+      buildIntentPrompt([{ role: "user", content: content.slice(0, MAX_CONTENT_CHARS) }], context),
+    ),
+    generators,
+  );
+}
 
 export const AdIntentHandler = asyncWrapper(
   async (req: Request, res: Response) => {
     const messages = sanitizeMessages(req.body?.messages);
     if (messages.length === 0) {
-      res.status(200).json({ message: null, commercial: false });
+      res.status(200).json(NO_MESSAGE);
       return;
     }
 
+    prewarmOnce();
+
     const prompt = buildIntentPrompt(messages, sanitizeContext(req.body?.context));
-
     try {
-      const result = await openaiService.chatCompletion(
-        [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: prompt },
-        ],
-        {
-          // inherit openaiService default model (OPENAI_MODEL) — a hardcoded
-          // model bypasses the provider switch and calls OpenAI directly.
-          // Warm (NOT 0) on purpose — the whole point is the model phrasing
-          // the message differently on every call.
-          temperature: 0.8,
-          maxTokens: 60,
-          timeoutMs: 4000,
-          responseFormat: "json",
-        },
-      );
-
-      let message: string | null = null;
-      let commercial = false;
-      try {
-        const parsed = JSON.parse(result.content);
-        message = sanitizeModelMessage(parsed.message);
-        // A nulled message (junk) never ships with a
-        // commercial flag — the null shape stays consistent for the client.
-        commercial = message ? parsed.commercial === true : false;
-      } catch {
-        // Unparseable model output — degrade so the client falls back to its
-        // static fill message.
-      }
-      res.status(200).json({ message, commercial });
+      const result = isPoolable(messages)
+        ? await takeIntent(prompt, generators)
+        : await generateSingle(prompt);
+      res.status(200).json(result);
     } catch {
-      // AI outage / rate limit — degrade, never fail the banner.
-      res.status(200).json({ message: null, commercial: false });
+      res.status(200).json(NO_MESSAGE);
     }
   },
 );
