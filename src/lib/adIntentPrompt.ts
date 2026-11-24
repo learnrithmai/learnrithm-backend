@@ -42,9 +42,74 @@ Pick the FIRST rule that applies:
 
 Make every sentence read very differently from the last. Vary the FORM: a question (How do I ...? Can you explain ...? What is the best way to ...? Could you list ...?), a request (Help me with ..., Show me ...) or a plain statement. Vary the length from 5 to 16 words, the opening words and the tone. Write the sentence yourself each time; no stock sentence.
 
-Write as a motivated learner would: neutral or positive about themselves, never self-critical (no "bad at", "stupid", "failing").
+VOICE. The sentence is the LEARNER speaking about themselves: I, me, my. Never speak TO the learner: no "What do you want...", "Are you ready...", "Which subjects do you...". The word "you" may only mean the helper being asked, as in "Can you explain ...". Write as a motivated learner would: neutral or positive about themselves, never self-critical (no "bad at", "stupid", "failing", "struggling").
+
+NO INVENTED DETAILS. Use only what the transcript and Context give you. Do not add a grade number, subject, topic, exam name, score, deadline, age, school or product that is not there. If the Context only names a screen (choosing a grade level, entering subjects, a dashboard, setting up a course), talk about that activity in general terms and name no subject.
 
 Always: at most 16 words; natural and casual; no brand names; no quotes; no names of people, schools, emails or other personal details. Never mention a subject, exam, product or need that the transcript and Context do not contain. Never invent shopping interest.`;
+
+/** How many sentences one batch call asks for. */
+export const BATCH_SIZE = 12;
+
+/**
+ * Appended to SYSTEM_PROMPT for a batch call: same rules, but N sentences in
+ * one answer, so the model can see its own list and keep the entries apart
+ * (independent single calls kept landing on the same few openings: in a live
+ * sample of 92, 59% started with "I need", "Can you" or "I want").
+ */
+export function buildBatchInstruction(count: number): string {
+  return `BATCH MODE. Ignore the JSON shape above. Write ${count} DIFFERENT sentences for the same input and respond ONLY with minified JSON: {"messages":["<string>", ...],"commercial":<boolean>}. Every sentence must follow all the rules above. Within the list: no two sentences may begin with the same two words; mix questions, requests and statements roughly evenly; mix short (5 to 8 words) and long (12 to 16 words); no two sentences may share more than half of their words; each must take a different angle on the same activity or topic.`;
+}
+
+/** Parse a batch answer into sanitized sentences (junk entries dropped). */
+export function parseBatchMessages(raw: unknown): { messages: string[]; commercial: boolean } {
+  let parsed: { messages?: unknown; commercial?: unknown };
+  try {
+    parsed = typeof raw === "string" ? JSON.parse(raw) : {};
+  } catch {
+    return { messages: [], commercial: false };
+  }
+  const list = Array.isArray(parsed?.messages) ? parsed.messages : [];
+  const messages = list
+    .map((m) => sanitizeModelMessage(m))
+    .filter((m): m is string => m !== null);
+  return { messages, commercial: messages.length > 0 && parsed?.commercial === true };
+}
+
+const normalizeSentence = (text: string): string =>
+  text.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+
+const contentWords = (text: string): Set<string> =>
+  new Set(normalizeSentence(text).split(" ").filter((w) => w.length > 2));
+
+/** Share of content words two sentences have in common (0 to 1). */
+export function wordOverlap(a: string, b: string): number {
+  const wa = contentWords(a);
+  const wb = contentWords(b);
+  let shared = 0;
+  wa.forEach((w) => {
+    if (wb.has(w)) shared++;
+  });
+  const union = wa.size + wb.size - shared;
+  return union === 0 ? 1 : shared / union;
+}
+
+const openingOf = (text: string): string => normalizeSentence(text).split(" ").slice(0, 2).join(" ");
+
+/**
+ * True when candidate reads too much like one of others: the same
+ * sentence, more than 60% of its words in common, or the same two opening
+ * words as one of the lastFew most recent ones.
+ */
+export function isTooSimilar(candidate: string, others: string[], lastFew = 6): boolean {
+  const key = normalizeSentence(candidate);
+  const opening = openingOf(candidate);
+  const recent = others.slice(-lastFew);
+  return (
+    others.some((o) => normalizeSentence(o) === key || wordOverlap(o, candidate) > 0.6) ||
+    recent.some((o) => openingOf(o) === opening)
+  );
+}
 
 export type IntentMessage = { role: "user" | "assistant"; content: string };
 
