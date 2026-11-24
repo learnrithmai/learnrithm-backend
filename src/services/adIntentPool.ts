@@ -46,12 +46,16 @@ const RECENT_MAX = 80;
 const MAX_KEYS = 400;
 /** Batch calls in a row that added nothing before a refill gives up. */
 const MAX_EMPTY_BATCHES = 2;
+/** After a refill that added nothing, wait this long before trying again, so
+ * an input whose batches keep failing does not cost a model call per request. */
+const REFILL_COOLDOWN_MS = 60000;
 
 interface Entry {
   queue: string[];
   recent: string[];
   commercial: boolean;
   refill: Promise<void> | null;
+  refillAfter: number;
   touched: number;
 }
 
@@ -60,7 +64,7 @@ const entries = new Map<string, Entry>();
 function entryFor(key: string): Entry {
   let entry = entries.get(key);
   if (!entry) {
-    entry = { queue: [], recent: [], commercial: false, refill: null, touched: Date.now() };
+    entry = { queue: [], recent: [], commercial: false, refill: null, refillAfter: 0, touched: Date.now() };
     entries.set(key, entry);
     if (entries.size > MAX_KEYS) {
       let oldestKey: string | null = null;
@@ -85,8 +89,10 @@ function remember(entry: Entry, message: string) {
 
 function refill(key: string, entry: Entry, generators: IntentGenerators): Promise<void> {
   if (entry.refill) return entry.refill;
+  if (Date.now() < entry.refillAfter) return Promise.resolve();
   entry.refill = (async () => {
     let emptyBatches = 0;
+    let addedTotal = 0;
     while (entry.queue.length < QUEUE_TARGET && emptyBatches < MAX_EMPTY_BATCHES) {
       let batch: BatchResult;
       try {
@@ -101,7 +107,12 @@ function refill(key: string, entry: Entry, generators: IntentGenerators): Promis
         added++;
       }
       if (added > 0) entry.commercial = batch.commercial;
+      addedTotal += added;
       emptyBatches = added > 0 ? 0 : emptyBatches + 1;
+    }
+    if (addedTotal === 0) {
+      entry.refillAfter = Date.now() + REFILL_COOLDOWN_MS;
+      onRefillFailed?.(key);
     }
   })().finally(() => {
     entry.refill = null;
@@ -152,6 +163,12 @@ export function prewarmIntents(prompts: string[], generators: IntentGenerators):
       chain.then(() => refill(prompt, entryFor(prompt), generators)).catch(() => undefined),
     Promise.resolve(),
   );
+}
+
+/** Called when a refill added nothing (for logging). */
+let onRefillFailed: ((key: string) => void) | null = null;
+export function setRefillFailureListener(listener: ((key: string) => void) | null): void {
+  onRefillFailed = listener;
 }
 
 /** Test hook. */
