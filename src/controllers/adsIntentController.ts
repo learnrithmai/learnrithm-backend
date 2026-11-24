@@ -62,7 +62,7 @@ export const AdIntentHandler = asyncWrapper(
       try {
         const parsed = JSON.parse(result.content);
         message = sanitizeModelMessage(parsed.message);
-        // A nulled message (junk or dead-category drift) never ships with a
+        // A nulled message (junk) never ships with a
         // commercial flag — the null shape stays consistent for the client.
         commercial = message ? parsed.commercial === true : false;
       } catch {
