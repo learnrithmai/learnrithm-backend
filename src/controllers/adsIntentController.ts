@@ -59,7 +59,10 @@ async function generateSingle(prompt: string): Promise<IntentResult> {
         // the message differently on every call.
         temperature: 0.8,
         maxTokens: 60,
-        timeoutMs: 4000,
+        // The app waits 10s for this endpoint (it waited 2.5s before app
+        // update 2026-11-24). A real conversation is answered here with one
+        // model call, which has taken up to ~9s.
+        timeoutMs: 9000,
         responseFormat: 'json',
       }
     );
