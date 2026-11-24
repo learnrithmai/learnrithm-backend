@@ -31,6 +31,7 @@ import courseRouter from "./course";
 import subscriptionsRouter from "./subscriptions";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
+import { adsIntentRateLimiter } from "@/middleware/rateLimiter/adsIntentRateLimiter";
 import assignmentRouter from "./assignments";
 import progressRouter from "./progress";
 import onesignalRouter from "./onesignal";
@@ -73,7 +74,11 @@ router.use("/notifications/admin", frontendSessionAuth, notificationsAdminRouter
 router.use("/mastery-debug", masteryDebugRouter);
 router.use("/ai", frontendSessionAuth, aiRateLimiter, aiRouter);
 router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
-router.use("/ads", frontendSessionAuth, aiRateLimiter, adsRouter);
+// PUBLIC on purpose: the app shows the Hola banner on onboarding and signup,
+// before there is an account, and those calls were all rejected with 401
+// while this sat behind frontendSessionAuth. Its own per-IP bucket replaces
+// aiRateLimiter, which needs a user (and spent the learner's AI quota on ads).
+router.use("/ads", adsIntentRateLimiter, adsRouter);
 router.use("/avatar", frontendSessionAuth, avatarRouter);
 router.use("/agent-path", frontendSessionAuth, agentPathDebugRouter); // Jerry's Path admin/debug driver
 router.use("/onboarding-context", frontendSessionAuth, onboardingContextRouter); // Jerry's Path cold-start input (declared onboarding context)
