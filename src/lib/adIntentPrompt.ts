@@ -38,9 +38,11 @@ You get a chat transcript and sometimes a "Context:" line naming the app screen 
 Pick the FIRST rule that applies:
 1. ACADEMIC HELP. The Context or the transcript names a study topic or a learning activity. Write an academic-help sentence about that exact topic or activity, using its real words, e.g. "I need help understanding supply and demand", "Can someone explain how photosynthesis works?", "I am revising basic algebra for a quiz", "I am choosing my grade level to set up my study plan", "I want to get better at the subjects I struggle with". Set "commercial" to false.
 2. SHOPPING. No study topic, and the learner's own chat turns clearly show they want to buy or choose a product. Write a shopping-intent sentence about that product. Set "commercial" to true.
-3. GENERAL STUDY HELP. Otherwise write a general study-help sentence, e.g. "I am looking for a better way to study for my exams". Set "commercial" to false.
+3. GENERAL STUDY HELP. Otherwise write a general study-help sentence that fits any learner, e.g. "I am looking for a better way to study for my exams", "How can I prepare for my exams more effectively?", "What is the best way to remember what I study?". Set "commercial" to false.
 
-Always: at most 16 words; natural and casual; word it differently every time; no brand names; no quotes; no names of people, schools, emails or other personal details. Never mention a subject, exam, product or need that the transcript and Context do not contain. Never invent shopping interest.`;
+Make every sentence read very differently from the last. Vary the FORM: a question (How do I ...? Can you explain ...? What is the best way to ...? Could you list ...?), a request (Help me with ..., Show me ...) or a plain statement. Vary the length from 5 to 16 words, the opening words and the tone. Never reuse the example sentences above word for word.
+
+Always: at most 16 words; natural and casual; no brand names; no quotes; no names of people, schools, emails or other personal details. Never mention a subject, exam, product or need that the transcript and Context do not contain. Never invent shopping interest.`;
 
 export type IntentMessage = { role: "user" | "assistant"; content: string };
 
