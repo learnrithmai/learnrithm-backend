@@ -98,19 +98,46 @@ export function buildContainerEnv(envArg: Record<string, unknown>): Record<strin
  * process. The Worker forwards them per-start via
  * `startAndWaitForPorts({ startOptions: { envVars: buildContainerEnv(env) } })`.
  */
+/** Cold start: server.ts awaits the Mongo connect before it listens. */
+const COLD_START_PORT_TIMEOUT_MS = 60000;
+
 export class BackendContainer extends Container {
-  /** Port the Express app listens on (server.ts: process.env.PORT || 8080). */
   defaultPort = 8080;
-
-  /** Public health route the platform probes. No Origin -> allowed past origin enforcement. */
   pingEndpoint = "/api/v2/health";
-
-  /** Inactivity timeout (platform default 10m). Keep-warm cron resets it. */
   sleepAfter = "30m";
-
-  /** Outbound access for MongoDB, OpenAI, Polar, ZeptoMail, Sentry, etc. */
   enableInternet = true;
-
-  /** Static fallback only; real env is forwarded per-start by the Worker. */
   envVars = { NODE_ENV: "production", PORT: "8080" } as Record<string, string>;
+
+  constructor(ctx: DurableObjectState, env: Record<string, unknown>) {
+    super(ctx as never, env as never);
+    // Vars + secrets for the container process. Set here (not passed by the
+    // Worker on every request) so ANY start path, including the SDK's own
+    // auto-start, boots the container with the full environment.
+    this.envVars = buildContainerEnv(env);
+  }
+
+  /**
+   * Proxy to the container, starting it only when it is NOT running.
+   *
+   * The Worker used to call startAndWaitForPorts() before proxying, guarded
+   * by a per-isolate latch. That call re-runs the port wait and
+   * blockConcurrencyWhile(onStart) even when the container is up, costing
+   * ~10-12s, and Cloudflare creates fresh Worker isolates all the time, so a
+   * large share of ordinary requests paid it (seen in prod 2026-11-24: the
+   * same trivial 401 took 0.5s or 11s depending on the isolate; the web
+   * app's 15s proxy timeout turned many of these into 504s).
+   *
+   * This object is the single Durable Object instance, so the check here is
+   * authoritative: a running container is proxied to at once, and only a
+   * real cold start takes the slow path with the long port timeout.
+   */
+  override async fetch(request: Request): Promise<Response> {
+    if (!this.ctx.container?.running) {
+      await this.startAndWaitForPorts({
+        cancellationOptions: { portReadyTimeoutMS: COLD_START_PORT_TIMEOUT_MS },
+        startOptions: { envVars: this.envVars },
+      });
+    }
+    return super.fetch(request);
+  }
 }
