@@ -63,7 +63,13 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
 - Learner-facing endpoints live under `/api/v2/mcp` (`consent`, `grants`) with `frontendSessionAuth`. The web app's `/oauth/consent` page and Profile → Connected AI tab call them through the frontend's `/api/mcp/*` proxy routes.
 - "View on Learnrithm" links point at the web app (`MCP_WEB_APP_URL`, `app.learnrithm.com`). Lessons deep-link as `/dashboard/course/<id>?lesson=<module>-<lesson>` (0-based, the same indices as `Topic.moduleIndex`/`lessonIndex`). There's no single-quiz-result page yet, so quiz links go to `/dashboard/quiz`.
 - Grants/clients are in the `McpGrant`/`McpClient` models; tokens are opaque and stored hashed. Password change/reset and account deletion call `revokeAllGrantsForUser`.
-- Tools (`tools/learner.ts`, `tools/content.ts`) are read-only, scoped to the token's user via `runTool()`, and profile data comes from `ConceptMastery` (not `UserLearningProfile`, which nothing writes). Courses are owned by `Course.userEmail`.
+- Tools (`tools/learner.ts`, `tools/content.ts`, `tools/write.ts`) are scoped to the token's user via `runTool()`. Profile data comes from `ConceptMastery` (not `UserLearningProfile`, which nothing writes), and courses are owned by `Course.userEmail`.
+- Sync tools in `tools/write.ts` reuse the app's own write paths, so don't fork them:
+  - `submit_quiz_answers` → `persistSoloQuizResult()` in `quiz-result-controller.ts`, the same function behind `POST /quiz/save-result`
+  - `complete_topic` → `recordSubtopicCompletion()` in `course-controller.ts`
+  - `check_in_streak` → `applyStreakAdvanceOnActivity()`
+  - `log_study_session` adds seconds to `UserProgress.totalStudyTime` and writes a `LEARNING_SESSION_COMPLETED` activity event, which also serves as its replay marker
+- Streak source of truth is `UserProgress`; `User.currentStreak`/`longestStreak` are ghost fields.
 - Tests: `tests/services/mcp/` (end-to-end over supertest with an in-memory Prisma fake).
 
 **Path aliases** (tsconfig + vitest): `@/`, `@controllers/`, `@middleware/`, `@routes/`, `@utils/`, `@services/`, `@config/`, `@validations/`.
