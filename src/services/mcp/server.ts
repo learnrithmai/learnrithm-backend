@@ -15,6 +15,7 @@ import logger from "@/utils/chalkLogger";
 import { MCP_INSTRUCTIONS, MCP_SERVER_INFO } from "./config";
 import { registerLearnerTools } from "./tools/learner";
 import { registerContentTools } from "./tools/content";
+import { registerWriteTools } from "./tools/write";
 
 export function createMcpServer(): McpServer {
   const server = new McpServer(
@@ -23,6 +24,7 @@ export function createMcpServer(): McpServer {
   );
   registerLearnerTools(server);
   registerContentTools(server);
+  registerWriteTools(server);
   return server;
 }
 
