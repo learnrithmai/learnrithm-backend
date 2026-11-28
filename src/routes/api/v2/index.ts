@@ -5,6 +5,7 @@ import swaggerJsdoc from "swagger-jsdoc";
 import swaggerUi from "swagger-ui-express";
 import authRouter from "./auth";
 import oauthRouter from "./oauth";
+import mcpApiRouter from "./mcp";
 import healthRouter from "./health";
 import user from "./user";
 import notificationRouter from "./notification";
@@ -58,6 +59,7 @@ router.use(appRedirectRouter); // smart redirect page for email deep links (/o/a
 router.use("/health", healthRouter);
 router.use("/auth", authRouter);
 router.use("/oauth", oauthRouter);
+router.use("/mcp", mcpApiRouter); // MCP connector: consent + Connected AI (session auth per route)
 router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhooks
 router.use("/exams", examsRouter); // exam bank catalog (public — powers pre-signup exam picker)
 router.use("/webhooks", emailWebhookRouter); // email-provider webhooks (auth via producer-signature HMAC)

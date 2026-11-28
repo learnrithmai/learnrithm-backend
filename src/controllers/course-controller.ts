@@ -737,15 +737,30 @@ export const getSubtopicCompletionList = async (req: Request, res: Response) => 
 };
 
 /** POST /courses/:id/subtopic/complete — mark subtopic as complete */
-export const completeSubtopic = async (req: Request, res: Response) => {
-  const user = req.user as { id: string; email: string; name?: string };
-  const { id } = req.params;
-  const { subtopic, topics } = SubtopicCompleteSchema.parse(req.body);
+export type SubtopicCompletionOutcome =
+  | { status: "not_found" }
+  | { status: "forbidden" }
+  | { status: "already_completed"; completion: unknown }
+  | { status: "completed"; completion: unknown; progress: number | null; courseCompleted: boolean };
+
+/**
+ * Record a lesson (subtopic) completion with all of its side effects — the one
+ * path for POST /courses/:id/subtopic/complete and the MCP connector's
+ * complete_topic tool. Ownership is checked here (course.userEmail).
+ */
+export async function recordSubtopicCompletion(args: {
+  courseId: string;
+  user: { id: string; email: string; name?: string };
+  subtopic: string;
+  topics?: string;
+}): Promise<SubtopicCompletionOutcome> {
+  const { courseId: id, user, subtopic } = args;
+  const topics = args.topics ?? "";
 
   // Verify course ownership
   const course = await prisma.course.findUnique({ where: { id } });
-  if (!course) return res.status(404).json({ success: false, message: "Course not found" });
-  if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
+  if (!course) return { status: "not_found" };
+  if (course.userEmail !== user.email) return { status: "forbidden" };
 
   // BUG-034: both write paths (web here, mobile completeTopicHandler) now go
   // through the shared pipeline — content done flag, SubtopicCompletion upsert,
@@ -760,7 +775,7 @@ export const completeSubtopic = async (req: Request, res: Response) => {
   });
 
   if (result.alreadyCompleted) {
-    return res.json({ success: true, message: "Subtopic already completed", completion: result.completion });
+    return { status: "already_completed", completion: result.completion };
   }
 
   if (result.progressUpdated) {
@@ -784,7 +799,26 @@ export const completeSubtopic = async (req: Request, res: Response) => {
     courseName: course.title,
   }).catch(() => { /* engagement log never blocks completion */ });
 
-  res.json({ success: true, message: "Subtopic completed", completion: result.completion });
+  return {
+    status: "completed",
+    completion: result.completion,
+    progress: result.progressUpdated ? result.newProgress : null,
+    courseCompleted: result.isComplete,
+  };
+}
+
+export const completeSubtopic = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string; name?: string };
+  const { id } = req.params;
+  const { subtopic, topics } = SubtopicCompleteSchema.parse(req.body);
+
+  const outcome = await recordSubtopicCompletion({ courseId: id, user, subtopic, topics });
+  if (outcome.status === "not_found") return res.status(404).json({ success: false, message: "Course not found" });
+  if (outcome.status === "forbidden") return res.status(403).json({ success: false, message: "Unauthorized" });
+  if (outcome.status === "already_completed") {
+    return res.json({ success: true, message: "Subtopic already completed", completion: outcome.completion });
+  }
+  res.json({ success: true, message: "Subtopic completed", completion: outcome.completion });
 };
 
 /** POST /courses/:id/complete — mark course as complete + create certificate */
