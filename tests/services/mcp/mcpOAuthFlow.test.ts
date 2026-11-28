@@ -276,7 +276,7 @@ describe("token exchange", () => {
 });
 
 describe("MCP tools", () => {
-  it("initializes and lists the 11 read tools and 4 sync tools", async () => {
+  it("initializes and lists the 12 read tools and 4 sync tools", async () => {
     const { token } = await connect();
     const init = await rpc(token.body.access_token, "initialize", {
       protocolVersion: "2025-06-18",
@@ -301,6 +301,7 @@ describe("MCP tools", () => {
       "get_weak_concepts",
       "list_my_courses",
       "search_learnrithm_content",
+      "start_new_course",
     ]
       .concat(["check_in_streak", "complete_topic", "log_study_session", "submit_quiz_answers"])
       .sort());
