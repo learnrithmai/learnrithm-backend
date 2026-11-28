@@ -14,6 +14,7 @@ import { MASTERY_CONFIG } from "@/services/mastery/masteryConfig";
 import { MCP_LIMITS, mcpWebAppUrl, type McpScope } from "../config";
 import type { McpAuthExtra } from "../oauthProvider";
 import { recordMcpEvent } from "../audit";
+import type { McpCardView } from "../ui";
 
 export interface McpToolContext {
   userId: string;
@@ -46,8 +47,13 @@ export function toolContext(authInfo: AuthInfo | undefined): McpToolContext {
   };
 }
 
-export function ok(data: Record<string, unknown>): CallToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+/** `view` tells the Learnrithm card (MCP Apps) how to render this result; the model never sees `_meta`. */
+export function ok(data: Record<string, unknown>, view?: McpCardView): CallToolResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify(data) }],
+    structuredContent: data,
+    ...(view ? { _meta: { "learnrithm/view": view } } : {}),
+  };
 }
 
 export function fail(message: string): CallToolResult {
