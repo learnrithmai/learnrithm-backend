@@ -59,6 +59,7 @@
     "@getbrevo/brevo": "^3.0.1",
     "@langchain/core": "^1.1.40",
     "@langchain/openai": "^1.4.4",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@opentelemetry/core": "^2.7.1",
     "@prisma/client": "6.19.0",
     "@respan/instrumentation-langchain": "^1.0.0",
