@@ -5,6 +5,7 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { profile } from "@/validations/userSchema";
 import { getCurrentSubscription, getUserSubscriptions, isValidObjectId } from "@/utils/userUtils";
 import { compare } from "bcryptjs";
+import { revokeAllGrantsForUser } from "@/services/mcp/grantService";
 import { sendEmail } from "@/utils/emailUtils";
 
 /**
@@ -401,6 +402,8 @@ export const UpdateUserPassword = asyncWrapper(
         where: { id },
         data: { password: hashedPassword },
       });
+      // A new password disconnects every chatbot (MCP spec); never throws.
+      await revokeAllGrantsForUser(id, "password_changed");
       res.status(200).json({ message: "Password updated successfully" });
     } catch (error) {
       console.error("Error in registerUser:", error);
@@ -546,6 +549,10 @@ export const DeleteUserInfo = asyncWrapper(
           timeout: 15000,  // Maximum time for transaction to complete (15 seconds)
         }
       );
+
+      // Deleted accounts lose every chatbot connection (MCP spec). Archived
+      // users are already refused by MCP token checks; this also clears the grants.
+      await revokeAllGrantsForUser(result.archivedUser.id, "account_deleted");
 
       // Log deletion for audit and legal purposes
       console.log('[Account Deletion] User account soft-deleted (legal retention):', {

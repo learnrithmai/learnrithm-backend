@@ -45,6 +45,7 @@ import {
 import {
   saveQuizResult,
   getQuizResults,
+  getQuizResult,
   getDashboardQuizResults,
   createQuizResult,
   generatePersonalizedCourse,
@@ -160,6 +161,7 @@ router.post(
 // ─── Quiz Result & Recommendation routes (require auth) ──────
 router.post("/save-result", frontendSessionAuth, asyncWrapper(saveQuizResult));
 router.get("/results", frontendSessionAuth, asyncWrapper(getQuizResults));
+router.get("/results/:id", frontendSessionAuth, asyncWrapper(getQuizResult));
 router.get("/dashboard", frontendSessionAuth, asyncWrapper(getDashboardQuizResults));
 router.post("/results", frontendSessionAuth, asyncWrapper(createQuizResult));
 router.post("/generate-personalized-course", frontendSessionAuth, asyncWrapper(generatePersonalizedCourse));

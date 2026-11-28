@@ -2583,3 +2583,61 @@ model UserOnboardingContext {
   updatedAt       DateTime @updatedAt
   createdAt       DateTime @default(now())
 }
+
+/// MCP connector — an OAuth client a chatbot (Claude, ChatGPT, Gemini, …)
+/// registered through dynamic client registration (RFC 7591) to reach /mcp.
+/// `clientSecretEnc` is AES-256-GCM ciphertext (see services/mcp/crypto.ts);
+/// public clients (PKCE only) have none. Approved 2026-11-28 for the MCP
+/// integration.
+model McpClient {
+  id                      String   @id @default(auto()) @map("_id") @db.ObjectId
+  clientId                String   @unique
+  clientSecretEnc         String?
+  clientSecretExpiresAt   Int?
+  clientIdIssuedAt        Int
+  clientName              String?
+  clientUri               String?
+  logoUri                 String?
+  redirectUris            String[]
+  grantTypes              String[]
+  responseTypes           String[]
+  tokenEndpointAuthMethod String
+  scope                   String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
+/// MCP connector — one learner's consent for one MCP client. Holds the hashed
+/// authorization code while it is pending, then the hashed access + refresh
+/// tokens. Revoking the grant cuts that chatbot off on its next call. Token
+/// and code hashes are plain indexes, not @unique: MongoDB unique indexes
+/// collide on missing values, and the hashes are 256-bit random anyway.
+model McpGrant {
+  id                       String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId                   String    @db.ObjectId
+  clientId                 String
+  clientName               String?
+  scopes                   String[]
+  resource                 String?
+  redirectUri              String
+  codeHash                 String?
+  codeChallenge            String?
+  codeExpiresAt            DateTime?
+  accessTokenHash          String?
+  accessTokenExpiresAt     DateTime?
+  refreshTokenHash         String?
+  previousRefreshTokenHash String?
+  refreshTokenExpiresAt    DateTime?
+  revokedAt                DateTime?
+  revokedReason            String?
+  lastUsedAt               DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  @@index([userId, revokedAt])
+  @@index([clientId])
+  @@index([codeHash])
+  @@index([accessTokenHash])
+  @@index([refreshTokenHash])
+  @@index([previousRefreshTokenHash])
+}
