@@ -55,13 +55,22 @@ describe("crypto", () => {
 });
 
 describe("scopes and resource", () => {
-  it("defaults to every served read scope", () => {
-    expect(resolveRequestedScopes([])).toEqual(["profile:read", "progress:read", "courses:read", "quizzes:read", "content:read"]);
+  it("defaults to every served scope, reads and syncs", () => {
+    expect(resolveRequestedScopes([])).toEqual([
+      "profile:read",
+      "progress:read",
+      "courses:read",
+      "quizzes:read",
+      "content:read",
+      "progress:write",
+      "quizzes:write",
+      "courses:write",
+    ]);
   });
 
   it("drops known scopes that aren't served yet, rejects unknown ones", () => {
-    expect(resolveRequestedScopes(["profile:read", "quizzes:write", "profile:read"])).toEqual(["profile:read"]);
-    expect(() => resolveRequestedScopes(["quizzes:write"])).toThrow(/available/);
+    expect(resolveRequestedScopes(["profile:read", "courses:create", "profile:read"])).toEqual(["profile:read"]);
+    expect(() => resolveRequestedScopes(["courses:create"])).toThrow(/available/);
     expect(() => resolveRequestedScopes(["openid"])).toThrow(/Unknown scope/);
   });
 

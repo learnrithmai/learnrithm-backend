@@ -116,7 +116,8 @@ describe("MCP discovery", () => {
     expect(server.body.token_endpoint).toBe("http://localhost:8080/oauth/mcp/token");
     expect(server.body.registration_endpoint).toBe("http://localhost:8080/oauth/mcp/register");
     expect(server.body.code_challenge_methods_supported).toEqual(["S256"]);
-    expect(server.body.scopes_supported).not.toContain("quizzes:write");
+    expect(server.body.scopes_supported).toContain("quizzes:write");
+    expect(server.body.scopes_supported).not.toContain("courses:create");
   });
 
   it("answers an unauthenticated /mcp call with 401 pointing at the metadata", async () => {
@@ -170,7 +171,7 @@ describe("authorization + consent", () => {
       redirect_uri: REDIRECT_URI,
       code_challenge: pkce().challenge,
       code_challenge_method: "S256",
-      scope: "profile:read quizzes:write",
+      scope: "profile:read courses:create",
     });
     expect(res.status).toBe(302);
     const location = new URL(res.headers.location);
@@ -180,7 +181,7 @@ describe("authorization + consent", () => {
     expect(details.status).toBe(200);
     expect(details.body.client.name).toBe("Claude");
     expect(details.body.client.redirectHost).toBe("claude.ai");
-    // quizzes:write isn't served yet, so it was dropped rather than shown.
+    // courses:create isn't served yet, so it was dropped rather than shown.
     expect(details.body.scopes.map((s: any) => s.scope)).toEqual(["profile:read"]);
   });
 
@@ -275,7 +276,7 @@ describe("token exchange", () => {
 });
 
 describe("MCP tools", () => {
-  it("initializes and lists the 11 read-only tools", async () => {
+  it("initializes and lists the 11 read tools and 4 sync tools", async () => {
     const { token } = await connect();
     const init = await rpc(token.body.access_token, "initialize", {
       protocolVersion: "2025-06-18",
@@ -300,8 +301,13 @@ describe("MCP tools", () => {
       "get_weak_concepts",
       "list_my_courses",
       "search_learnrithm_content",
-    ]);
-    expect(list.body.result.tools.every((tool: any) => tool.annotations?.readOnlyHint)).toBe(true);
+    ]
+      .concat(["check_in_streak", "complete_topic", "log_study_session", "submit_quiz_answers"])
+      .sort());
+    const writes = ["check_in_streak", "complete_topic", "log_study_session", "submit_quiz_answers"];
+    for (const tool of list.body.result.tools as any[]) {
+      expect(tool.annotations?.readOnlyHint).toBe(!writes.includes(tool.name));
+    }
   });
 
   it("returns only the token owner's quiz results", async () => {
