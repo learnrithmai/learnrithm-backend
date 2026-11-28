@@ -29,6 +29,7 @@ import { ActivityEventType } from "@/notifications/constants";
 import { localDayStartUtc } from "@/utils/streakEngine";
 import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 import { MCP_LIMITS } from "../config";
+import { cardToolMeta } from "../ui";
 import {
   McpToolError,
   clientSlug,
@@ -427,6 +428,7 @@ export function registerWriteTools(server: McpServer): void {
         "Count today's study toward the learner's Learnrithm daily streak. Works once something was saved today " +
         "(a quiz, a finished lesson or a study session, here or in the app). Safe to call more than once a day.",
       annotations: WRITE,
+      _meta: cardToolMeta(),
     },
     async (extra) =>
       runTool("check_in_streak", "progress:write", extra.authInfo, async (ctx) => {
@@ -442,7 +444,7 @@ export function registerWriteTools(server: McpServer): void {
             message:
               "Nothing studied yet today. Save a quiz (submit_quiz_answers), a finished lesson (complete_topic) or a study " +
               "session (log_study_session) first, then check in.",
-          });
+          }, "streak");
         }
 
         const { result, changed } = await applyStreakAdvanceOnActivity(ctx.userId);
@@ -461,7 +463,7 @@ export function registerWriteTools(server: McpServer): void {
           longestStreakDays: toNumber(progress?.maxStreak),
           freezesLeft: progress?.streakFreezeCount ?? 0,
           viewUrl: viewUrl("/dashboard", ctx),
-        });
+        }, "streak");
       }),
   );
 }

@@ -12,6 +12,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Prisma } from "@prisma/client";
 import prisma from "@/config/db/prisma";
 import { MCP_LIMITS } from "../config";
+import { cardToolMeta } from "../ui";
 import {
   MASTERED_AT,
   STRUGGLING_BELOW,
@@ -99,6 +100,7 @@ export function registerContentTools(server: McpServer): void {
         includePublic: z.boolean().optional().describe("Also search public Learnrithm courses (default true)"),
       },
       annotations: READ_ONLY,
+      _meta: cardToolMeta(),
     },
     async ({ query, limit, includePublic }, extra) =>
       runTool("search_learnrithm_content", "content:read", extra.authInfo, async (ctx) => {
@@ -171,7 +173,7 @@ export function registerContentTools(server: McpServer): void {
             difficulty: course.difficulty,
             viewUrl: shareOrDashboardUrl(ctx, course),
           })),
-        });
+        }, "courses");
       }),
   );
 
@@ -186,6 +188,7 @@ export function registerContentTools(server: McpServer): void {
         topicId: z.string().describe("topicId from search_learnrithm_content or get_course_position"),
       },
       annotations: READ_ONLY,
+      _meta: cardToolMeta(),
     },
     async ({ topicId }, extra) =>
       runTool("get_topic_lesson", "content:read", extra.authInfo, async (ctx) => {
@@ -229,7 +232,7 @@ export function registerContentTools(server: McpServer): void {
           lessonTruncated: lesson.truncated,
           videoUrl: topic.youtubeVideoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(topic.youtubeVideoId)}` : null,
           viewUrl: shareOrDashboardUrl(ctx, course, topic),
-        });
+        }, "lesson");
       }),
   );
 
@@ -247,6 +250,7 @@ export function registerContentTools(server: McpServer): void {
         limit: z.number().int().min(1).max(MCP_LIMITS.practiceMax).optional().describe("How many questions (default 5)"),
       },
       annotations: { ...READ_ONLY, idempotentHint: false },
+      _meta: cardToolMeta(),
     },
     async ({ topic, difficulty, limit }, extra) =>
       runTool("get_practice_questions", "content:read", extra.authInfo, async (ctx) => {
@@ -297,7 +301,7 @@ export function registerContentTools(server: McpServer): void {
           })),
           note: pool.length === 0 ? "No Learnrithm questions for this topic yet." : undefined,
           averageMasteryUsed: masteryUsed === null ? undefined : round2(masteryUsed),
-        });
+        }, "quiz");
       }),
   );
 }

@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import prisma from "@/config/db/prisma";
 import { MCP_LIMITS } from "../config";
+import { cardToolMeta } from "../ui";
 import {
   MASTERED_AT,
   STRUGGLING_BELOW,
@@ -355,6 +356,7 @@ export function registerLearnerTools(server: McpServer): void {
         "Level, XP to next level, coins, badges, current and best streak, quizzes taken, questions answered, accuracy, " +
         "quiz study time over the last 30 days, study time saved from chatbots, and the last 14 days of streak activity.",
       annotations: READ_ONLY,
+      _meta: cardToolMeta(),
     },
     async (extra) =>
       runTool("get_progress", "progress:read", extra.authInfo, async (ctx) => {
@@ -416,7 +418,7 @@ export function registerLearnerTools(server: McpServer): void {
           // Study sessions saved from chatbots (log_study_session), all time.
           loggedStudyMinutes: Math.round(toNumber(progress?.totalStudyTime) / 60),
           viewUrl: viewUrl("/dashboard", ctx),
-        });
+        }, "progress");
       }),
   );
 
@@ -430,10 +432,11 @@ export function registerLearnerTools(server: McpServer): void {
         includeCompleted: z.boolean().optional().describe("Include finished courses (default true)"),
       },
       annotations: READ_ONLY,
+      _meta: cardToolMeta(),
     },
     async ({ limit, includeCompleted }, extra) =>
       runTool("list_my_courses", "courses:read", extra.authInfo, async (ctx) =>
-        ok({ courses: await listCourses(ctx, { limit: capLimit(limit), includeCompleted: includeCompleted ?? true }) }),
+        ok({ courses: await listCourses(ctx, { limit: capLimit(limit), includeCompleted: includeCompleted ?? true }) }, "courses"),
       ),
   );
 
