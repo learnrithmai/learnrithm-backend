@@ -71,6 +71,14 @@ export const envSchema = z.object({
   })),
   CLIENT_URL: z.string().url().default("http://localhost:19006"),
 
+  // MCP connector (services/mcp). MCP_ISSUER_URL is the public origin chatbots
+  // reach the backend on (OAuth issuer; /mcp is served under it) — falls back
+  // to SERVER_URL. MCP_WEB_APP_URL is the web app (app.learnrithm.com — the
+  // bare learnrithm.com is the marketing site): it hosts the OAuth consent
+  // page (/oauth/consent) and the "View on Learnrithm" links.
+  MCP_ISSUER_URL: z.string().url().optional(),
+  MCP_WEB_APP_URL: z.string().url().default("https://app.learnrithm.com"),
+
   // Server URLs (transformed using the PORT value from process.env)
   SERVER_URL: z.string().default("http://localhost:8080").transform((url): string =>
     preprocessUrl(
