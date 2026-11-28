@@ -353,19 +353,17 @@ export function registerLearnerTools(server: McpServer): void {
       title: "Progress and streak",
       description:
         "Level, XP to next level, coins, badges, current and best streak, quizzes taken, questions answered, accuracy, " +
-        "quiz study time over the last 30 days, and the last 14 days of streak activity.",
+        "quiz study time over the last 30 days, study time saved from chatbots, and the last 14 days of streak activity.",
       annotations: READ_ONLY,
     },
     async (extra) =>
       runTool("get_progress", "progress:read", extra.authInfo, async (ctx) => {
         const since30 = new Date(Date.now() - 30 * DAY_MS);
         const since14 = new Date(Date.now() - 14 * DAY_MS);
-        const [progress, user, streakRows, quizTime] = await Promise.all([
+        // Streak source of truth is UserProgress; User.currentStreak/longestStreak
+        // are ghost fields nothing maintains (see services/streakService.ts).
+        const [progress, streakRows, quizTime] = await Promise.all([
           prisma.userProgress.findUnique({ where: { userId: ctx.userId } }),
-          prisma.user.findUnique({
-            where: { id: ctx.userId },
-            select: { currentStreak: true, longestStreak: true, lastStreakDate: true },
-          }),
           prisma.streak.findMany({
             where: { userId: ctx.userId, date: { gte: since14 } },
             orderBy: { date: "desc" },
@@ -398,9 +396,9 @@ export function registerLearnerTools(server: McpServer): void {
           coins: toNumber(progress?.coins),
           badges: (progress?.badges ?? []).slice(0, MCP_LIMITS.listMax),
           streak: {
-            currentDays: toNumber(user?.currentStreak ?? progress?.currentStreak),
-            longestDays: Math.max(toNumber(user?.longestStreak), toNumber(progress?.maxStreak)),
-            lastStreakDate: isoDate(user?.lastStreakDate),
+            currentDays: toNumber(progress?.currentStreak),
+            longestDays: toNumber(progress?.maxStreak),
+            lastActiveDay: isoDate(progress?.lastActive),
             freezesAvailable: progress?.streakFreezeCount ?? 0,
             last14Days: [...days.entries()].map(([date, entry]) => ({
               date,
@@ -415,7 +413,8 @@ export function registerLearnerTools(server: McpServer): void {
             overallAccuracyPercent: percent(progress?.overallAccuracy),
           },
           quizStudyMinutesLast30Days: Math.round(quizSeconds / 60),
-          lastActive: isoDate(progress?.lastActive),
+          // Study sessions saved from chatbots (log_study_session), all time.
+          loggedStudyMinutes: Math.round(toNumber(progress?.totalStudyTime) / 60),
           viewUrl: viewUrl("/dashboard", ctx),
         });
       }),

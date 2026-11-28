@@ -239,7 +239,8 @@ export function registerContentTools(server: McpServer): void {
       title: "Practice questions",
       description:
         "Multiple-choice practice questions on a topic with correct answers and explanations, pitched at the learner's level " +
-        "(from their mastery) unless a difficulty is given. Ask them one at a time and explain each answer.",
+        "(from their mastery) unless a difficulty is given. Ask them one at a time and explain each answer, then save the " +
+        "quiz with submit_quiz_answers, passing each questionId so Learnrithm grades it.",
       inputSchema: {
         topic: z.string().min(2).max(100).describe("Topic, e.g. \"photosynthesis\""),
         difficulty: z.string().max(30).optional().describe("easy | medium | hard (or foundation … challenge); default: from mastery"),
@@ -255,7 +256,7 @@ export function registerContentTools(server: McpServer): void {
           OR: [{ userEmail: null }, { userEmail: { isSet: false } }, { userEmail: ctx.userEmail }],
         };
         const topicMatch: Prisma.QuizQuestionWhereInput = { topic: { contains: q, mode: "insensitive" } };
-        const select = { question: true, options: true, correctAnswer: true, explanation: true, difficulty: true, topic: true } as const;
+        const select = { id: true, question: true, options: true, correctAnswer: true, explanation: true, difficulty: true, topic: true } as const;
 
         let band: Band | null = null;
         let masteryUsed: number | null = null;
@@ -285,6 +286,8 @@ export function registerContentTools(server: McpServer): void {
           level: difficulty ?? band,
           matchedLearnerLevel: Boolean(difficulty) || matchedLevel,
           questions: sample(pool, cap).map((question) => ({
+            // Pass back as questionId to submit_quiz_answers: Learnrithm then grades it itself.
+            questionId: question.id,
             question: truncate(question.question, 600),
             options: question.options.slice(0, 8).map((option) => truncate(option, 300)),
             correctAnswer: question.correctAnswer,
