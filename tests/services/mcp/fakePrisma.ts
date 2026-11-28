@@ -89,6 +89,24 @@ function sortRows(rows: Row[], orderBy: any): Row[] {
 
 const objectId = () => crypto.randomBytes(12).toString("hex");
 
+/** Plain assignment, plus Prisma's { increment } / { decrement } on numbers and BigInts. */
+function applyData(row: Row, data: Row): void {
+  for (const [key, value] of Object.entries(data)) {
+    if (value && typeof value === "object" && !(value instanceof Date) && !Array.isArray(value)) {
+      if ("increment" in value) {
+        row[key] = (row[key] ?? (typeof value.increment === "bigint" ? BigInt(0) : 0)) + value.increment;
+        continue;
+      }
+      if ("decrement" in value) {
+        row[key] = (row[key] ?? (typeof value.decrement === "bigint" ? BigInt(0) : 0)) - value.decrement;
+        continue;
+      }
+    }
+    row[key] = value;
+  }
+  row.updatedAt = new Date();
+}
+
 function collection(defaults: Row = {}) {
   const rows: Row[] = [];
   return {
@@ -112,13 +130,29 @@ function collection(defaults: Row = {}) {
     async update({ where, data }: { where: Where; data: Row }) {
       const row = rows.find((candidate) => matches(candidate, where));
       if (!row) throw new Error("fakePrisma: record to update not found");
-      Object.assign(row, data, { updatedAt: new Date() });
+      applyData(row, data);
       return row;
     },
     async updateMany({ where, data }: { where: Where; data: Row }) {
       const hit = rows.filter((row) => matches(row, where));
-      for (const row of hit) Object.assign(row, data, { updatedAt: new Date() });
+      for (const row of hit) applyData(row, data);
       return { count: hit.length };
+    },
+    async upsert({ where, create, update }: { where: Where; create: Row; update: Row }) {
+      const row = rows.find((candidate) => matches(candidate, where));
+      if (row) {
+        applyData(row, update);
+        return row;
+      }
+      const now = new Date();
+      const created = { id: objectId(), createdAt: now, updatedAt: now, ...defaults, ...create };
+      rows.push(created);
+      return created;
+    },
+    async delete({ where }: { where: Where }) {
+      const index = rows.findIndex((row) => matches(row, where));
+      if (index < 0) throw new Error("fakePrisma: record to delete not found");
+      return rows.splice(index, 1)[0];
     },
     seed(data: Row) {
       const row = { id: objectId(), createdAt: new Date(), updatedAt: new Date(), ...defaults, ...data };
@@ -144,6 +178,7 @@ export function createFakePrisma() {
     topic: collection(),
     topicProgress: collection(),
     quizQuestion: collection(),
+    userActivityEvent: collection({ occurredAt: new Date() }),
   };
 }
 
