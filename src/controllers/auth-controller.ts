@@ -43,6 +43,7 @@ import {
 import { ENV } from "@/validations/envSchema";
 import { TokenType } from "@/types/prisma";
 import bcrypt from "bcryptjs";
+import { revokeAllGrantsForUser } from "@/services/mcp/grantService";
 import { Request, Response } from "express";
 import { ClientUserCookieSchemaType } from "@/types/user";
 
@@ -934,6 +935,9 @@ export const resetPassword = asyncWrapper(
       where: { id: user.id },
       data: { password: hashedPassword },
     })
+
+    // A reset password disconnects every chatbot (MCP spec); never throws.
+    await revokeAllGrantsForUser(user.id, "password_changed");
 
     await prisma.token.deleteMany({
       where: {
