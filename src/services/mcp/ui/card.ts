@@ -10,6 +10,7 @@
  *   quiz     — get_practice_questions (Save → submit_quiz_answers)
  *   progress — get_progress
  *   streak   — check_in_streak
+ *   newcourse — start_new_course (hand-off to the web course builder)
  * Every view has a "View on Learnrithm" button (host openLink; the URLs
  * already carry utm_source per chatbot).
  *
@@ -388,6 +389,16 @@ export const CARD_SCRIPT = String.raw`
       h("div", { class: "actions center" }, viewButton(d.viewUrl, "Open my dashboard"))));
   }
 
+  function viewNewCourse(d) {
+    var left = typeof d.remainingFreeCourses === "number" ? " You have " + d.remainingFreeCourses + " free course" + (d.remainingFreeCourses === 1 ? "" : "s") + " left." : "";
+    render(h("div", { class: "stack" },
+      header("New course", d.topic, d.focus ? "Focus: " + d.focus : null),
+      d.canCreate
+        ? h("p", { text: "Learnrithm builds this course for you: confirm your level and focus, and it's ready in a minute or two." + left })
+        : notice(d.message || "You've used the courses included in your plan.", "muted"),
+      h("div", { class: "actions" }, viewButton(d.viewUrl, d.canCreate ? "Build it on Learnrithm" : "See plans"))));
+  }
+
   function viewFor(result) {
     var hinted = result._meta && result._meta["learnrithm/view"];
     if (hinted) return hinted;
@@ -396,10 +407,11 @@ export const CARD_SCRIPT = String.raw`
     if (typeof d.lessonText === "string") return "lesson";
     if (d.courses || d.myCourses || d.publicCourses) return "courses";
     if ("checkedIn" in d) return "streak";
+    if ("canCreate" in d) return "newcourse";
     if ("level" in d && "xp" in d) return "progress";
     return "text";
   }
-  var views = { courses: viewCourses, lesson: viewLesson, quiz: viewQuiz, progress: viewProgress, streak: viewStreak };
+  var views = { courses: viewCourses, lesson: viewLesson, quiz: viewQuiz, progress: viewProgress, streak: viewStreak, newcourse: viewNewCourse };
   function show(result) {
     if (!result) return;
     if (result.isError) { render(notice(textOf(result) || "Learnrithm couldn't load this.", "danger")); return; }

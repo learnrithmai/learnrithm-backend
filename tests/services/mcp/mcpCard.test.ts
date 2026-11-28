@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakePrisma, type FakePrisma } from "./fakePrisma";
 
 const state = vi.hoisted(() => ({ prisma: undefined as unknown as FakePrisma, sessionUser: { id: "", email: "" } }));
+const canGenerateCourse = vi.hoisted(() => vi.fn());
+vi.mock("@/utils/usageUtils", () => ({ canGenerateCourse }));
 vi.mock("@/config/db/prisma", () => {
   const proxy = new Proxy({}, { get: (_target, key) => (state.prisma as any)[key] });
   return { default: proxy, prisma: proxy };
@@ -83,7 +85,7 @@ describe("MCP wiring", () => {
     expect(content._meta).toEqual({ ui: { csp: {}, prefersBorder: true } });
   });
 
-  it("points the six visual tools at the card", async () => {
+  it("points the seven visual tools at the card", async () => {
     const token = await connectLearner(app, "profile:read");
     const list = await rpc(app, token, "tools/list");
     const withCard = (list.body.result.tools as any[])
@@ -97,7 +99,25 @@ describe("MCP wiring", () => {
       "get_topic_lesson",
       "list_my_courses",
       "search_learnrithm_content",
+      "start_new_course",
     ]);
+  });
+
+  it("hands a new course off to the web builder, prefilled, within the learner's allowance", async () => {
+    canGenerateCourse.mockResolvedValue({ canGenerate: true, remainingQuota: 3 });
+    const token = await connectLearner(app, "courses:read");
+    const result = await callTool(app, token, "start_new_course", { topic: "Python for data analysis", focus: "pandas, plotting" });
+    expect(canGenerateCourse).toHaveBeenCalledWith(learnerId);
+    expect(result.structuredContent).toMatchObject({ canCreate: true, remainingFreeCourses: 3, topic: "Python for data analysis" });
+    const url = new URL(result.structuredContent.viewUrl);
+    expect(url.origin + url.pathname).toBe("https://app.learnrithm.com/dashboard/create");
+    expect(url.searchParams.get("course")).toBe("Python for data analysis");
+    expect(url.searchParams.get("focus")).toBe("pandas, plotting");
+
+    canGenerateCourse.mockResolvedValue({ canGenerate: false, reason: "Free tier limit reached: 5 courses maximum.", remainingQuota: 0 });
+    const full = await callTool(app, token, "start_new_course", { topic: "Chemistry" });
+    expect(full.structuredContent).toMatchObject({ canCreate: false, remainingFreeCourses: 0, message: "Free tier limit reached: 5 courses maximum." });
+    expect(full.structuredContent.viewUrl).toContain("/dashboard/pricing");
   });
 
   it("tags results with the view the card should render", async () => {
@@ -270,6 +290,19 @@ describe("card rendering", () => {
     await card.show({ checkedIn: true, streakExtended: true, currentStreakDays: 7, longestStreakDays: 9, freezesLeft: 1 });
     expect(card.doc.querySelector(".big")?.textContent).toBe("7");
     expect(card.text()).toContain("Your streak grew!");
+  });
+
+  it("renders the new-course hand-off with one button", async () => {
+    const card = await mountCard();
+    await card.show({ topic: "Organic chemistry", focus: "reactions", canCreate: true, remainingFreeCourses: 2, viewUrl: "https://app.learnrithm.com/dashboard/create?course=x" }, { _meta: { "learnrithm/view": "newcourse" } });
+    expect(card.text()).toContain("Organic chemistry");
+    expect(card.text()).toContain("You have 2 free courses left.");
+    card.button("Build it on Learnrithm").click();
+    expect(card.calls("openLink")).toEqual([{ url: "https://app.learnrithm.com/dashboard/create?course=x" }]);
+
+    await card.show({ topic: "Physics", canCreate: false, message: "Free tier limit reached.", viewUrl: "https://app.learnrithm.com/dashboard/pricing" });
+    expect(card.text()).toContain("Free tier limit reached.");
+    expect(card.button("See plans")).toBeTruthy();
   });
 
   it("shows errors and renders learner text as text, never markup", async () => {

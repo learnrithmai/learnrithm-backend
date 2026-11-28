@@ -8,6 +8,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import prisma from "@/config/db/prisma";
+import { canGenerateCourse } from "@/utils/usageUtils";
 import { MCP_LIMITS } from "../config";
 import { cardToolMeta } from "../ui";
 import {
@@ -438,6 +439,46 @@ export function registerLearnerTools(server: McpServer): void {
       runTool("list_my_courses", "courses:read", extra.authInfo, async (ctx) =>
         ok({ courses: await listCourses(ctx, { limit: capLimit(limit), includeCompleted: includeCompleted ?? true }) }, "courses"),
       ),
+  );
+
+  server.registerTool(
+    "start_new_course",
+    {
+      title: "Start a new Learnrithm course",
+      description:
+        "Open Learnrithm's course builder with a topic from this chat filled in. The learner confirms their level and " +
+        "focus there and Learnrithm generates the course (a minute or two); it then shows up in list_my_courses. " +
+        "Use it when the learner wants a full course on something they don't have yet. You don't build the course " +
+        "yourself: tell the learner to finish it in the builder. Also says whether their plan has courses left.",
+      inputSchema: {
+        topic: z.string().min(2).max(200).describe("What the course is about, e.g. \"Python for data analysis\""),
+        focus: z.string().max(200).optional().describe("Specific areas to focus on, comma separated"),
+      },
+      annotations: READ_ONLY,
+      _meta: cardToolMeta(),
+    },
+    async ({ topic, focus }, extra) =>
+      runTool("start_new_course", "courses:read", extra.authInfo, async (ctx) => {
+        // Same allowance the app enforces (free tier: 5 courses; Pro: unlimited). Read-only check.
+        const quota = await canGenerateCourse(ctx.userId);
+        const cleanTopic = topic.trim();
+        const cleanFocus = focus?.trim() || undefined;
+        return ok(
+          {
+            topic: cleanTopic,
+            focus: cleanFocus ?? null,
+            canCreate: quota.canGenerate,
+            remainingFreeCourses: quota.canGenerate ? (quota.remainingQuota ?? null) : 0,
+            message: quota.canGenerate
+              ? "Send the learner to the link to build this course on Learnrithm."
+              : quota.reason ?? "The learner has used the courses included in their plan.",
+            viewUrl: quota.canGenerate
+              ? viewUrl("/dashboard/create", ctx, { course: cleanTopic, ...(cleanFocus ? { focus: cleanFocus } : {}) })
+              : viewUrl("/dashboard/pricing", ctx),
+          },
+          "newcourse",
+        );
+      }),
   );
 
   server.registerTool(
