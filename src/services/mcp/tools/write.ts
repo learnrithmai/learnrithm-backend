@@ -285,7 +285,7 @@ export function registerWriteTools(server: McpServer): void {
               correctAnswer: q.correctAnswer,
               explanation: truncate(q.explanation, 500),
             })),
-          viewUrl: viewUrl("/dashboard/quiz", ctx),
+          viewUrl: viewUrl(`/dashboard/quiz/result/${outcome.quizResultId}`, ctx),
         });
       }),
   );
