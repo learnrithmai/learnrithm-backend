@@ -70,6 +70,14 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
   - `check_in_streak` → `applyStreakAdvanceOnActivity()`
   - `log_study_session` adds seconds to `UserProgress.totalStudyTime` and writes a `LEARNING_SESSION_COMPLETED` activity event, which also serves as its replay marker
 - Streak source of truth is `UserProgress`; `User.currentStreak`/`longestStreak` are ghost fields.
+- In-chat cards (MCP Apps) live in `src/services/mcp/ui/`:
+  - one `ui://learnrithm/card.html` resource with the `@modelcontextprotocol/ext-apps` browser runtime inlined (its trailing ES export is rewritten into `window.LearnrithmMcpApps`)
+  - views are picked by `ok(data, view)` → `_meta["learnrithm/view"]`
+  - the view script is plain JS in a string: set text with `textContent` only, never `innerHTML`
+  - tests render the card in jsdom with a fake host (`tests/services/mcp/mcpCard.test.ts`)
+- `start_new_course` hands off to the web course builder (`/dashboard/create?course=&focus=`) after a read-only `canGenerateCourse` check. Chatbots never run course generation, and `courses:create` stays unserved.
+- Personal API key: an `McpGrant` whose `clientId` starts with `api-key:`. It has a one-year access token, no refresh token and read scopes only, with one per learner (`createApiKey`, `POST /api/v2/mcp/api-keys`).
+- `GET /api/v2/quiz/results/:id` backs the web quiz result page that MCP quiz links open.
 - Tests: `tests/services/mcp/` (end-to-end over supertest with an in-memory Prisma fake).
 
 **Path aliases** (tsconfig + vitest): `@/`, `@controllers/`, `@middleware/`, `@routes/`, `@utils/`, `@services/`, `@config/`, `@validations/`.
