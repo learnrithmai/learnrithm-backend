@@ -6,6 +6,7 @@
  *   POST   /api/v2/mcp/consent             approve / deny → { redirectTo }
  *   GET    /api/v2/mcp/grants              Connected AI: connected chatbots
  *   DELETE /api/v2/mcp/grants/:grantId     Connected AI: disconnect
+ *   POST   /api/v2/mcp/api-keys            Connected AI: create the personal API key (shown once)
  *
  * The consent page navigates the browser to `redirectTo`, which carries the
  * authorization code (or access_denied) back to the chatbot.
@@ -16,6 +17,7 @@ import { verifyConsentRequest, type McpConsentRequest } from "@/services/mcp/cry
 import {
   McpConsentError,
   approveConsent,
+  createApiKey,
   denyConsent,
   describeConsentRequest,
   listActiveGrants,
@@ -87,4 +89,18 @@ export const deleteMcpGrant = asyncWrapper(async (req: Request, res: Response) =
     return;
   }
   res.json({ success: true });
+});
+
+/** Creates (or replaces) the learner's read-only personal API key. The key is only ever returned here. */
+export const postMcpApiKey = asyncWrapper(async (req: Request, res: Response) => {
+  const user = req.user as SessionUser;
+  const created = await createApiKey({ userId: user.id, userEmail: user.email });
+  res.setHeader("Cache-Control", "no-store");
+  res.status(201).json({
+    success: true,
+    key: created.key,
+    id: created.grantId,
+    scopes: created.scopes,
+    expiresAt: created.expiresAt,
+  });
 });
