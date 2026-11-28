@@ -514,6 +514,31 @@ export async function persistSoloQuizResult(
 }
 
 /**
+ * GET /quiz/results/:id
+ *
+ * One of the learner's own quiz results, with its analysis and reward — the
+ * web app's single-result page (/dashboard/quiz/result/:id), which the MCP
+ * connector links to. Someone else's id answers 404, same as a missing one.
+ */
+export const getQuizResult = async (req: Request, res: Response): Promise<void> => {
+  const user = getUser(req);
+  const { id } = req.params;
+  if (!/^[a-f0-9]{24}$/i.test(id)) {
+    res.status(400).json({ success: false, error: "Invalid quiz result id" });
+    return;
+  }
+  const quizResult = await prisma.quizResult.findFirst({
+    where: { id, userId: user.id },
+    include: { analysis: true, reward: true },
+  });
+  if (!quizResult) {
+    res.status(404).json({ success: false, error: "Quiz result not found" });
+    return;
+  }
+  res.json({ success: true, quizResult });
+};
+
+/**
  * POST /quiz/save-result
  *
  * Save a solo quiz result with optional analysis (see persistSoloQuizResult).

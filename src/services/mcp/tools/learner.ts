@@ -535,8 +535,7 @@ export function registerLearnerTools(server: McpServer): void {
             quizType: result.quizType ?? null,
             courseId: result.courseId ?? null,
             takenAt: isoDate(result.createdAt),
-            // No single-result page exists on the web app yet; link to the quiz hub.
-            viewUrl: viewUrl("/dashboard/quiz", ctx),
+            viewUrl: viewUrl(`/dashboard/quiz/result/${result.id}`, ctx),
           })),
         });
       }),

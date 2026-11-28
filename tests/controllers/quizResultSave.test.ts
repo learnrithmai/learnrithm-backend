@@ -15,6 +15,7 @@ const tx = vi.hoisted(() => ({
 }));
 const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
+  quizResult: { findFirst: vi.fn() },
   $transaction: vi.fn(),
 }));
 const recordEvent = vi.hoisted(() => vi.fn());
@@ -31,7 +32,7 @@ vi.mock("@/controllers/daily-task-controller", () => ({ applyDailyTask: vi.fn().
 vi.mock("@/services/course/courseGenerationService", () => ({ runCourseGeneration: vi.fn() }));
 vi.mock("@/services/jobs/jobManager", () => ({ default: {} }));
 
-import { DuplicateQuizSaveError, persistSoloQuizResult, saveQuizResult } from "@/controllers/quiz-result-controller";
+import { DuplicateQuizSaveError, getQuizResult, persistSoloQuizResult, saveQuizResult } from "@/controllers/quiz-result-controller";
 
 function mockRes() {
   const res: any = {};
@@ -128,5 +129,34 @@ describe("persistSoloQuizResult", () => {
     expect(input.score).toBe(3); // caller's object isn't mutated
 
     await expect(persistSoloQuizResult({ id: "u4", email: "u4@example.com" }, input)).rejects.toBeInstanceOf(DuplicateQuizSaveError);
+  });
+});
+
+describe("GET /quiz/results/:id", () => {
+  const id = "0123456789abcdef01234567";
+
+  it("rejects a malformed id without querying", async () => {
+    const res = mockRes();
+    await getQuizResult({ user: { id: "u1", email: "u1@example.com" }, params: { id: "../x" } } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(prismaMock.quizResult.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("only finds the learner's own result", async () => {
+    prismaMock.quizResult.findFirst.mockResolvedValue(null);
+    const res = mockRes();
+    await getQuizResult({ user: { id: "u1", email: "u1@example.com" }, params: { id } } as any, res);
+    expect(prismaMock.quizResult.findFirst).toHaveBeenCalledWith({
+      where: { id, userId: "u1" },
+      include: { analysis: true, reward: true },
+    });
+    expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  it("returns the result with its analysis", async () => {
+    prismaMock.quizResult.findFirst.mockResolvedValue({ id, topic: "Fractions", analysis: { bestTopics: ["Adding"] } });
+    const res = mockRes();
+    await getQuizResult({ user: { id: "u1", email: "u1@example.com" }, params: { id } } as any, res);
+    expect(res.json).toHaveBeenCalledWith({ success: true, quizResult: { id, topic: "Fractions", analysis: { bestTopics: ["Adding"] } } });
   });
 });

@@ -321,7 +321,7 @@ describe("MCP tools", () => {
     const data = res.body.result.structuredContent;
     expect(data.quizzes).toHaveLength(1);
     expect(data.quizzes[0]).toMatchObject({ topic: "Derivatives", accuracyPercent: 70, timeSpentSeconds: 300 });
-    expect(data.quizzes[0].viewUrl).toContain("https://app.learnrithm.com/dashboard/quiz?");
+    expect(data.quizzes[0].viewUrl).toContain(`https://app.learnrithm.com/dashboard/quiz/result/${data.quizzes[0].id}?`);
     expect(data.quizzes[0].viewUrl).toContain("utm_source=claude");
     expect(state.prisma.auditLog.rows.some((row) => row.action === "mcp_tool_call" && row.entityId === "get_recent_quizzes")).toBe(true);
   });
