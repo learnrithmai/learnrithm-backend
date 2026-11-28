@@ -35,6 +35,7 @@ import paymentRoutes from "@routes/api/v2/payment";
 import paystackRoutes from "@routes/api/v2/paystack";
 import revenuecatRoutes from "./routes/webhooks/revenuecat";
 import telegramWebhookRoutes from "./routes/webhooks/telegram";
+import { createMcpProtocolRouter } from "./routes/mcp";
 import { errorHandler } from "./middleware/errorHandler";
 import {
   sentryUserContextMiddleware,
@@ -92,6 +93,13 @@ if (process.env.NODE_ENV === 'development') {
 app.use(morgan("dev"));
 app.use(morganSuccessHandler);
 app.use(morganErrorHandler);
+
+// MCP connector (Claude, ChatGPT, Gemini…): discovery, OAuth and /mcp.
+// Mounted BEFORE the browser-oriented middleware below — its callers are
+// chatbot servers that share IPs and authenticate with bearer tokens, so the
+// origin whitelist, bot filter, per-IP limiter and GET dedup must not apply.
+// The router brings its own CORS, body parsing and per-learner limits.
+app.use(createMcpProtocolRouter());
 
 // Handle options credentials check - before CORS!
 app.use(credentials);
