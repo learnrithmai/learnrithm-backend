@@ -58,6 +58,14 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
 
 **External integrations:** Express 5, Prisma 6 + MongoDB Atlas, Passport-JWT + custom Google/Apple OAuth controllers, OpenAI (`gpt-4o-mini` default, custom base URL supported) + LangChain, Polar/Paystack/RevenueCat payments, Sentry + pino/winston/chalk logger (the app logger is `@/utils/chalkLogger`, not plain `console`). Swagger UI at `/api-docs` (always) and `/api/v2/docs` (dev only).
 
+**MCP connector** (`src/services/mcp/`, lets Claude/ChatGPT/Gemini read a learner's Learnrithm data with consent):
+- Protocol router `src/routes/mcp/index.ts` is mounted in `server.ts` **before** `credentials`/CORS/origin filter/per-IP limiter on purpose: chatbot servers share IPs and use bearer tokens. Keep it there. It serves `/.well-known/oauth-*`, `/oauth/mcp/{authorize,token,register,revoke}` (MCP SDK handlers + `LearnrithmMcpOAuthProvider`) and stateless `POST /mcp`.
+- Learner-facing endpoints live under `/api/v2/mcp` (`consent`, `grants`) with `frontendSessionAuth`. The web app's `/oauth/consent` page and Profile → Connected AI tab call them through the frontend's `/api/mcp/*` proxy routes.
+- "View on Learnrithm" links point at the web app (`MCP_WEB_APP_URL`, `app.learnrithm.com`). Lessons deep-link as `/dashboard/course/<id>?lesson=<module>-<lesson>` (0-based, the same indices as `Topic.moduleIndex`/`lessonIndex`). There's no single-quiz-result page yet, so quiz links go to `/dashboard/quiz`.
+- Grants/clients are in the `McpGrant`/`McpClient` models; tokens are opaque and stored hashed. Password change/reset and account deletion call `revokeAllGrantsForUser`.
+- Tools (`tools/learner.ts`, `tools/content.ts`) are read-only, scoped to the token's user via `runTool()`, and profile data comes from `ConceptMastery` (not `UserLearningProfile`, which nothing writes). Courses are owned by `Course.userEmail`.
+- Tests: `tests/services/mcp/` (end-to-end over supertest with an in-memory Prisma fake).
+
 **Path aliases** (tsconfig + vitest): `@/`, `@controllers/`, `@middleware/`, `@routes/`, `@utils/`, `@services/`, `@config/`, `@validations/`.
 
 ## Testing
