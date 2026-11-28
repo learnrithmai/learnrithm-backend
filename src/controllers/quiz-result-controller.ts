@@ -162,20 +162,53 @@ setInterval(() => {
 
 // ─── Handlers ──────────────────────────────────────────────────
 
+export { SaveQuizResultSchema };
+export type SaveQuizResultInput = z.infer<typeof SaveQuizResultSchema>;
+
+/** Same user + topic + score + total saved within the 10s dedup window. */
+export class DuplicateQuizSaveError extends Error {
+  constructor() {
+    super("Result already saved recently");
+    this.name = "DuplicateQuizSaveError";
+  }
+}
+
+export interface SoloQuizSaveOutcome {
+  quizResultId: string;
+  score: number;
+  totalQuestions: number;
+  accuracy: number;
+  reward: {
+    xpEarned: number;
+    coinsGained: number;
+    leveledUp: boolean;
+    newLevel: number;
+    nextLevelThreshold: number;
+    breakdown: unknown;
+    balance: number;
+    skipped: boolean;
+  };
+}
+
 /**
- * POST /quiz/save-result
+ * Save a solo quiz result — the one write path for POST /quiz/save-result and
+ * the MCP connector's submit_quiz_answers tool. Includes:
+ * - Deduplication (same user + topic + score within 10s window) → throws
+ *   DuplicateQuizSaveError
+ * - QuizResult creation with linked QuizAnalysis, idempotent XP/coins grant,
+ *   day-streak advance and aggregate counters (one transaction)
+ * - Fire-and-forget notifications, activity event, mastery evidence, daily
+ *   tasks and personalized course generation for failed concepts
  *
- * Save a solo quiz result with optional analysis. Includes:
- * - Deduplication (same user + topic + score within 10s window)
- * - QuizResult creation with linked QuizAnalysis (transaction)
- * - Fire-and-forget personalized course generation for failed concepts
+ * `activityMetadata` is merged into the QUIZ_COMPLETED activity event (the
+ * MCP connector tags the chatbot it came from).
  */
-export const saveQuizResult = async (
-  req: Request,
-  res: Response
-): Promise<void> => {
-  const user = getUser(req);
-  const body = SaveQuizResultSchema.parse(req.body);
+export async function persistSoloQuizResult(
+  user: { id: string; email: string },
+  input: SaveQuizResultInput,
+  options: { activityMetadata?: Record<string, unknown> } = {}
+): Promise<SoloQuizSaveOutcome> {
+  const body = { ...input };
   // Server-side clamp: score must be in [0, totalQuestions]. A client sending
   // score > totalQuestions must NOT yield accuracy > 100%, over-counted correct
   // answers, a false perfect-score bonus, or inflated lifetime accuracy.
@@ -191,8 +224,7 @@ export const saveQuizResult = async (
   const now = Date.now();
   const lastSave = recentSaves.get(dedupKey);
   if (typeof lastSave === "number" && now - lastSave < DEDUP_WINDOW_MS) {
-    res.status(409).json({ error: "Result already saved recently" });
-    return;
+    throw new DuplicateQuizSaveError();
   }
 
   const { failedQuestionIds, failedConcepts } = identifyFailedQuestions(
@@ -411,7 +443,7 @@ export const saveQuizResult = async (
     eventType: ActivityEventType.QUIZ_COMPLETED,
     entityId: txn.quizResult.id,
     entityType: "quiz",
-    metadata: { topic: body.topic, score: Number(txn.quizResult.score) },
+    metadata: { topic: body.topic, score: Number(txn.quizResult.score), ...options.activityMetadata },
   }).catch((error) => logger.warn('[QuizResult] activity event failed:', error));
 
   // ── Professor Jerry: per-question LearningEvidence (fire-and-forget) ──
@@ -472,22 +504,54 @@ export const saveQuizResult = async (
     }
   })();
 
+  return {
+    quizResultId: txn.quizResult.id,
+    score: body.score,
+    totalQuestions: body.totalQuestions,
+    accuracy,
+    reward: txn.reward,
+  };
+}
+
+/**
+ * POST /quiz/save-result
+ *
+ * Save a solo quiz result with optional analysis (see persistSoloQuizResult).
+ */
+export const saveQuizResult = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const user = getUser(req);
+  const body = SaveQuizResultSchema.parse(req.body);
+
+  let outcome: SoloQuizSaveOutcome;
+  try {
+    outcome = await persistSoloQuizResult(user, body);
+  } catch (error) {
+    if (error instanceof DuplicateQuizSaveError) {
+      res.status(409).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+
   res.json({
     success: true,
     message: "Saved",
     quizResult: {
-      id: txn.quizResult.id,
-      score: body.score,
-      total: body.totalQuestions,
-      accuracy,
+      id: outcome.quizResultId,
+      score: outcome.score,
+      total: outcome.totalQuestions,
+      accuracy: outcome.accuracy,
     },
-    xpEarned: txn.reward.xpEarned,
-    coinsGained: txn.reward.coinsGained,
-    leveledUp: txn.reward.leveledUp,
-    newLevel: txn.reward.newLevel,
-    nextLevelThreshold: txn.reward.nextLevelThreshold,
-    breakdown: txn.reward.breakdown,
-    balance: txn.reward.balance,
+    xpEarned: outcome.reward.xpEarned,
+    coinsGained: outcome.reward.coinsGained,
+    leveledUp: outcome.reward.leveledUp,
+    newLevel: outcome.reward.newLevel,
+    nextLevelThreshold: outcome.reward.nextLevelThreshold,
+    breakdown: outcome.reward.breakdown,
+    balance: outcome.reward.balance,
   });
 };
 
