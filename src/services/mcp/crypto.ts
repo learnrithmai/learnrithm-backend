@@ -18,6 +18,7 @@ const TOKEN_PREFIX = {
   code: "lrn_mcp_code_",
   access: "lrn_mcp_at_",
   refresh: "lrn_mcp_rt_",
+  apiKey: "lrn_mcp_key_",
 } as const;
 
 export type McpTokenKind = keyof typeof TOKEN_PREFIX;

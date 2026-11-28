@@ -40,6 +40,9 @@ function matchesField(value: any, cond: any): boolean {
       case "contains":
         if (typeof value !== "string" || !norm(value).includes(norm(arg))) return false;
         break;
+      case "startsWith":
+        if (typeof value !== "string" || !norm(value).startsWith(norm(arg))) return false;
+        break;
       case "in":
         if (!(arg as any[]).some((item) => sameValue(norm(value), norm(item)))) return false;
         break;

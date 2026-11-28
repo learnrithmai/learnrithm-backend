@@ -4,10 +4,11 @@
  * (code exchange, refresh rotation) is a conditional updateMany whose count
  * is checked, so concurrent requests can't both succeed.
  */
+import crypto from "node:crypto";
 import type { McpGrant } from "@prisma/client";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import prisma from "@/config/db/prisma";
-import { MCP_SCOPE_DESCRIPTIONS, MCP_TTL, isMcpScope, type McpScope } from "./config";
+import { MCP_READ_SCOPES, MCP_SCOPE_DESCRIPTIONS, MCP_TTL, isMcpScope, type McpScope } from "./config";
 import { generateMcpToken, hashMcpToken, type McpConsentRequest } from "./crypto";
 import { getMcpClient } from "./clientsStore";
 import { recordMcpEvent } from "./audit";
@@ -306,19 +307,77 @@ export async function revokeAllGrantsForUser(userId: string, reason: McpRevokeRe
   }
 }
 
+// ── Personal API key ────────────────────────────────────────────────────────
+// For MCP apps that can't run the OAuth flow (spec: "Personal API key
+// fallback"). It's an McpGrant with a long-lived access token and no refresh
+// token, so /mcp verifies it, Connected AI lists it and every revoke path
+// (disconnect, password change, account deletion) already covers it. Read-only
+// scopes; one active key per learner — creating a new one replaces the old.
+
+export const API_KEY_CLIENT_PREFIX = "api-key:";
+export const API_KEY_CLIENT_NAME = "Personal API key";
+
+export function isApiKeyGrant(grant: { clientId: string }): boolean {
+  return grant.clientId.startsWith(API_KEY_CLIENT_PREFIX);
+}
+
+export async function createApiKey(params: {
+  userId: string;
+  userEmail?: string;
+}): Promise<{ key: string; grantId: string; expiresAt: Date; scopes: string[] }> {
+  const replaced = await prisma.mcpGrant.updateMany({
+    where: { userId: params.userId, clientId: { startsWith: API_KEY_CLIENT_PREFIX }, revokedAt: null },
+    data: { revokedAt: new Date(), revokedReason: "replaced_by_new_grant", ...REVOKED_TOKEN_FIELDS },
+  });
+
+  const key = generateMcpToken("apiKey");
+  const expiresAt = secondsFromNow(MCP_TTL.apiKeySeconds);
+  const scopes = [...MCP_READ_SCOPES];
+  const clientId = `${API_KEY_CLIENT_PREFIX}${crypto.randomUUID()}`;
+  const grant = await prisma.mcpGrant.create({
+    data: {
+      userId: params.userId,
+      clientId,
+      clientName: API_KEY_CLIENT_NAME,
+      scopes,
+      redirectUri: "urn:learnrithm:api-key",
+      accessTokenHash: hashMcpToken(key),
+      accessTokenExpiresAt: expiresAt,
+      // No refresh token; this expiry keeps the key listed on Connected AI.
+      refreshTokenExpiresAt: expiresAt,
+    },
+  });
+
+  recordMcpEvent({
+    action: "mcp_grant_created",
+    userId: params.userId,
+    userEmail: params.userEmail,
+    clientId,
+    clientName: API_KEY_CLIENT_NAME,
+    entityId: grant.id,
+    success: true,
+  });
+  if (replaced.count > 0) {
+    recordMcpEvent({ action: "mcp_grant_revoked", userId: params.userId, clientName: API_KEY_CLIENT_NAME, entityId: "replaced_by_new_grant", success: true });
+  }
+  return { key, grantId: grant.id, expiresAt, scopes };
+}
+
 /** For the Connected AI page: chatbots that can still reach this learner's data. */
 export async function listActiveGrants(userId: string) {
   const grants = await prisma.mcpGrant.findMany({
     where: { userId, revokedAt: null, refreshTokenExpiresAt: { gt: new Date() } },
     orderBy: { createdAt: "desc" },
-    select: { id: true, clientId: true, clientName: true, scopes: true, createdAt: true, lastUsedAt: true },
+    select: { id: true, clientId: true, clientName: true, scopes: true, createdAt: true, lastUsedAt: true, refreshTokenExpiresAt: true },
   });
   return grants.map((grant) => ({
     id: grant.id,
+    kind: isApiKeyGrant(grant) ? ("api_key" as const) : ("oauth" as const),
     clientId: grant.clientId,
     clientName: grant.clientName ?? "Unnamed MCP client",
     scopes: grant.scopes,
     connectedAt: grant.createdAt,
     lastUsedAt: grant.lastUsedAt,
+    ...(isApiKeyGrant(grant) ? { expiresAt: grant.refreshTokenExpiresAt } : {}),
   }));
 }

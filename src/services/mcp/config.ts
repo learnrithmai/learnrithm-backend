@@ -50,6 +50,8 @@ export const MCP_TTL = {
   accessSeconds: 60 * 60,
   /** Refresh token; rotates on every use. */
   refreshSeconds: 30 * 24 * 60 * 60,
+  /** Personal API key (for MCP apps without OAuth): read-only, one per learner. */
+  apiKeySeconds: 365 * 24 * 60 * 60,
   /** Don't rewrite McpGrant.lastUsedAt more often than this. */
   lastUsedWriteSeconds: 5 * 60,
 } as const;
