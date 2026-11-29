@@ -116,6 +116,7 @@ describe("MCP discovery", () => {
     expect(server.body.token_endpoint).toBe("http://localhost:8080/oauth/mcp/token");
     expect(server.body.registration_endpoint).toBe("http://localhost:8080/oauth/mcp/register");
     expect(server.body.code_challenge_methods_supported).toEqual(["S256"]);
+    expect(server.body.token_endpoint_auth_methods_supported).toEqual(["client_secret_basic", "client_secret_post", "none"]);
     expect(server.body.scopes_supported).toContain("quizzes:write");
     expect(server.body.scopes_supported).not.toContain("courses:create");
   });
@@ -160,6 +161,115 @@ describe("dynamic client registration", () => {
       expect(state.prisma.mcpClient.rows).toHaveLength(0);
     },
   );
+});
+
+describe("HTTP Basic client authentication (how ChatGPT authenticates)", () => {
+  const basic = (id: string, secret: string) =>
+    `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}`;
+
+  async function approvedCode(clientId: string) {
+    const { verifier, challenge } = pkce();
+    const authorize = await request(app).get("/oauth/mcp/authorize").query({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: REDIRECT_URI,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "s",
+      scope: "profile:read",
+      resource: "http://localhost:8080/mcp",
+    });
+    const consentRequest = new URL(authorize.headers.location).searchParams.get("request")!;
+    const consent = await request(app).post("/api/v2/mcp/consent").send({ request: consentRequest, decision: "approve" });
+    return { code: new URL(consent.body.redirectTo).searchParams.get("code")!, verifier };
+  }
+
+  async function chatGptClient() {
+    const reg = await registerClient({ client_name: "ChatGPT", token_endpoint_auth_method: "client_secret_basic" });
+    expect(reg.status).toBe(201);
+    return { id: reg.body.client_id as string, secret: reg.body.client_secret as string };
+  }
+
+  it("exchanges a code, refreshes and revokes with the secret in the Authorization header", async () => {
+    const client = await chatGptClient();
+    const { code, verifier } = await approvedCode(client.id);
+
+    const token = await request(app)
+      .post("/oauth/mcp/token")
+      .set("Authorization", basic(client.id, client.secret))
+      .type("form")
+      .send({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: REDIRECT_URI, resource: "http://localhost:8080/mcp" });
+    expect(token.status).toBe(200);
+    expect(token.body.access_token).toBeTruthy();
+    expect((await rpc(token.body.access_token, "tools/list")).status).toBe(200);
+
+    const refreshed = await request(app)
+      .post("/oauth/mcp/token")
+      .set("Authorization", basic(client.id, client.secret))
+      .type("form")
+      .send({ grant_type: "refresh_token", refresh_token: token.body.refresh_token });
+    expect(refreshed.status).toBe(200);
+
+    const revoked = await request(app)
+      .post("/oauth/mcp/revoke")
+      .set("Authorization", basic(client.id, client.secret))
+      .type("form")
+      .send({ token: refreshed.body.refresh_token });
+    expect(revoked.status).toBe(200);
+  });
+
+  it("accepts client_id repeated in the body when it matches", async () => {
+    const client = await chatGptClient();
+    const { code, verifier } = await approvedCode(client.id);
+    const token = await request(app)
+      .post("/oauth/mcp/token")
+      .set("Authorization", basic(client.id, client.secret))
+      .type("form")
+      .send({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: REDIRECT_URI, client_id: client.id });
+    expect(token.status).toBe(200);
+  });
+
+  it("refuses a wrong secret", async () => {
+    const client = await chatGptClient();
+    const { code, verifier } = await approvedCode(client.id);
+    const res = await request(app)
+      .post("/oauth/mcp/token")
+      .set("Authorization", basic(client.id, "not-the-secret"))
+      .type("form")
+      .send({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: REDIRECT_URI });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("invalid_client");
+  });
+
+  it.each([
+    ["malformed credentials", "Basic !!!", {}],
+    ["two authentication methods at once", "BASIC_OK", { client_secret: "x" }],
+    ["a body client_id naming another client", "BASIC_OK", { client_id: "someone-else" }],
+  ])("refuses %s", async (_label, header, extraBody) => {
+    const client = await chatGptClient();
+    const res = await request(app)
+      .post("/oauth/mcp/token")
+      .set("Authorization", header === "BASIC_OK" ? basic(client.id, client.secret) : header)
+      .type("form")
+      .send({ grant_type: "refresh_token", refresh_token: "whatever", ...extraBody });
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe("invalid_client");
+    expect(res.headers["www-authenticate"]).toContain("Basic");
+  });
+
+  it("leaves client_secret_post clients unaffected", async () => {
+    const reg = await registerClient({ token_endpoint_auth_method: "client_secret_post" });
+    const { code, verifier } = await approvedCode(reg.body.client_id);
+    const token = await request(app).post("/oauth/mcp/token").type("form").send({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: REDIRECT_URI,
+      client_id: reg.body.client_id,
+      client_secret: reg.body.client_secret,
+    });
+    expect(token.status).toBe(200);
+  });
 });
 
 describe("authorization + consent", () => {
