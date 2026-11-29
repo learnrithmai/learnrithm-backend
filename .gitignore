@@ -67,3 +67,6 @@ eslint.config.js
 
 # local scratch/e2e scripts (contain no secrets but stay local)
 .*.ts
+
+# Local git worktrees (never commit: they become submodule pointers and break Cloudflare clones)
+.worktrees/
