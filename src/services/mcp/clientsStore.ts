@@ -10,8 +10,14 @@ import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/share
 import { InvalidClientMetadataError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { McpClient } from "@prisma/client";
 import prisma from "@/config/db/prisma";
+import logger from "@/utils/chalkLogger";
 import { decryptClientSecret, encryptClientSecret } from "./crypto";
 import { recordMcpEvent } from "./audit";
+import {
+  ClientMetadataDocumentError,
+  fetchClientMetadataDocument,
+  isClientIdMetadataDocumentUrl,
+} from "./clientMetadataDocument";
 
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENT_NAME = 100;
@@ -66,8 +72,72 @@ function toClientInfo(row: McpClient): OAuthClientInformationFull {
 }
 
 export async function getMcpClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
+  if (isClientIdMetadataDocumentUrl(clientId)) return getMetadataDocumentClient(clientId);
   const row = await prisma.mcpClient.findUnique({ where: { clientId } });
   return row ? toClientInfo(row) : undefined;
+}
+
+// ─── Client ID Metadata Document clients (ChatGPT) ──────────────────────────
+// Fetched documents are cached in memory (single backend instance) and kept
+// in McpClient as the last known good copy, so a transient fetch failure
+// doesn't break a connected chatbot (draft §6.2). Invalid documents are never
+// cached.
+
+const documentCache = new Map<string, { client: OAuthClientInformationFull; expiresAt: number }>();
+const documentFetches = new Map<string, Promise<OAuthClientInformationFull | undefined>>();
+
+/** Test hook. */
+export function clearClientMetadataDocumentCache(): void {
+  documentCache.clear();
+  documentFetches.clear();
+}
+
+async function getMetadataDocumentClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
+  const cached = documentCache.get(clientId);
+  if (cached && cached.expiresAt > Date.now()) return cached.client;
+  let pending = documentFetches.get(clientId);
+  if (!pending) {
+    pending = refreshMetadataDocumentClient(clientId).finally(() => documentFetches.delete(clientId));
+    documentFetches.set(clientId, pending);
+  }
+  return pending;
+}
+
+async function refreshMetadataDocumentClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
+  try {
+    const { client, cacheSeconds } = await fetchClientMetadataDocument(clientId, isAllowedRedirectUri);
+    const clientName = sanitizeClientName(client.client_name);
+    const fields = {
+      clientName: clientName ?? null,
+      clientUri: client.client_uri ?? null,
+      logoUri: client.logo_uri ?? null,
+      redirectUris: client.redirect_uris.map(String),
+      grantTypes: client.grant_types ?? ["authorization_code"],
+      responseTypes: client.response_types ?? ["code"],
+      tokenEndpointAuthMethod: "none",
+      scope: client.scope ?? null,
+    };
+    const existing = await prisma.mcpClient.findUnique({ where: { clientId } });
+    if (existing) {
+      await prisma.mcpClient.update({ where: { clientId }, data: fields });
+    } else {
+      await prisma.mcpClient.create({
+        data: { clientId, clientIdIssuedAt: client.client_id_issued_at ?? Math.floor(Date.now() / 1000), clientSecretEnc: null, clientSecretExpiresAt: null, ...fields },
+      });
+      recordMcpEvent({ action: "mcp_client_registered", clientId, clientName, entityId: clientId, success: true });
+    }
+    const resolved = { ...client, ...(clientName ? { client_name: clientName } : {}) };
+    documentCache.set(clientId, { client: resolved, expiresAt: Date.now() + cacheSeconds * 1000 });
+    return resolved;
+  } catch (error) {
+    const transient = error instanceof ClientMetadataDocumentError ? error.transient : true;
+    logger.warning("MCP", `client metadata document ${clientId}: ${error instanceof Error ? error.message : String(error)}`);
+    documentCache.delete(clientId);
+    if (!transient) return undefined;
+    // Network trouble or a 5xx: keep serving the last good copy, if any.
+    const row = await prisma.mcpClient.findUnique({ where: { clientId } });
+    return row ? toClientInfo(row) : undefined;
+  }
 }
 
 export const mcpClientsStore: OAuthRegisteredClientsStore = {
