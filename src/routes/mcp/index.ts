@@ -27,6 +27,7 @@ import { revocationHandler } from "@modelcontextprotocol/sdk/server/auth/handler
 import { metadataHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/metadata.js";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import { mcpTokenAuth } from "@/middleware/auth/mcpTokenAuth";
+import { oauthClientBasicAuth } from "@/middleware/auth/oauthClientBasicAuth";
 import { mcpRateLimiter } from "@/middleware/rateLimiter/mcpRateLimiter";
 import { getClientIp } from "@/utils/clientIp";
 import { MCP_SUPPORTED_SCOPES, mcpIssuerUrl, mcpOAuthEndpoint, mcpResourceUrl } from "@/services/mcp/config";
@@ -55,10 +56,16 @@ export function buildMcpMetadata() {
     registration_endpoint: mcpOAuthEndpoint("register").href,
     revocation_endpoint: mcpOAuthEndpoint("revoke").href,
     response_types_supported: ["code"],
+    response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["client_secret_post", "none"],
-    revocation_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+    // client_secret_basic is what ChatGPT uses: its app setup read metadata
+    // without it and stopped before registering. Every MCP server it connects
+    // to (Notion, Linear, Atlassian, Cloudflare…) offers it. See
+    // oauthClientBasicAuth. revocation_endpoint_auth_methods_supported is
+    // left out, as those servers do: the RFC 8414 default is basic, and post
+    // and none work too.
+    token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
     scopes_supported: scopes,
   };
   const protectedResource: OAuthProtectedResourceMetadata = {
@@ -91,7 +98,7 @@ export function createMcpProtocolRouter(): Router {
 
   // OAuth 2.1 endpoints (SDK handlers: parsing, client auth, PKCE, errors).
   router.use("/oauth/mcp/authorize", authorizationHandler({ provider, rateLimit: ipLimit(15 * 60_000, 100) }));
-  router.use("/oauth/mcp/token", tokenHandler({ provider, rateLimit: ipLimit(15 * 60_000, 2_000) }));
+  router.use("/oauth/mcp/token", ...oauthClientBasicAuth(), tokenHandler({ provider, rateLimit: ipLimit(15 * 60_000, 2_000) }));
   router.use(
     "/oauth/mcp/register",
     clientRegistrationHandler({
@@ -102,7 +109,7 @@ export function createMcpProtocolRouter(): Router {
       rateLimit: ipLimit(60 * 60_000, 500),
     }),
   );
-  router.use("/oauth/mcp/revoke", revocationHandler({ provider, rateLimit: ipLimit(15 * 60_000, 2_000) }));
+  router.use("/oauth/mcp/revoke", ...oauthClientBasicAuth(), revocationHandler({ provider, rateLimit: ipLimit(15 * 60_000, 2_000) }));
 
   // The MCP endpoint. Bearer tokens, no cookies → any origin may call it.
   const mcpCors = cors({
