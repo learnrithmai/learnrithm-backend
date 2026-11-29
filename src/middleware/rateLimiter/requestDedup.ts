@@ -22,7 +22,8 @@ interface CapturedResponse {
     contentType?: string;
 }
 
-const inflight = new Map<string, Promise<CapturedResponse>>();
+/** null = the first request finished without res.json(); duplicates run normally. */
+const inflight = new Map<string, Promise<CapturedResponse | null>>();
 const INFLIGHT_TTL_MS = 10_000; // safety: drop stale entries after 10s
 
 function buildKey(req: Request): string {
@@ -51,6 +52,13 @@ export function requestDedupMiddleware(
     const existing = inflight.get(key);
     if (existing) {
         existing.then((result) => {
+            // The first request answered without res.json() (a plain 404,
+            // res.send, a redirect, a file): there's nothing to replay, so
+            // handle this one normally instead of waiting forever.
+            if (!result) {
+                next();
+                return;
+            }
             if (result.contentType) {
                 res.setHeader("Content-Type", result.contentType);
             }
@@ -61,18 +69,32 @@ export function requestDedupMiddleware(
 
     // Capture the response so duplicates can share it
     const originalJson = res.json.bind(res);
-    const responsePromise = new Promise<CapturedResponse>((resolve) => {
+    let settled = false;
+    const responsePromise = new Promise<CapturedResponse | null>((resolve) => {
         res.json = (body?: unknown) => {
-            const contentType = res.getHeader("content-type");
-            resolve({
-                statusCode: res.statusCode,
-                body,
-                contentType: contentType ? String(contentType) : undefined,
-            });
-            // Clean up after a short delay (allow queued duplicates to drain)
-            setTimeout(() => inflight.delete(key), 100);
+            if (!settled) {
+                settled = true;
+                const contentType = res.getHeader("content-type");
+                resolve({
+                    statusCode: res.statusCode,
+                    body,
+                    contentType: contentType ? String(contentType) : undefined,
+                });
+                // Clean up after a short delay (allow queued duplicates to drain)
+                setTimeout(() => inflight.delete(key), 100);
+            }
             return originalJson(body);
         };
+        // Bug fix: a response that never calls res.json() used to leave this
+        // promise pending, so every identical GET from the same IP for the
+        // next 10s hung with no response (e.g. chatbots probing
+        // /.well-known/openid-configuration during MCP discovery).
+        res.on("close", () => {
+            if (settled) return;
+            settled = true;
+            inflight.delete(key);
+            resolve(null);
+        });
     });
 
     inflight.set(key, responsePromise);
