@@ -5,7 +5,7 @@
  * is checked, so concurrent requests can't both succeed.
  */
 import crypto from "node:crypto";
-import type { McpGrant } from "@prisma/client";
+import type { McpGrant, Prisma } from "@prisma/client";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import prisma from "@/config/db/prisma";
 import { MCP_READ_SCOPES, MCP_SCOPE_DESCRIPTIONS, MCP_TTL, isMcpScope, type McpScope } from "./config";
@@ -39,6 +39,14 @@ const REVOKED_TOKEN_FIELDS = {
   accessTokenExpiresAt: null,
   refreshTokenHash: null,
 } as const;
+
+/**
+ * "Not revoked" for Prisma on MongoDB. `revokedAt: null` alone matches only an
+ * explicit null — NOT a document where the field was never written, and Prisma
+ * omits unset optional fields on create. That mismatch made every code exchange
+ * fail in production ("MCP authorization callback failed"), so match both.
+ */
+const NOT_REVOKED = { OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }] } satisfies Prisma.McpGrantWhereInput;
 
 function secondsFromNow(seconds: number): Date {
   return new Date(Date.now() + seconds * 1000);
@@ -98,7 +106,7 @@ export async function approveConsent(params: {
 
   // Reconnecting the same chatbot replaces its previous grant.
   const replaced = await prisma.mcpGrant.updateMany({
-    where: { userId, clientId: client.client_id, revokedAt: null },
+    where: { userId, clientId: client.client_id, ...NOT_REVOKED },
     data: { revokedAt: new Date(), revokedReason: "replaced_by_new_grant", ...REVOKED_TOKEN_FIELDS },
   });
 
@@ -114,6 +122,7 @@ export async function approveConsent(params: {
       codeHash: hashMcpToken(code),
       codeChallenge: request.codeChallenge,
       codeExpiresAt: secondsFromNow(MCP_TTL.codeSeconds),
+      revokedAt: null,
     },
   });
 
@@ -162,7 +171,7 @@ export async function denyConsent(params: { userId: string; request: McpConsentR
 /** Pending, unexpired code for this client — or null. */
 export async function findGrantByCode(clientId: string, code: string): Promise<McpGrant | null> {
   const grant = await prisma.mcpGrant.findFirst({
-    where: { clientId, codeHash: hashMcpToken(code), revokedAt: null },
+    where: { clientId, codeHash: hashMcpToken(code), ...NOT_REVOKED },
   });
   if (!grant || !grant.codeExpiresAt || grant.codeExpiresAt.getTime() < Date.now()) return null;
   return grant;
@@ -197,7 +206,7 @@ function toOAuthTokens(set: ReturnType<typeof issueTokenSet>, scopes: string[]):
 export async function redeemCode(grant: McpGrant, code: string): Promise<OAuthTokens | null> {
   const set = issueTokenSet();
   const { count } = await prisma.mcpGrant.updateMany({
-    where: { id: grant.id, codeHash: hashMcpToken(code), revokedAt: null, codeExpiresAt: { gt: new Date() } },
+    where: { id: grant.id, codeHash: hashMcpToken(code), ...NOT_REVOKED, codeExpiresAt: { gt: new Date() } },
     data: { codeHash: null, codeChallenge: null, codeExpiresAt: null, lastUsedAt: new Date(), ...set.data },
   });
   return count === 1 ? toOAuthTokens(set, grant.scopes) : null;
@@ -225,7 +234,7 @@ export async function rotateRefreshToken(
 
   if (!grant) {
     const reused = await prisma.mcpGrant.findFirst({
-      where: { clientId, previousRefreshTokenHash: hash, revokedAt: null },
+      where: { clientId, previousRefreshTokenHash: hash, ...NOT_REVOKED },
     });
     return reused ? { kind: "reused", grant: reused } : { kind: "invalid" };
   }
@@ -238,7 +247,7 @@ export async function rotateRefreshToken(
 
   const set = issueTokenSet();
   const { count } = await prisma.mcpGrant.updateMany({
-    where: { id: grant.id, refreshTokenHash: hash, revokedAt: null },
+    where: { id: grant.id, refreshTokenHash: hash, ...NOT_REVOKED },
     data: { previousRefreshTokenHash: hash, lastUsedAt: new Date(), ...set.data },
   });
   if (count !== 1) return { kind: "invalid" };
@@ -252,7 +261,7 @@ export async function findGrantByAccessToken(accessToken: string): Promise<McpGr
 /** RFC 7009 from the client: a refresh token ends the grant; an access token ends just that token. */
 export async function revokeByToken(clientId: string, token: string): Promise<void> {
   const hash = hashMcpToken(token);
-  const viaRefresh = await prisma.mcpGrant.findFirst({ where: { clientId, refreshTokenHash: hash, revokedAt: null } });
+  const viaRefresh = await prisma.mcpGrant.findFirst({ where: { clientId, refreshTokenHash: hash, ...NOT_REVOKED } });
   if (viaRefresh) {
     await revokeGrant({ grantId: viaRefresh.id, userId: viaRefresh.userId, reason: "client_revoked" });
     return;
@@ -264,7 +273,7 @@ export async function revokeByToken(clientId: string, token: string): Promise<vo
 }
 
 export async function revokeGrant(params: { grantId: string; userId: string; reason: McpRevokeReason }): Promise<boolean> {
-  const where = { id: params.grantId, userId: params.userId, revokedAt: null };
+  const where = { id: params.grantId, userId: params.userId, ...NOT_REVOKED };
   const grant = await prisma.mcpGrant.findFirst({ where, select: { clientId: true, clientName: true } });
   if (!grant) return false;
   const { count } = await prisma.mcpGrant.updateMany({
@@ -288,7 +297,7 @@ export async function revokeGrant(params: { grantId: string; userId: string; rea
 export async function revokeAllGrantsForUser(userId: string, reason: McpRevokeReason): Promise<number> {
   try {
     const { count } = await prisma.mcpGrant.updateMany({
-      where: { userId, revokedAt: null },
+      where: { userId, ...NOT_REVOKED },
       data: { revokedAt: new Date(), revokedReason: reason, ...REVOKED_TOKEN_FIELDS },
     });
     if (count > 0) {
@@ -326,7 +335,7 @@ export async function createApiKey(params: {
   userEmail?: string;
 }): Promise<{ key: string; grantId: string; expiresAt: Date; scopes: string[] }> {
   const replaced = await prisma.mcpGrant.updateMany({
-    where: { userId: params.userId, clientId: { startsWith: API_KEY_CLIENT_PREFIX }, revokedAt: null },
+    where: { userId: params.userId, clientId: { startsWith: API_KEY_CLIENT_PREFIX }, ...NOT_REVOKED },
     data: { revokedAt: new Date(), revokedReason: "replaced_by_new_grant", ...REVOKED_TOKEN_FIELDS },
   });
 
@@ -345,6 +354,7 @@ export async function createApiKey(params: {
       accessTokenExpiresAt: expiresAt,
       // No refresh token; this expiry keeps the key listed on Connected AI.
       refreshTokenExpiresAt: expiresAt,
+      revokedAt: null,
     },
   });
 
@@ -366,7 +376,7 @@ export async function createApiKey(params: {
 /** For the Connected AI page: chatbots that can still reach this learner's data. */
 export async function listActiveGrants(userId: string) {
   const grants = await prisma.mcpGrant.findMany({
-    where: { userId, revokedAt: null, refreshTokenExpiresAt: { gt: new Date() } },
+    where: { userId, ...NOT_REVOKED, refreshTokenExpiresAt: { gt: new Date() } },
     orderBy: { createdAt: "desc" },
     select: { id: true, clientId: true, clientName: true, scopes: true, createdAt: true, lastUsedAt: true, refreshTokenExpiresAt: true },
   });
