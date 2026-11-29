@@ -26,7 +26,10 @@ function compare(value: any, bound: any): number {
 }
 
 function matchesField(value: any, cond: any): boolean {
-  if (cond === null) return value === null || value === undefined;
+  // Prisma on MongoDB: `field: null` matches an explicit null only, NOT a field
+  // that was never written (Prisma omits unset optional fields on create).
+  // Unset needs `{ isSet: false }`. Keep this strict or tests miss real bugs.
+  if (cond === null) return value === null;
   if (cond instanceof Date || typeof cond !== "object" || Array.isArray(cond)) return sameValue(value, cond);
   const insensitive = cond.mode === "insensitive";
   const norm = (v: any) => (insensitive && typeof v === "string" ? v.toLowerCase() : v);
@@ -47,7 +50,7 @@ function matchesField(value: any, cond: any): boolean {
         if (!(arg as any[]).some((item) => sameValue(norm(value), norm(item)))) return false;
         break;
       case "not":
-        if (arg === null ? value === null || value === undefined : sameValue(value, arg)) return false;
+        if (arg === null ? value === null : sameValue(value, arg)) return false;
         break;
       case "gt":
         if (value === null || value === undefined || compare(value, arg) <= 0) return false;
