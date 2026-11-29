@@ -66,6 +66,10 @@ export function buildMcpMetadata() {
     // left out, as those servers do: the RFC 8414 default is basic, and post
     // and none work too.
     token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+    // ChatGPT identifies itself with a Client ID Metadata Document
+    // (https://chatgpt.com/oauth/client.json) and its app setup refuses
+    // servers without this ("CIMD is unavailable…"). See clientMetadataDocument.
+    client_id_metadata_document_supported: true,
     scopes_supported: scopes,
   };
   const protectedResource: OAuthProtectedResourceMetadata = {
