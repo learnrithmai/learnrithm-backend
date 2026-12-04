@@ -60,10 +60,10 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
 
 **MCP connector** (`src/services/mcp/`, lets Claude/ChatGPT/Gemini read a learner's Learnrithm data with consent):
 - Protocol router `src/routes/mcp/index.ts` is mounted in `server.ts` **before** `credentials`/CORS/origin filter/per-IP limiter on purpose: chatbot servers share IPs and use bearer tokens. Keep it there. It serves `/.well-known/oauth-*`, `/oauth/mcp/{authorize,token,register,revoke}` (MCP SDK handlers + `LearnrithmMcpOAuthProvider`) and stateless `POST /mcp`.
-- Learner-facing endpoints live under `/api/v2/mcp` (`consent`, `grants`) with `frontendSessionAuth`. The web app's `/oauth/consent` page and Profile → Connected AI tab call them through the frontend's `/api/mcp/*` proxy routes.
+- Learner-facing endpoints live under `/api/v2/mcp` (`consent`, `grants`) with `frontendSessionAuth`. The web app's `/oauth/consent` page and Connectors page (`/dashboard/connectors`) call them through the frontend's `/api/mcp/*` proxy routes. ChatGPT identifies itself with a Client ID Metadata Document (`clientMetadataDocument.ts`, SSRF-safe fetch in `safeFetch.ts`); Claude and Gemini use dynamic client registration.
 - "View on Learnrithm" links point at the web app (`MCP_WEB_APP_URL`, `app.learnrithm.com`). Lessons deep-link as `/dashboard/course/<id>?lesson=<module>-<lesson>` (0-based, the same indices as `Topic.moduleIndex`/`lessonIndex`). There's no single-quiz-result page yet, so quiz links go to `/dashboard/quiz`.
 - Grants/clients are in the `McpGrant`/`McpClient` models; tokens are opaque and stored hashed. Password change/reset and account deletion call `revokeAllGrantsForUser`.
-- Tools (`tools/learner.ts`, `tools/content.ts`, `tools/write.ts`) are scoped to the token's user via `runTool()`. Profile data comes from `ConceptMastery` (not `UserLearningProfile`, which nothing writes), and courses are owned by `Course.userEmail`.
+- Tools (`tools/learner.ts`, `tools/content.ts`, `tools/write.ts`, `tools/courses.ts`) are scoped to the token's user via `runTool()`. Profile data comes from `ConceptMastery` (not `UserLearningProfile`, which nothing writes), and courses are owned by `Course.userEmail`.
 - Sync tools in `tools/write.ts` reuse the app's own write paths, so don't fork them:
   - `submit_quiz_answers` → `persistSoloQuizResult()` in `quiz-result-controller.ts`, the same function behind `POST /quiz/save-result`
   - `complete_topic` → `recordSubtopicCompletion()` in `course-controller.ts`
@@ -75,7 +75,8 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
   - views are picked by `ok(data, view)` → `_meta["learnrithm/view"]`
   - the view script is plain JS in a string: set text with `textContent` only, never `innerHTML`
   - tests render the card in jsdom with a fake host (`tests/services/mcp/mcpCard.test.ts`)
-- `start_new_course` hands off to the web course builder (`/dashboard/create?course=&focus=`) after a read-only `canGenerateCourse` check. Chatbots never run course generation, and `courses:create` stays unserved.
+- Course building (`tools/courses.ts`, scope `courses:create`): `create_course` checks `canGenerateCourse`, then `courseBuilds.ts` runs the app's own generation job (`startCourseGenerationJob` in `services/course/courseGenerationJobs.ts`, the pipeline `POST /ai/generate-course` uses) and, when it completes, saves the course through `saveCourseForUser()` (`services/course/courseCreationService.ts`, the same function behind `POST /course`). The result-to-course transform is `services/course/generatedCourse.ts` (`{ sections }` content, like mobile). It waits ~20 s and otherwise returns progress; `get_course_status` (and the card's `coursebuild` view, which polls it) returns the saved course with modules and lesson topicIds. Build state is in memory (single instance). One build per learner at a time; a repeat for the same topic is coalesced.
+- `start_new_course` hands off to the web course builder (`/dashboard/create?course=&focus=`) for learners who want to set the course up themselves (documents, curriculum).
 - Personal API key: an `McpGrant` whose `clientId` starts with `api-key:`. It has a one-year access token, no refresh token and read scopes only, with one per learner (`createApiKey`, `POST /api/v2/mcp/api-keys`).
 - `GET /api/v2/quiz/results/:id` backs the web quiz result page that MCP quiz links open.
 - Tests: `tests/services/mcp/` (end-to-end over supertest with an in-memory Prisma fake).

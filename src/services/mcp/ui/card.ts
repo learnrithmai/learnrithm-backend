@@ -11,6 +11,9 @@
  *   progress — get_progress
  *   streak   — check_in_streak
  *   newcourse — start_new_course (hand-off to the web course builder)
+ *   coursebuild — create_course / get_course_status (live build progress,
+ *                 polled from the card, then the saved course's modules and
+ *                 lessons with "Start the first lesson")
  * Every view has a "View on Learnrithm" button (host openLink; the URLs
  * already carry utm_source per chatbot).
  *
@@ -132,6 +135,11 @@ button:focus-visible { outline: 2px solid var(--lr-accent); outline-offset: 2px;
 .days { display: grid; grid-template-columns: repeat(14, minmax(0, 18px)); gap: 4px; }
 .day { aspect-ratio: 1; border-radius: 4px; background: var(--lr-border); }
 .day.on { background: var(--lr-accent); }
+.modules { display: flex; flex-direction: column; gap: 8px; }
+.module { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--lr-border); border-radius: var(--lr-radius-sm); }
+.lessons { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.lessons li { display: flex; align-items: baseline; gap: 8px; }
+.lesson-n { min-width: 2.4em; color: var(--lr-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .big { font-size: 48px; font-weight: 800; line-height: 1; color: var(--lr-accent); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } .bar-fill { transition: none; } }
 `;
@@ -399,6 +407,96 @@ export const CARD_SCRIPT = String.raw`
       h("div", { class: "actions" }, viewButton(d.viewUrl, d.canCreate ? "Build it on Learnrithm" : "See plans"))));
   }
 
+  // ── Course builds: create_course / get_course_status ─────────────────────
+  // The card polls get_course_status itself while the course is building. A
+  // newer tool result bumps buildPoll.token, which stops an older poll chain.
+  var buildPoll = { token: 0, startedAt: 0 };
+  var POLL_LIMIT_MS = 15 * 60 * 1000;
+  function studyLesson(lesson, courseTitle) {
+    ask("Let's study the Learnrithm lesson “" + lesson.title + "” (topicId " + lesson.topicId + ")" + (courseTitle ? " from my course “" + courseTitle + "”" : "") + ".");
+  }
+  function viewCourseBuild(d) {
+    buildPoll.startedAt = Date.now();
+    renderBuild(d, buildPoll.token, 0);
+  }
+  function renderBuild(d, token, failures) {
+    var name = d.title || d.topic || "Your course";
+    if (d.status === "generating" || d.status === "saving") {
+      var pct = Math.round(Number(d.progressPercent) || 0);
+      render(h("div", { class: "stack" },
+        header("Building your course", name, "Learnrithm is planning the modules and writing every lesson. It usually takes a minute or two; you can keep chatting."),
+        progressBar(pct, "Course build progress"),
+        h("p", { class: "muted small", role: "status", text: (d.step || "Starting") + " · " + pct + "%" })));
+      schedulePoll(d, token, failures);
+      return;
+    }
+    if (d.status === "limit") {
+      render(h("div", { class: "stack" },
+        header("New course", name, null),
+        notice(d.message || "You've used the courses included in your plan.", "muted"),
+        h("div", { class: "actions" }, viewButton(d.viewUrl, "See plans"))));
+      return;
+    }
+    if (d.status !== "ready" || !d.course) {
+      render(h("div", { class: "stack" },
+        header("Course build", name, null),
+        notice(d.message || "Learnrithm couldn't build this course.", "danger"),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-primary", onclick: function () { ask("Please try building the Learnrithm course on “" + (d.topic || name) + "” again."); } }, "Try again"),
+          viewButton(d.viewUrl, "Build it on Learnrithm", true))));
+      return;
+    }
+    var c = d.course;
+    var first = d.firstLesson;
+    var shown = c.modules || [];
+    var hidden = (c.moduleCount || 0) - shown.length;
+    render(h("div", { class: "stack" },
+      header("New Learnrithm course", c.title, c.moduleCount + " modules · " + c.lessonCount + " lessons" + (c.difficulty ? " · " + c.difficulty : "")),
+      c.description ? h("p", { text: c.description }) : null,
+      h("div", { class: "modules" }, shown.map(function (m, i) {
+        return h("div", { class: "module" },
+          h("h3", { text: "Module " + (i + 1) + (m.title ? ": " + m.title : "") }),
+          h("ol", { class: "lessons" }, (m.lessons || []).map(function (lesson) {
+            return h("li", null,
+              h("span", { class: "lesson-n", text: lesson.module + "." + lesson.lesson }),
+              h("button", { class: "link", onclick: function () { studyLesson(lesson, c.title); } }, lesson.title));
+          })));
+      })),
+      hidden > 0 ? h("p", { class: "muted small", text: "+" + hidden + " more module" + (hidden === 1 ? "" : "s") + " on Learnrithm" }) : null,
+      h("div", { class: "actions" },
+        first ? h("button", { class: "btn btn-primary", onclick: function () { studyLesson(first, c.title); } }, "Start the first lesson") : null,
+        // Only one primary action: with "Start the first lesson" offered, the link steps back.
+        viewButton(c.viewUrl, "Open on Learnrithm", !!first))));
+  }
+  function schedulePoll(d, token, failures) {
+    if (!d.jobId) return;
+    if (Date.now() - buildPoll.startedAt > POLL_LIMIT_MS) {
+      append(root.firstChild, notice("Still building. Ask me to check on the course in a moment.", "muted"));
+      return;
+    }
+    var delay = Math.max(2, Math.min(30, Number(d.pollAfterSeconds) || 5)) * 1000 * (failures + 1);
+    setTimeout(function () {
+      if (token !== buildPoll.token) return;
+      callTool("get_course_status", { jobId: d.jobId }).then(function (next) {
+        if (token !== buildPoll.token) return;
+        if (next.status === "ready" && next.course) {
+          tellModel("The Learnrithm course “" + next.course.title + "” is ready: " + next.course.moduleCount + " modules, " + next.course.lessonCount + " lessons." +
+            (next.firstLesson ? " First lesson: “" + next.firstLesson.title + "” (topicId " + next.firstLesson.topicId + ")." : ""));
+        } else if (next.status === "failed") {
+          tellModel("Building the Learnrithm course on “" + (d.topic || d.title) + "” failed: " + (next.message || "unknown error"));
+        }
+        renderBuild(next, token, 0);
+      }).catch(function () {
+        if (token !== buildPoll.token) return;
+        if (failures >= 4) {
+          append(root.firstChild, notice("Lost touch with Learnrithm. Ask me to check on the course.", "muted"));
+          return;
+        }
+        schedulePoll(d, token, failures + 1);
+      });
+    }, delay);
+  }
+
   function viewFor(result) {
     var hinted = result._meta && result._meta["learnrithm/view"];
     if (hinted) return hinted;
@@ -408,12 +506,14 @@ export const CARD_SCRIPT = String.raw`
     if (d.courses || d.myCourses || d.publicCourses) return "courses";
     if ("checkedIn" in d) return "streak";
     if ("canCreate" in d) return "newcourse";
+    if ("jobId" in d && "status" in d) return "coursebuild";
     if ("level" in d && "xp" in d) return "progress";
     return "text";
   }
-  var views = { courses: viewCourses, lesson: viewLesson, quiz: viewQuiz, progress: viewProgress, streak: viewStreak, newcourse: viewNewCourse };
+  var views = { courses: viewCourses, lesson: viewLesson, quiz: viewQuiz, progress: viewProgress, streak: viewStreak, newcourse: viewNewCourse, coursebuild: viewCourseBuild };
   function show(result) {
     if (!result) return;
+    buildPoll.token += 1; // any new result stops an older course-build poll
     if (result.isError) { render(notice(textOf(result) || "Learnrithm couldn't load this.", "danger")); return; }
     var view = views[viewFor(result)];
     if (view) view(result.structuredContent || {});

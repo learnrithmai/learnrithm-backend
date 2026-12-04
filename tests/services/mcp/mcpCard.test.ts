@@ -85,7 +85,7 @@ describe("MCP wiring", () => {
     expect(content._meta).toEqual({ ui: { csp: {}, prefersBorder: true } });
   });
 
-  it("points the seven visual tools at the card", async () => {
+  it("points the nine visual tools at the card", async () => {
     const token = await connectLearner(app, "profile:read");
     const list = await rpc(app, token, "tools/list");
     const withCard = (list.body.result.tools as any[])
@@ -94,6 +94,8 @@ describe("MCP wiring", () => {
       .sort();
     expect(withCard).toEqual([
       "check_in_streak",
+      "create_course",
+      "get_course_status",
       "get_practice_questions",
       "get_progress",
       "get_topic_lesson",
@@ -303,6 +305,76 @@ describe("card rendering", () => {
     await card.show({ topic: "Physics", canCreate: false, message: "Free tier limit reached.", viewUrl: "https://app.learnrithm.com/dashboard/pricing" });
     expect(card.text()).toContain("Free tier limit reached.");
     expect(card.button("See plans")).toBeTruthy();
+  });
+
+  const READY_COURSE = {
+    jobId: "j1",
+    topic: "photosynthesis",
+    title: "Photosynthesis",
+    status: "ready",
+    course: {
+      id: "c1",
+      title: "Photosynthesis",
+      description: "Understand how plants turn light into food.",
+      difficulty: "Beginner",
+      moduleCount: 2,
+      lessonCount: 3,
+      modules: [
+        { title: "How plants make food", lessons: [{ topicId: "t1", title: "Light reactions", module: 1, lesson: 1 }, { topicId: "t2", title: "The Calvin cycle", module: 1, lesson: 2 }] },
+        { title: "Why it matters", lessons: [{ topicId: "t3", title: "Food chains", module: 2, lesson: 1 }] },
+      ],
+      viewUrl: "https://app.learnrithm.com/dashboard/course/c1",
+    },
+    firstLesson: { topicId: "t1", title: "Light reactions", module: 1, lesson: 1 },
+  };
+  const BUILD_VIEW = { _meta: { "learnrithm/view": "coursebuild" } };
+
+  it("builds a course live: polls get_course_status until it's ready, then offers the first lesson", async () => {
+    const card = await mountCard();
+    card.win.__toolReply = () => ({ structuredContent: READY_COURSE });
+    await card.show({ jobId: "j1", topic: "photosynthesis", title: "Photosynthesis", status: "generating", progressPercent: 40, step: "Writing lessons", pollAfterSeconds: 2 }, BUILD_VIEW);
+    expect(card.text()).toContain("Building your course");
+    expect(card.text()).toContain("Writing lessons · 40%");
+    expect(card.doc.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("40");
+
+    await new Promise((resolve) => setTimeout(resolve, 2_300));
+    expect(card.calls("callServerTool")).toEqual([{ name: "get_course_status", arguments: { jobId: "j1" } }]);
+    expect(card.text()).toContain("New Learnrithm course");
+    expect(card.text()).toContain("2 modules · 3 lessons · Beginner");
+    expect(card.text()).toContain("Module 2: Why it matters");
+    expect(card.calls("updateModelContext")[0].content[0].text).toContain("is ready");
+
+    card.button("Start the first lesson").click();
+    expect(card.calls("sendMessage")[0].content[0].text).toContain("topicId t1");
+    card.button("Food chains").click();
+    expect(card.calls("sendMessage")[1].content[0].text).toContain("topicId t3");
+    card.button("Open on Learnrithm").click();
+    expect(card.calls("openLink")).toEqual([{ url: "https://app.learnrithm.com/dashboard/course/c1" }]);
+  }, 10_000);
+
+  it("stops polling an old build when a newer result arrives", async () => {
+    const card = await mountCard();
+    card.win.__toolReply = () => ({ structuredContent: READY_COURSE });
+    await card.show({ jobId: "j1", title: "Photosynthesis", status: "generating", progressPercent: 10, step: "Planning", pollAfterSeconds: 2 }, BUILD_VIEW);
+    await card.show({ level: 3, xp: 1200, streak: { currentDays: 2 }, totals: {} }, { _meta: { "learnrithm/view": "progress" } });
+    await new Promise((resolve) => setTimeout(resolve, 2_300));
+    expect(card.calls("callServerTool")).toEqual([]);
+    expect(card.text()).toContain("Your Learnrithm progress");
+  }, 10_000);
+
+  it("shows the plan limit and failed builds with a way forward", async () => {
+    const card = await mountCard();
+    await card.show({ status: "limit", topic: "photosynthesis", title: "Photosynthesis", message: "Free tier limit reached.", viewUrl: "https://app.learnrithm.com/dashboard/pricing" }, BUILD_VIEW);
+    expect(card.text()).toContain("Free tier limit reached.");
+    card.button("See plans").click();
+    expect(card.calls("openLink")).toEqual([{ url: "https://app.learnrithm.com/dashboard/pricing" }]);
+
+    await card.show({ jobId: "j2", status: "failed", topic: "photosynthesis", title: "Photosynthesis", message: "Learnrithm couldn't build this course: OpenAI timed out", viewUrl: "https://app.learnrithm.com/dashboard/create?course=photosynthesis" }, BUILD_VIEW);
+    expect(card.doc.querySelector('[role="alert"]')?.textContent).toContain("OpenAI timed out");
+    card.button("Try again").click();
+    expect(card.calls("sendMessage")[0].content[0].text).toContain("photosynthesis");
+    card.button("Build it on Learnrithm").click();
+    expect(card.calls("openLink")[1]).toEqual({ url: "https://app.learnrithm.com/dashboard/create?course=photosynthesis" });
   });
 
   it("shows errors and renders learner text as text, never markup", async () => {

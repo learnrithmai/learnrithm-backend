@@ -14,7 +14,7 @@ import { renderCardHtml } from "./card";
 export const LEARNRITHM_CARD_URI = "ui://learnrithm/card.html";
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 
-export type McpCardView = "courses" | "lesson" | "quiz" | "progress" | "streak" | "newcourse";
+export type McpCardView = "courses" | "lesson" | "quiz" | "progress" | "streak" | "newcourse" | "coursebuild";
 
 /** `_meta` for a tool whose result renders as the Learnrithm card. */
 export function cardToolMeta(): Record<string, unknown> {

@@ -139,6 +139,11 @@ function collection(defaults: Row = {}) {
       applyData(row, data);
       return row;
     },
+    async createMany({ data }: { data: Row[] }) {
+      const now = new Date();
+      for (const item of data) rows.push({ id: objectId(), createdAt: now, updatedAt: now, ...defaults, ...item });
+      return { count: data.length };
+    },
     async updateMany({ where, data }: { where: Where; data: Row }) {
       const hit = rows.filter((row) => matches(row, where));
       for (const row of hit) applyData(row, data);

@@ -76,7 +76,7 @@ describe("tool list", () => {
     const token = await connectLearner(app, ALL_WRITE);
     const list = await rpc(app, token, "tools/list");
     const tools = list.body.result.tools as Array<{ name: string; annotations?: { readOnlyHint?: boolean } }>;
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(18);
     for (const name of ["submit_quiz_answers", "complete_topic", "log_study_session", "check_in_streak"]) {
       expect(tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint).toBe(false);
     }

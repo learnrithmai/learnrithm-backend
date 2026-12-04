@@ -446,10 +446,9 @@ export function registerLearnerTools(server: McpServer): void {
     {
       title: "Start a new Learnrithm course",
       description:
-        "Open Learnrithm's course builder with a topic from this chat filled in. The learner confirms their level and " +
-        "focus there and Learnrithm generates the course (a minute or two); it then shows up in list_my_courses. " +
-        "Use it when the learner wants a full course on something they don't have yet. You don't build the course " +
-        "yourself: tell the learner to finish it in the builder. Also says whether their plan has courses left.",
+        "Open Learnrithm's course builder with a topic from this chat filled in, for learners who want to set the " +
+        "course up themselves there (upload documents, pick a curriculum, choose topics). To build a course right " +
+        "here instead, use create_course. Also says whether their plan has courses left.",
       inputSchema: {
         topic: z.string().min(2).max(200).describe("What the course is about, e.g. \"Python for data analysis\""),
         focus: z.string().max(200).optional().describe("Specific areas to focus on, comma separated"),
