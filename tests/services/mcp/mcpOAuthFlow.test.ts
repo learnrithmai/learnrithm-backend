@@ -118,7 +118,7 @@ describe("MCP discovery", () => {
     expect(server.body.code_challenge_methods_supported).toEqual(["S256"]);
     expect(server.body.token_endpoint_auth_methods_supported).toEqual(["client_secret_basic", "client_secret_post", "none"]);
     expect(server.body.scopes_supported).toContain("quizzes:write");
-    expect(server.body.scopes_supported).not.toContain("courses:create");
+    expect(server.body.scopes_supported).toContain("courses:create");
   });
 
   it("answers an unauthenticated /mcp call with 401 pointing at the metadata", async () => {
@@ -281,7 +281,7 @@ describe("authorization + consent", () => {
       redirect_uri: REDIRECT_URI,
       code_challenge: pkce().challenge,
       code_challenge_method: "S256",
-      scope: "profile:read courses:create",
+      scope: "profile:read courses:create content:write",
     });
     expect(res.status).toBe(302);
     const location = new URL(res.headers.location);
@@ -291,8 +291,9 @@ describe("authorization + consent", () => {
     expect(details.status).toBe(200);
     expect(details.body.client.name).toBe("Claude");
     expect(details.body.client.redirectHost).toBe("claude.ai");
-    // courses:create isn't served yet, so it was dropped rather than shown.
-    expect(details.body.scopes.map((s: any) => s.scope)).toEqual(["profile:read"]);
+    // content:write isn't served, so it was dropped rather than shown; courses:create is, with its own wording.
+    expect(details.body.scopes.map((s: any) => s.scope)).toEqual(["profile:read", "courses:create"]);
+    expect(details.body.scopes[1].description).toMatch(/course allowance/);
   });
 
   it("rejects unknown scopes back to the client", async () => {
@@ -386,7 +387,7 @@ describe("token exchange", () => {
 });
 
 describe("MCP tools", () => {
-  it("initializes and lists the 12 read tools and 4 sync tools", async () => {
+  it("initializes and lists the 13 read tools and 5 write tools", async () => {
     const { token } = await connect();
     const init = await rpc(token.body.access_token, "initialize", {
       protocolVersion: "2025-06-18",
@@ -412,10 +413,11 @@ describe("MCP tools", () => {
       "list_my_courses",
       "search_learnrithm_content",
       "start_new_course",
+      "get_course_status",
     ]
-      .concat(["check_in_streak", "complete_topic", "log_study_session", "submit_quiz_answers"])
+      .concat(["check_in_streak", "complete_topic", "log_study_session", "submit_quiz_answers", "create_course"])
       .sort());
-    const writes = ["check_in_streak", "complete_topic", "log_study_session", "submit_quiz_answers"];
+    const writes = ["check_in_streak", "complete_topic", "log_study_session", "submit_quiz_answers", "create_course"];
     for (const tool of list.body.result.tools as any[]) {
       expect(tool.annotations?.readOnlyHint).toBe(!writes.includes(tool.name));
     }

@@ -16,6 +16,7 @@ import { MCP_INSTRUCTIONS, MCP_SERVER_INFO } from "./config";
 import { registerLearnerTools } from "./tools/learner";
 import { registerContentTools } from "./tools/content";
 import { registerWriteTools } from "./tools/write";
+import { registerCourseTools } from "./tools/courses";
 import { registerLearnrithmCard } from "./ui";
 
 export function createMcpServer(): McpServer {
@@ -26,6 +27,7 @@ export function createMcpServer(): McpServer {
   registerLearnerTools(server);
   registerContentTools(server);
   registerWriteTools(server);
+  registerCourseTools(server);
   registerLearnrithmCard(server);
   return server;
 }

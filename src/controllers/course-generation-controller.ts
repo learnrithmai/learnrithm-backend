@@ -8,10 +8,12 @@
  */
 
 import { Request, Response } from "express";
-import jobManager, { Job } from "../services/jobs/jobManager";
-import { runCourseGeneration } from "../services/course/courseGenerationService";
+import jobManager from "../services/jobs/jobManager";
 import logger from "../utils/chalkLogger";
-import { canGenerateCourse, incrementCourseCount } from "@/utils/usageUtils";
+import { canGenerateCourse } from "@/utils/usageUtils";
+import { startCourseGenerationJob } from "@/services/course/courseGenerationJobs";
+
+export { isJobStale } from "@/services/course/courseGenerationJobs";
 
 // ---------------------------------------------------------------------------
 // Helper
@@ -20,14 +22,6 @@ import { canGenerateCourse, incrementCourseCount } from "@/utils/usageUtils";
 function getUserId(req: Request): string {
   const user = req.user as { id?: string } | undefined;
   return user?.id || "anonymous";
-}
-
-/**
- * A job is stalled when it has not reported progress for `timeoutMs`.
- * Exported for tests — this is the BUG-013/004 watchdog decision.
- */
-export function isJobStale(job: Pick<Job, "updatedAt">, nowMs: number, timeoutMs: number): boolean {
-  return nowMs - new Date(job.updatedAt).getTime() > timeoutMs;
 }
 
 // ---------------------------------------------------------------------------
@@ -81,16 +75,10 @@ export const startCourseGeneration = async (
     return;
   }
 
-  // Create job
-  const jobId = jobManager.createJob(userId, "course-generation");
-
-  // NOTE: the free-tier course quota is NO LONGER incremented here. It is
-  // incremented when the job COMPLETES (courseGenerationService), so failed
-  // generations stop burning the free 5-course allowance — one of the ways
-  // BUG-013 stranded free users at "Free tier limit reached".
-
-  // Start generation in background (don't await)
-  runCourseGeneration(jobId, userId, {
+  // Start generation in background (same pipeline + stall watchdog as the
+  // MCP connector's create_course). The free-tier course quota is incremented
+  // when the job COMPLETES, so failed generations don't burn the allowance.
+  const { jobId } = startCourseGenerationJob(userId, {
     course: course || "Document Course",
     subtopic: subtopic || educationLevel,
     educationLevel,
@@ -103,46 +91,7 @@ export const startCourseGeneration = async (
     school,
     curriculum,
     selectedTopics,
-  }).catch((err) => {
-    logger.error(
-      "CourseGeneration",
-      `Unhandled error in job ${jobId}: ${err}`,
-    );
-    jobManager.failJob(jobId, "Internal error during generation");
   });
-
-  // Timeout safety net — STALENESS-based, not absolute. The old check failed
-  // any job still "processing" 5 minutes after start, which killed large-but-
-  // healthy generations that were still making progress (BUG-013/004). Now a
-  // job only fails if it has not reported progress for 5 minutes (a real
-  // hang). Every pipeline stage calls jobManager.updateProgress, which bumps
-  // updatedAt, so healthy runs are never killed; a wedged run still fails
-  // cleanly instead of hanging forever.
-  let watchdog: ReturnType<typeof setInterval> | null = setInterval(() => {
-    const job = jobManager.getJob(jobId);
-    if (!job) {
-      if (watchdog) clearInterval(watchdog);
-      return;
-    }
-    if (job.status !== "processing" && job.status !== "pending") {
-      if (watchdog) clearInterval(watchdog);
-      return;
-    }
-    if (isJobStale(job, Date.now(), jobManager.getTimeoutMs())) {
-      logger.error(
-        "CourseGeneration",
-        `Job ${jobId} stalled: no progress for ${Math.round(jobManager.getTimeoutMs() / 60000)} minutes — failing`,
-      );
-      jobManager.failJob(
-        jobId,
-        "Generation stalled — no progress for 5 minutes. Please try again.",
-      );
-      if (watchdog) clearInterval(watchdog);
-    }
-  }, 30_000);
-
-  // Never keep the process alive just for the watchdog
-  watchdog.unref?.();
 
   // Return jobId immediately
   res.status(202).json({

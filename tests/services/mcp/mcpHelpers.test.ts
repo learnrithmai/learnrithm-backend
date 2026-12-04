@@ -65,12 +65,13 @@ describe("scopes and resource", () => {
       "progress:write",
       "quizzes:write",
       "courses:write",
+      "courses:create",
     ]);
   });
 
   it("drops known scopes that aren't served yet, rejects unknown ones", () => {
-    expect(resolveRequestedScopes(["profile:read", "courses:create", "profile:read"])).toEqual(["profile:read"]);
-    expect(() => resolveRequestedScopes(["courses:create"])).toThrow(/available/);
+    expect(resolveRequestedScopes(["profile:read", "content:write", "profile:read"])).toEqual(["profile:read"]);
+    expect(() => resolveRequestedScopes(["content:write"])).toThrow(/available/);
     expect(() => resolveRequestedScopes(["openid"])).toThrow(/Unknown scope/);
   });
 

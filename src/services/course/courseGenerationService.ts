@@ -19,7 +19,7 @@ import { incrementCourseCount } from "../../utils/usageUtils";
 // Types
 // ---------------------------------------------------------------------------
 
-interface CourseGenerationInput {
+export interface CourseGenerationInput {
   course: string;
   subtopic: string;
   educationLevel: string;
@@ -34,7 +34,7 @@ interface CourseGenerationInput {
   selectedTopics?: Array<{ id: string; name: string; subtopics: string[] }>;
 }
 
-interface GeneratedTopic {
+export interface GeneratedTopic {
   title: string;
   subtopics: Array<{
     title: string;
@@ -51,7 +51,7 @@ interface GeneratedTopic {
   learning_objectives?: string[];
 }
 
-interface CourseGenerationResult {
+export interface CourseGenerationResult {
   success: boolean;
   data: Record<string, GeneratedTopic[]>;
   mainTopic: string;
