@@ -24,6 +24,7 @@ import { emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiri
 import { generateCourseSummary } from '@/services/course/adaptive/courseSummaryService';
 import { syncSubtopicCompletion, parseContentSections } from '@/services/course/progressSync';
 import { extractLessonTitles } from '@/controllers/adaptive-course-controller';
+import { findCertificate, getCertificateEligibility } from "@/services/certificate/certificateService";
 import { dispatchViewContentEvent } from "@/services/adTracking";
 import {
   CreateCourseSchema,
@@ -63,11 +64,6 @@ const SubtopicCompleteSchema = z.object({
     .optional()
     .default("")
     .transform((val) => (typeof val === "string" ? val : JSON.stringify(val))),
-});
-
-const CertificateClaimSchema = z.object({
-  courseId: z.string().min(1),
-  subtopicName: z.string().optional(),
 });
 
 // ─── Helpers ──────────────────────────────────────────────
@@ -597,7 +593,13 @@ export const completeSubtopic = async (req: Request, res: Response) => {
   res.json({ success: true, message: "Subtopic completed", completion: outcome.completion });
 };
 
-/** POST /courses/:id/complete — mark course as complete + create certificate */
+/**
+ * POST /courses/:id/complete — mark a course complete.
+ *
+ * The request is not taken on trust: the course is only marked complete when
+ * every lesson has a recorded completion. A certificate is a separate step
+ * (final assessment → services/certificate).
+ */
 export const completeCourse = async (req: Request, res: Response) => {
   const user = req.user as { id: string; email: string; name?: string };
   const { id } = req.params;
@@ -606,61 +608,43 @@ export const completeCourse = async (req: Request, res: Response) => {
   if (!course) return res.status(404).json({ success: false, message: "Course not found" });
   if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
 
-  // Mark course as complete if not already
-  if (!course.completed) {
-    await prisma.course.update({
-      where: { id },
-      data: { completed: true, progress: 100 },
+  const eligibility = await getCertificateEligibility(course, { id: user.id, email: user.email, name: user.name });
+  if (!eligibility.lessonsDone) {
+    return res.status(409).json({
+      success: false,
+      code: "LESSONS_INCOMPLETE",
+      message: "Finish every lesson to complete this course.",
+      lessonsCompleted: eligibility.lessonsCompleted,
+      lessonsTotal: eligibility.lessonsTotal,
     });
   }
 
-  // Ensure certificate and assignment are generated
-  const certificate = await ensureCourseCompletionEvents(id, user, course);
+  if (!course.completed) {
+    await prisma.course.update({ where: { id }, data: { completed: true, progress: 100 } });
+  }
+  await ensureCourseCompletionEvents(id, user, course);
 
+  const certificate = await findCertificate(id, user.id);
   res.json({
     success: true,
     message: "Course completed successfully",
-    certificateId: certificate.id,
-    verifyUrl: `/certificates/verify?id=${certificate.certificateUUID || certificate.id}`,
+    certificateId: certificate?.certificateUUID ?? null,
+    verifyUrl: certificate ? `/certificates/verify?id=${encodeURIComponent(certificate.certificateUUID)}` : null,
+    // What is left before a certificate can be issued (usually the assessment).
+    certificateEligibility: eligibility,
   });
 };
 
 /**
- * Ensures that a certificate and an assignment exist for a completed course.
- * This is called from both completeCourse and completeSubtopic.
+ * Side effects of a course reaching 100%: the personalised course report and
+ * the COURSE_COMPLETED learning event. It does NOT issue a certificate — that
+ * needs a passed final assessment (services/certificate).
  */
 const ensureCourseCompletionEvents = async (
   id: string,
   user: { id: string; email: string; name?: string },
   course: any
 ) => {
-  // 1. Ensure certificate exists
-  let certificate = await prisma.certificate.findFirst({
-    where: { courseId: id, userId: user.id },
-  });
-
-  if (!certificate) {
-    const certificateUUID = `LR-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-    const courseName = course.originalCourseName || course.mainTopic || course.title;
-    const userName = user.name || user.email.split("@")[0];
-
-    certificate = await prisma.certificate.create({
-      data: {
-        certificateUUID,
-        userId: user.id,
-        userName,
-        userEmail: user.email,
-        courseId: id,
-        courseName,
-        courseSubject: course.mainTopic || "N/A",
-        subtopicName: course.mainTopic || "N/A",
-        issueDate: new Date(),
-        emailSent: false,
-      },
-    });
-    logger.info(`Certificate created for completed course ${id}`);
-  }
-
   // 2. We no longer trigger a "whole course" assignment here
   // because assignments are now generated per-subtopic.
 
@@ -691,8 +675,6 @@ const ensureCourseCompletionEvents = async (
     entityType: "course",
     metadata: { title: course.title, mainTopic: course.mainTopic },
   }).catch((error) => logger.warn('[Course] COURSE_COMPLETED event failed:', error));
-
-  return certificate;
 };
 
 /**
@@ -813,25 +795,6 @@ export const fixCompletionStatus = async (req: Request, res: Response) => {
   for (const course of coursesToFix) {
     await prisma.course.update({ where: { id: course.id }, data: { completed: true } });
 
-    // Create certificate if missing
-    const existingCert = await prisma.certificate.findFirst({
-      where: { courseId: course.id, userId: user.id },
-    });
-    if (!existingCert) {
-      await prisma.certificate.create({
-        data: {
-          certificateUUID: `LR-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
-          userId: user.id,
-          userName: user.email.split("@")[0],
-          userEmail: user.email,
-          courseId: course.id,
-          courseName: course.mainTopic || course.title,
-          courseSubject: course.mainTopic || "N/A",
-          issueDate: new Date(),
-          emailSent: false,
-        },
-      });
-    }
     fixedCourses.push(course);
   }
 
@@ -1011,135 +974,6 @@ export const getCourseStats = async (req: Request, res: Response) => {
       correctAnswers,
       averageScore,
     },
-  });
-};
-
-/** POST /certificates/claim — claim (generate + email) a course certificate */
-export const claimCertificate = async (req: Request, res: Response) => {
-  const user = req.user as { id: string; email: string; name?: string };
-  const { courseId, subtopicName } = CertificateClaimSchema.parse(req.body);
-
-  const course = await prisma.course.findUnique({
-    where: { id: courseId },
-    select: { id: true, title: true, mainTopic: true, originalCourseName: true, isPublic: true, publicId: true, userEmail: true },
-  });
-  if (!course) return res.status(404).json({ success: false, message: "Course not found" });
-
-  // Allow if public OR owned by user
-  if ((!course.isPublic || !course.publicId) && course.userEmail !== user.email) {
-    return res.status(403).json({ success: false, message: "Certificate not available for this course" });
-  }
-
-  const dbUser = await prisma.user.findUnique({
-    where: { email: user.email },
-    select: { id: true, email: true, name: true },
-  });
-  if (!dbUser) return res.status(404).json({ success: false, message: "User not found" });
-
-  // Check for existing certificate
-  const existing = await prisma.certificate.findFirst({
-    where: { courseId: course.id, userId: dbUser.id },
-  });
-
-  if (existing) {
-    // Resend email for existing certificate
-    const courseName = course.originalCourseName || course.mainTopic || course.title;
-    void sendEmail({
-      to: dbUser.email,
-      from: "Peter from Learnrithm AI <noreply@learnrithm.com>",
-      subject: `Your certificate for ${courseName}`,
-      html: `<p>Hi ${dbUser.name || dbUser.email.split("@")[0]},</p><p>Your certificate for <strong>${courseName}</strong> is ready. Visit <a href="https://learnrithm.com/certificates/verify?id=${existing.certificateUUID || existing.id}">this link</a> to view and download it.</p>`,
-    }).catch(() => { });
-
-    const verifyId = existing.certificateUUID || existing.id;
-    return res.json({
-      success: true,
-      message: "Certificate resent successfully",
-      verifyUrl: `/certificates/verify?id=${verifyId}`,
-      certificateId: existing.id,
-    });
-  }
-
-  // Create new certificate
-  const certificateUUID = `LR-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-  const courseName = course.originalCourseName || course.mainTopic || course.title;
-  const userName = user.name || user.email.split("@")[0];
-
-  const certificate = await prisma.certificate.create({
-    data: {
-      certificateUUID,
-      userId: dbUser.id,
-      userName,
-      userEmail: dbUser.email,
-      courseId: course.id,
-      courseName,
-      courseSubject: course.mainTopic || "N/A",
-      subtopicName: subtopicName || course.mainTopic || "N/A",
-      issueDate: new Date(),
-      emailSent: false,
-    },
-  });
-
-  // Send email (fire-and-forget)
-  sendEmail({
-    to: dbUser.email,
-    from: "Peter from Learnrithm AI <noreply@learnrithm.com>",
-    subject: `Your certificate for ${courseName}`,
-    html: `<p>Hi ${userName},</p><p>Congratulations! Your certificate for <strong>${courseName}</strong> is ready. Visit <a href="https://learnrithm.com/certificates/verify?id=${certificateUUID}">this link</a> to view and download it.</p>`,
-  })
-    .then(() => prisma.certificate.update({ where: { id: certificate.id }, data: { emailSent: true } }).catch(() => { }))
-    .catch(() => { });
-
-  res.json({
-    success: true,
-    message: "Certificate generated and sent",
-    verifyUrl: `/certificates/verify?id=${certificateUUID}`,
-    certificateId: certificate.id,
-  });
-};
-
-/** GET /certificates/verify — public certificate verification */
-export const verifyCertificate = async (req: Request, res: Response) => {
-  const id = req.query.id as string;
-  if (!id) return res.status(400).json({ success: false, message: "Certificate ID is required" });
-
-  const isValidObjectId = /^[0-9a-fA-F]{24}$/.test(id);
-
-  const certificate = isValidObjectId
-    ? await prisma.certificate.findFirst({ where: { OR: [{ id }, { certificateUUID: id }] } })
-    : await prisma.certificate.findFirst({ where: { certificateUUID: id } });
-
-  if (!certificate) return res.status(404).json({ success: false, message: "Certificate not found" });
-
-  // Backfill userName/userEmail if missing
-  let userName = certificate.userName;
-  let userEmail = certificate.userEmail;
-  if (!userName || !userEmail) {
-    const user = await prisma.user.findUnique({
-      where: { id: certificate.userId },
-      select: { name: true, email: true },
-    });
-    if (user) {
-      userName = userName || user.name;
-      userEmail = userEmail || user.email;
-      prisma.certificate.update({
-        where: { id: certificate.id },
-        data: { userName, userEmail },
-      }).catch(() => { });
-    }
-  }
-
-  res.json({
-    success: true,
-    certificate: {
-      id: certificate.certificateUUID || certificate.id,
-      issueDate: certificate.issueDate,
-      courseName: certificate.courseName,
-      courseSubject: certificate.courseSubject,
-      subtopicName: certificate.subtopicName,
-    },
-    user: { name: userName || "Student", email: userEmail || "Not available" },
-    course: { subject: certificate.courseSubject, title: certificate.courseName },
   });
 };
 
