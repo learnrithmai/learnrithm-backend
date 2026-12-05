@@ -7,7 +7,10 @@
  *  GET    /course/public/:publicId         — public course (no auth)
  *  GET    /course/share/:publicId          — shared course with topics (no auth)
  *  POST   /course/fix-completion-status    — fix courses stuck at 100%
- *  POST   /course/certificate/claim        — claim certificate (auth)
+ *  POST   /course/certificate/claim        — issue the certificate once earned (auth)
+ *  GET    /course/:id/certificate/eligibility — what is left to earn it (auth)
+ *  POST   /course/:id/assessment/start     — final assessment questions (auth)
+ *  POST   /course/:id/assessment/submit    — grade the final assessment (auth)
  *  GET    /course/certificate/verify       — verify certificate (no auth)
  *  GET    /course/stats                    — course + quiz stats
  *  GET    /course/bookmarks                — my bookmarked courses (BUG-035)
@@ -47,10 +50,16 @@ import {
   getPublicCourse,
   getSharedCourse,
   getCourseStats,
-  claimCertificate,
-  verifyCertificate,
   submitFeedback,
 } from "@/controllers/course-controller";
+import {
+  claimCertificate,
+  verifyCertificate,
+  getCertificateEligibilityHandler,
+  startAssessmentHandler,
+  submitAssessmentHandler,
+} from "@/controllers/certificate-controller";
+import { certificateVerifyRateLimiter } from "@/middleware/rateLimiter/certificateVerifyRateLimiter";
 import {
   addCourseBookmark,
   removeCourseBookmark,
@@ -71,7 +80,7 @@ const router = Router();
 // ─── Public routes (no auth) ──────────────────────────────────
 router.get("/public/:publicId", asyncWrapper(getPublicCourse));
 router.get("/share/:publicId", asyncWrapper(getSharedCourse));
-router.get("/certificate/verify", asyncWrapper(verifyCertificate));
+router.get("/certificate/verify", certificateVerifyRateLimiter, asyncWrapper(verifyCertificate));
 
 // ─── Protected routes (require auth) ──────────────────────────
 router.get("/", frontendSessionAuth, asyncWrapper(listCourses));
@@ -111,6 +120,10 @@ router.get("/:id/subtopics", frontendSessionAuth, asyncWrapper(getSubtopicComple
 router.get("/:id/subtopic/completions", frontendSessionAuth, asyncWrapper(getSubtopicCompletionList));
 router.post("/:id/subtopic/complete", frontendSessionAuth, asyncWrapper(completeSubtopic));
 router.post("/:id/complete", frontendSessionAuth, asyncWrapper(completeCourse));
+// Certificate: what is left to do, and the AI-written, server-graded final assessment.
+router.get("/:id/certificate/eligibility", frontendSessionAuth, asyncWrapper(getCertificateEligibilityHandler));
+router.post("/:id/assessment/start", frontendSessionAuth, aiRateLimiter, asyncWrapper(startAssessmentHandler));
+router.post("/:id/assessment/submit", frontendSessionAuth, asyncWrapper(submitAssessmentHandler));
 
 // ─── Course topics operations (require auth) ─────────────────
 router.get("/:identifier/topics", frontendSessionAuth, asyncWrapper(getCourseTopics));
