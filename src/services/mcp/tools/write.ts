@@ -296,7 +296,7 @@ export function registerWriteTools(server: McpServer): void {
       title: "Mark a lesson complete",
       description:
         "Mark a Learnrithm lesson as finished after the learner works through it in this chat. Updates course progress " +
-        "(and issues the certificate when the course reaches 100%). Returns the next lesson and whether a quiz is required.",
+        "(a certificate additionally needs the final assessment, taken in the Learnrithm app). Returns the next lesson and whether a quiz is required.",
       inputSchema: {
         topicId: z.string().describe("topicId from get_course_position (nextLesson) or search_learnrithm_content"),
       },
