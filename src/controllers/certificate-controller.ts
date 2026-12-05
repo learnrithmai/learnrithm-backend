@@ -40,6 +40,7 @@ const COURSE_FIELDS = {
   mainTopic: true,
   originalCourseName: true,
   selectedSubtopics: true,
+  content: true,
   userEmail: true,
 } as const;
 

@@ -19,6 +19,7 @@
 import crypto from "crypto";
 import prisma from "@/config/db/prisma";
 import { ENV } from "@/validations/envSchema";
+import { countCompletedLessons, courseLessonRefs } from "@/services/course/progressSync";
 
 export const COURSE_ASSESSMENT_TYPE = "course_assessment";
 /** Percentage needed to pass the final assessment. */
@@ -30,6 +31,8 @@ export interface CertificateCourse {
   mainTopic: string;
   originalCourseName?: string | null;
   selectedSubtopics?: string | null;
+  /** Course content JSON: the real lesson list is read from it. */
+  content?: string | null;
   userEmail: string;
 }
 
@@ -78,8 +81,10 @@ export function certificateIdFor(courseId: string, userId: string): string {
   return `LR-${out.slice(0, 5)}-${out.slice(5, 10)}-${out.slice(10, 15)}-${out.slice(15, 20)}`;
 }
 
-/** The lessons a course consists of (its selected subtopics). */
-export function courseLessons(course: Pick<CertificateCourse, "selectedSubtopics">): string[] {
+/** The lesson titles of a course (from its content; else its selected subtopics). */
+export function courseLessons(course: Pick<CertificateCourse, "selectedSubtopics" | "content">): string[] {
+  const refs = courseLessonRefs(course.content, course.selectedSubtopics);
+  if (refs.length > 0) return refs.map((ref) => ref.title);
   return (course.selectedSubtopics ?? "")
     .split(",")
     .map((s) => s.trim())
@@ -119,12 +124,22 @@ export async function getCertificateEligibility(
     }),
   ]);
 
-  // Distinct lessons only: a lesson recorded twice does not count twice. The
-  // count is compared with the course's lesson count, the same rule the
-  // stored course progress uses (lesson titles and subtopic names can differ).
-  const done = new Set(completions.map((c) => c.subtopic.trim().toLowerCase()));
-  const lessonsTotal = lessons.length;
-  const lessonsCompleted = lessonsTotal ? Math.min(done.size, lessonsTotal) : done.size;
+  // The course's real lessons come from its content. A completion row marks
+  // a lesson done by its title or the web viewer's older synthetic id, so a
+  // lesson recorded twice (or under both forms) still counts once.
+  const refs = courseLessonRefs(course.content, course.selectedSubtopics);
+  const completedKeys = completions.map((c) => c.subtopic);
+  let lessonsTotal: number;
+  let lessonsCompleted: number;
+  if (refs.length > 0) {
+    lessonsTotal = refs.length;
+    lessonsCompleted = countCompletedLessons(refs, completedKeys);
+  } else {
+    // Unreadable content: fall back to the selected-subtopic count.
+    lessonsTotal = lessons.length;
+    const distinct = new Set(completedKeys.map((k) => k.trim().toLowerCase())).size;
+    lessonsCompleted = lessonsTotal ? Math.min(distinct, lessonsTotal) : distinct;
+  }
   // A course with no lesson list cannot prove lesson completion; the
   // assessment alone decides there.
   const lessonsDone = lessonsTotal === 0 ? true : lessonsCompleted >= lessonsTotal;
