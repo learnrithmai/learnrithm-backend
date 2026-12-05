@@ -229,6 +229,67 @@ describe('a certificate has to be earned', () => {
   });
 });
 
+describe('lessons are counted from the course, not from its topic list', () => {
+  /** A web-created course: 2 topics kept out of 3, three lessons each. */
+  async function seedWebCourse(owner: TestUser) {
+    const modules = [
+      { title: 'Cells', subtopics: [{ title: 'Membranes' }, { title: 'Organelles' }, { title: 'Division' }] },
+      { title: 'Genetics', subtopics: [{ title: 'DNA' }, { title: 'Inheritance' }, { title: 'Mutation' }] },
+    ];
+    return prisma.course.create({
+      data: {
+        title: 'Biology Course', mainTopic: 'biology', subtopic: 'Cells, Genetics', content: JSON.stringify(modules),
+        contentType: 'text', difficulty: 'medium', completed: false, isFinalTopic: false, progress: 0,
+        // The web app stores the picked TOPIC ids here; topic 1 was deselected.
+        selectedSubtopics: 'biology-0,biology-2', userEmail: owner.email, userId: owner.id,
+        createdAt: new Date(), updatedAt: new Date(),
+      } as any,
+    });
+  }
+
+  it('a 6-lesson course is not complete after 2 lessons', async () => {
+    const u = await seedUser();
+    const course = await seedWebCourse(u);
+    await api.completeLesson(u, course.id, 'Membranes');
+    await api.completeLesson(u, course.id, 'Organelles');
+
+    const row = await prisma.course.findUnique({ where: { id: course.id } });
+    expect(Number(row?.progress)).toBe(33);
+    expect(row?.completed).toBe(false);
+    const e = await api.eligibility(u, course.id);
+    expect(e.body.eligibility).toMatchObject({ lessonsCompleted: 2, lessonsTotal: 6, lessonsDone: false });
+    expect((await api.start(u, course.id)).status).toBe(409);
+    expect((await api.completeCourse(u, course.id)).status).toBe(409);
+  });
+
+  it('counts the older id form, and a lesson stored under both forms once', async () => {
+    const u = await seedUser();
+    const course = await seedWebCourse(u);
+    // Older web clients stored the viewer's id; note topic id biology-2 is module 1.
+    for (const key of ['biology-0-sub-0', 'Membranes', 'biology-0-sub-1', 'biology-0-sub-2', 'biology-2-sub-0', 'biology-2-sub-1']) {
+      await api.completeLesson(u, course.id, key);
+    }
+    let e = await api.eligibility(u, course.id);
+    expect(e.body.eligibility).toMatchObject({ lessonsCompleted: 5, lessonsTotal: 6, lessonsDone: false });
+    // Unrelated rows do not pad the count.
+    await api.completeLesson(u, course.id, 'Something that is not a lesson');
+    await api.completeLesson(u, course.id, 'biology-1-sub-0');
+    e = await api.eligibility(u, course.id);
+    expect(e.body.eligibility.lessonsCompleted).toBe(5);
+    expect((await prisma.course.findUnique({ where: { id: course.id } }))?.completed).toBe(false);
+
+    await api.completeLesson(u, course.id, 'Mutation');
+    e = await api.eligibility(u, course.id);
+    expect(e.body.eligibility).toMatchObject({ lessonsCompleted: 6, lessonsDone: true });
+    const row = await prisma.course.findUnique({ where: { id: course.id } });
+    expect(Number(row?.progress)).toBe(100);
+    expect(row?.completed).toBe(true);
+    // The assessment is written from the real lesson titles.
+    await startOk(u, course.id);
+    expect(ai.generateQuiz.mock.calls[0][0].topic).toContain('Inheritance');
+  });
+});
+
 describe('the final assessment', () => {
   it('sends questions without the answer key', async () => {
     const u = await seedUser();

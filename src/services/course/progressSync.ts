@@ -24,9 +24,9 @@ import logger from '@/utils/chalkLogger';
  *   (c) Topic.lessonCompleted refreshed from the current content flags — also
  *       un-freezes existing courses whose Topic rows were seeded at creation
  *       time (topicCreationService seeds lessonCompleted = done-at-creation)
- *   (d) course.progress recomputed the same way completeSubtopic always did
- *       (completed SubtopicCompletions ÷ selectedSubtopics), so the stored field
- *       keeps its historical meaning while the dashboard reads (a)
+ *   (d) course.progress recomputed as completed lessons ÷ the course's lessons
+ *       (see courseLessonRefs: selectedSubtopics lists topics, not lessons, so
+ *       counting against it marked courses complete far too early)
  */
 
 /** Normalize a lesson/subtopic title for cross-app matching. */
@@ -66,6 +66,52 @@ export function parseContentSections(content: string | null | undefined): any[] 
   } catch {
     return [];
   }
+}
+
+/** One lesson of a course and every stored completion key that marks it done. */
+export interface LessonRef {
+  title: string;
+  keys: string[];
+}
+
+/**
+ * The lessons a course really consists of, read from its content.
+ *
+ * `selectedSubtopics` on a web-created course lists its TOPICS (modules), not
+ * its lessons, so it cannot be used to count lessons: a 3-topic, 12-lesson
+ * course used to read as 100% after 3 lessons. A completion row marks a lesson
+ * done when it stores the lesson's title (mobile app, current web app) or the
+ * web viewer's older synthetic id `{topicId}-sub-{n}`.
+ *
+ * Returns [] when the content cannot be read; callers then fall back to the
+ * selectedSubtopics count.
+ */
+export function courseLessonRefs(
+  content: string | null | undefined,
+  selectedSubtopics: string | null | undefined,
+): LessonRef[] {
+  const sections = parseContentSections(content);
+  const topicIds = (selectedSubtopics ?? '')
+    .split(',')
+    .map((id) => id.trim().replace(/[\r\n]+/g, ''))
+    .filter(Boolean);
+  const refs: LessonRef[] = [];
+  sections.forEach((section, moduleIndex) => {
+    (section?.subtopics || []).forEach((lesson: any, lessonIndex: number) => {
+      const title = typeof lesson?.title === 'string' ? lesson.title.trim() : '';
+      const keys: string[] = [];
+      if (title) keys.push(normalizeTitle(title));
+      if (topicIds[moduleIndex]) keys.push(normalizeTitle(`${topicIds[moduleIndex]}-sub-${lessonIndex}`));
+      if (keys.length) refs.push({ title: title || `Lesson ${refs.length + 1}`, keys });
+    });
+  });
+  return refs;
+}
+
+/** How many of the course's lessons the given completion rows cover. */
+export function countCompletedLessons(refs: LessonRef[], completedSubtopics: string[]): number {
+  const done = new Set(completedSubtopics.map(normalizeTitle));
+  return refs.filter((ref) => ref.keys.some((key) => done.has(key))).length;
 }
 
 /**
@@ -235,25 +281,35 @@ export async function syncSubtopicCompletion(
         } as any,
       });
 
-  // (d) stored course.progress — identical formula to the original
-  // completeSubtopic: completed rows ÷ selectedSubtopics.
+  // (d) stored course.progress — completed lessons ÷ the course's lessons.
+  // The lesson list comes from the course content; only when that cannot be
+  // read does it fall back to the old count against selectedSubtopics.
   const course = await prisma.course.findUnique({
     where: { id: courseId },
-    select: { selectedSubtopics: true },
+    select: { selectedSubtopics: true, content: true },
   });
-  const selectedSubtopics = course?.selectedSubtopics
-    ? course.selectedSubtopics.split(',').filter(Boolean)
-    : [];
+  const completedRows = await prisma.subtopicCompletion.findMany({
+    where: { courseId, userEmail, completed: true },
+    select: { subtopic: true },
+  });
+  const refs = courseLessonRefs(course?.content, course?.selectedSubtopics);
 
-  if (selectedSubtopics.length === 0) {
+  let total: number;
+  let completedCount: number;
+  if (refs.length > 0) {
+    total = refs.length;
+    completedCount = countCompletedLessons(refs, completedRows.map((r) => r.subtopic));
+  } else {
+    total = course?.selectedSubtopics ? course.selectedSubtopics.split(',').filter(Boolean).length : 0;
+    completedCount = completedRows.length;
+  }
+
+  if (total === 0) {
     return { completion, alreadyCompleted: false, progressUpdated: false, newProgress: 0, isComplete: false };
   }
 
-  const completedCount = await prisma.subtopicCompletion.count({
-    where: { courseId, userEmail, completed: true },
-  });
-  const newProgress = Math.min(Math.round((completedCount / selectedSubtopics.length) * 100), 100);
-  const isComplete = newProgress >= 100;
+  const newProgress = Math.min(Math.round((completedCount / total) * 100), 100);
+  const isComplete = completedCount >= total;
 
   await prisma.course.update({
     where: { id: courseId },
