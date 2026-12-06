@@ -242,6 +242,33 @@ ${delimiter}
 `;
 }
 
+/** What kind of question each parallel quiz batch writes, in rotation. */
+const QUIZ_BATCH_ANGLES = [
+  "key terms and definitions",
+  "how a process or mechanism works, step by step",
+  "applying the idea to a new example or situation",
+  "causes and effects",
+  "comparing or telling apart two related ideas",
+  "a common misconception and why it is wrong",
+];
+
+/**
+ * The line that tells one batch which part of the quiz it is writing. Batches
+ * run in parallel and cannot see each other, so without this they repeat the
+ * same questions. Empty for a single-batch quiz.
+ */
+export function quizBatchFocus(batchIndex: number, numberOfBatches: number, subtopics?: string[]): string {
+  if (numberOfBatches <= 1) return "";
+  const lessons = (subtopics || []).filter((s) => typeof s === "string" && s.trim());
+  // Each lesson gets its own kind of question, and a later pass over the same
+  // lesson moves on to the next kind, so a lesson is not asked the same way twice.
+  const lessonIndex = lessons.length ? batchIndex % lessons.length : batchIndex;
+  const pass = lessons.length ? Math.floor(batchIndex / lessons.length) : 0;
+  const angle = QUIZ_BATCH_ANGLES[(lessonIndex + pass) % QUIZ_BATCH_ANGLES.length];
+  const about = lessons.length ? ` Write only about: ${lessons[batchIndex % lessons.length].trim()}.` : "";
+  return `- This is part ${batchIndex + 1} of ${numberOfBatches} of one quiz; the other parts are written separately.${about} In this part, test ${angle}, so the parts do not repeat each other.`;
+}
+
 class OpenAIService {
   private _openai: OpenAI | null = null;
   private model: string;
@@ -682,6 +709,11 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
       const batchEndQuestion = Math.min(batchStartQuestion + questionsPerBatch - 1, numberOfQuestions);
       const batchQuestionCount = batchEndQuestion - batchStartQuestion + 1;
 
+      // Every batch used to get the same prompt, so parallel batches wrote the
+      // same obvious questions. Each part is now given its own lesson (when
+      // lessons are known) and its own kind of question.
+      const partLine = quizBatchFocus(batchIndex, numberOfBatches, subtopics);
+
       const userPrompt = `Generate ${batchQuestionCount} multiple-choice questions about "${topic}".
 ${documentBlock}
 Parameters:
@@ -689,6 +721,11 @@ Parameters:
 - Education Level: ${educationLevel || "intermediate"}
 - Language: ${language || "english"}
 ${subtopics?.length ? `- Focus: ${subtopics.join(", ")}` : ""}
+${partLine}
+Rules:
+- Each question tests a different fact or idea.
+- Exactly one option is correct. The other three are plausible but clearly wrong to someone who knows the material; none is partly correct.
+- Do not use "all of the above" or "none of the above".
 
 Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"correctAnswer":"A","explanation":"brief"}]}`;
 
