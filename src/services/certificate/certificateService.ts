@@ -104,8 +104,24 @@ export function printableName(name: string | null | undefined, email: string): s
   return clean;
 }
 
+const SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "in", "of", "on", "or", "the", "to", "vs", "with"]);
+
+/**
+ * A course name as it should be printed. Learners often type the topic in
+ * lower case ("photosynthesis"); a name with no capital letter at all is
+ * given title case. Anything the learner capitalised themselves is kept.
+ */
+export function presentCourseName(name: string): string {
+  const clean = (name || "").replace(/\s+/g, " ").trim();
+  if (!clean || clean !== clean.toLowerCase()) return clean;
+  return clean
+    .split(" ")
+    .map((word, i) => (i > 0 && SMALL_WORDS.has(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join(" ");
+}
+
 export function certificateCourseName(course: CertificateCourse): string {
-  return (course.originalCourseName || course.mainTopic || course.title || "Course").trim();
+  return presentCourseName(course.originalCourseName || course.mainTopic || course.title || "Course");
 }
 
 export async function getCertificateEligibility(
@@ -259,7 +275,7 @@ export async function publicCertificateView(certificate: {
   return {
     id: certificate.certificateUUID || certificate.id,
     learnerName,
-    courseName: certificate.courseName,
+    courseName: presentCourseName(certificate.courseName),
     courseSubject: certificate.courseSubject,
     issueDate: certificate.issueDate,
     grade,

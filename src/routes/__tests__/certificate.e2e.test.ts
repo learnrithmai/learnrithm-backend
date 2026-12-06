@@ -36,7 +36,8 @@ let app: Express;
 const paper = (count = 12, tag = 'Q') =>
   JSON.stringify({
     questions: Array.from({ length: count }, (_, i) => ({
-      question: `${tag} question number ${i + 1} about the course?`,
+      // Distinct wording per question: papers drop questions that repeat each other.
+      question: `${tag}${i + 1} asks about item${i + 1}, thing${i + 1} and entry${i + 1}?`,
       options: [`Wrong ${i}a`, `Right ${i}`, `Wrong ${i}b`, `Wrong ${i}c`],
       correctAnswer: `Right ${i}`,
       explanation: `Because ${i}.`,
@@ -373,6 +374,39 @@ describe('the final assessment', () => {
     ]);
     expect(cleaned).toHaveLength(1);
     expect(cleaned[0].answer).toBe(1);
+  });
+
+  it('drops questions that repeat an earlier one in other words', async () => {
+    const spec = '../../services/certificate/assessmentService';
+    const { dropNearDuplicates } = (await import(/* @vite-ignore */ spec)) as typeof import('@/services/certificate/assessmentService');
+    const q = (question: string, right: string) => ({ question, options: [right, 'Wrong one', 'Wrong two', 'Wrong three'], answer: 0, explanation: '' });
+    // Taken from a real generated paper: three versions of one question.
+    const kept = dropNearDuplicates([
+      q('Why do plants appear green to the human eye?', 'They reflect green light and absorb other colors.'),
+      q('Why are plants typically green?', 'Because they absorb red and blue light while reflecting green light.'),
+      q('Chlorophyll is the primary pigment responsible for the green color in plants. Why does it appear green to our eyes rather than absorbing green light?', 'Chlorophyll reflects green light wavelengths while absorbing red and blue light for photosynthesis.'),
+      q('What is the primary function of Photosystem II?', 'To capture light energy and split water molecules to release oxygen and electrons.'),
+      q('Where does the light-dependent reaction take place?', 'In the thylakoid membranes, converting light energy into ATP and NADPH.'),
+      q('Which organelle carries out cellular respiration?', 'The mitochondrion.'),
+    ]);
+    expect(kept.map((k) => k.question)).toEqual([
+      'Why do plants appear green to the human eye?',
+      'What is the primary function of Photosystem II?',
+      'Where does the light-dependent reaction take place?',
+      'Which organelle carries out cellular respiration?',
+    ]);
+  });
+
+  it('prints an all-lowercase course name in title case and leaves others alone', async () => {
+    const spec = '../../services/certificate/certificateService';
+    const { presentCourseName } = (await import(/* @vite-ignore */ spec)) as typeof import('@/services/certificate/certificateService');
+    expect(presentCourseName('photosynthesis')).toBe('Photosynthesis');
+    expect(presentCourseName('  introduction to   organic chemistry ')).toBe('Introduction to Organic Chemistry');
+    expect(presentCourseName('the art of war')).toBe('The Art of War');
+    expect(presentCourseName('iOS development with SwiftUI')).toBe('iOS development with SwiftUI');
+    expect(presentCourseName('DNA Replication')).toBe('DNA Replication');
+    expect(presentCourseName('çağdaş türk edebiyatı')).toBe('Çağdaş Türk Edebiyatı');
+    expect(presentCourseName('')).toBe('');
   });
 
   it('rejects forged, foreign, incomplete and reused attempts', async () => {
