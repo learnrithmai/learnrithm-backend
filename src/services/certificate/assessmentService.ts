@@ -149,6 +149,27 @@ export function cleanGeneratedQuestions(raw: unknown): SealedQuestion[] {
   return out;
 }
 
+const STOP_WORDS = new Set("a an and are as at be by do does for from in is it its of on or that the this to what when where which why with most mainly primarily primary typically usually".split(" "));
+const contentWords = (text: string) =>
+  new Set(text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(" ").filter((w) => w.length > 2 && !STOP_WORDS.has(w)).map((w) => w.replace(/(ing|es|s)$/, "")));
+
+/** How alike two questions are, 0–1, judged on the question plus its right answer. */
+function likeness(a: SealedQuestion, b: SealedQuestion): number {
+  const wa = contentWords(`${a.question} ${a.options[a.answer]}`);
+  const wb = contentWords(`${b.question} ${b.options[b.answer]}`);
+  if (!wa.size || !wb.size) return 0;
+  let shared = 0;
+  for (const w of wa) if (wb.has(w)) shared++;
+  return shared / Math.min(wa.size, wb.size);
+}
+
+/** Drop questions that ask the same thing as an earlier one in different words. */
+export function dropNearDuplicates(questions: SealedQuestion[], threshold = 0.55): SealedQuestion[] {
+  const kept: SealedQuestion[] = [];
+  for (const q of questions) if (!kept.some((k) => likeness(k, q) >= threshold)) kept.push(q);
+  return kept;
+}
+
 /** Shuffle options so the right answer's position carries no pattern. */
 function shuffled(question: SealedQuestion): SealedQuestion {
   const order = question.options.map((_, i) => i);
@@ -171,12 +192,12 @@ async function writeQuestions(course: CertificateCourse): Promise<SealedQuestion
     : name;
 
   let collected: SealedQuestion[] = [];
-  // Ask for a few spare so malformed ones can be dropped; one retry.
+  // Ask for spare so malformed and repeated ones can be dropped; one retry.
   for (let attempt = 0; attempt < 2 && collected.length < ASSESSMENT_QUESTION_COUNT; attempt++) {
     try {
       const result = await openaiService.generateQuiz({
         topic,
-        numberOfQuestions: ASSESSMENT_QUESTION_COUNT + 2,
+        numberOfQuestions: ASSESSMENT_QUESTION_COUNT + 4,
         difficulty: "medium",
         educationLevel: "intermediate",
         language: "english",
@@ -185,7 +206,7 @@ async function writeQuestions(course: CertificateCourse): Promise<SealedQuestion
       const parsed = JSON.parse(result.content) as { questions?: unknown };
       const merged = [...collected, ...cleanGeneratedQuestions(parsed.questions)];
       const unique = new Map(merged.map((q) => [q.question.toLowerCase(), q]));
-      collected = Array.from(unique.values());
+      collected = dropNearDuplicates(Array.from(unique.values()));
     } catch (error) {
       logger.warn(`[Assessment] question generation failed (try ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`);
     }
