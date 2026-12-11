@@ -230,6 +230,11 @@ describe('runStreakAtRiskSweep', () => {
     (prisma.user.findMany as unknown as Mock)
       .mockResolvedValueOnce([{ id: userId, timezone }])
       .mockResolvedValueOnce([]);
+    // Gate 1.5 — the sweep pushes via the legacy User token; user must be pushable.
+    (prisma.user.findUnique as unknown as Mock).mockResolvedValue({
+      expoPushToken: 'ExponentPushToken[aaa]',
+      notificationsEnabled: true,
+    });
     (prisma.notificationLog.findFirst as unknown as Mock).mockResolvedValue(null);
     (prisma.notificationLog.create as unknown as Mock).mockResolvedValue({});
     sendNotification().mockResolvedValue({ success: true, service: 'expo' });

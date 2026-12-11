@@ -34,6 +34,10 @@ export const FORWARD_ENV: readonly string[] = [
   // Server / CORS
   "ALLOWED_ORIGINS", "CLIENT_URL", "SERVER_URL", "SERVER_API_URL",
   "MCP_ISSUER_URL", "MCP_WEB_APP_URL",
+  // Credit packs (Paystack one-offs; catalog JSON — /credits routes, 2026-12-11).
+  // Without this the container sees an empty catalog and every checkout 400s.
+  "NEXT_PUBLIC_CREDIT_PACKS",
+  "GOOGLE_WEB_REDIRECT_URI",
   // JWT
   "JWT_SECRET", "JWT_ACCESS_EXPIRATION_MINUTES", "JWT_REFRESH_EXPIRATION_DAYS",
   "JWT_RESET_PASSWORD_EXPIRATION_MINUTES", "JWT_VERIFY_EMAIL_EXPIRATION_MINUTES",

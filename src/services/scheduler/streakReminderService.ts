@@ -169,6 +169,15 @@ async function processStreakAtRiskUser(
   // Gate 1: only fire in the user's configured local hour.
   if (localHour(now, timezone) !== targetHour) return false;
 
+  // Gate 1.5: this path pushes via the legacy `User.expoPushToken` (the router
+  // no-ops without it). Skip BEFORE touching progress/log tables — device-less
+  // users used to burn a phantom log row per day here.
+  const pushable = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { expoPushToken: true, notificationsEnabled: true },
+  });
+  if (!pushable?.expoPushToken || pushable.notificationsEnabled === false) return false;
+
   // Gate 2: must have a streak worth protecting.
   const progress = await prisma.userProgress.findUnique({
     where: { userId },
@@ -195,7 +204,7 @@ async function processStreakAtRiskUser(
   const title = `${streak}-day streak`;
   const body = `Your ${streak}-day streak is still alive. One session keeps it going.`;
 
-  await notificationRouter.sendNotification(
+  const result = await notificationRouter.sendNotification(
     NotificationType.STREAK_AT_RISK as unknown as notificationRouter.NotificationType,
     userId,
     title,
@@ -203,8 +212,11 @@ async function processStreakAtRiskUser(
     { type: NotificationType.STREAK_AT_RISK, streak, reason: NotificationReason.STREAK_AT_RISK }
   );
 
-  // Log AFTER the send so a router crash (no route yet) doesn't record a phantom
-  // "sent" — the next tick will retry cleanly.
+  // Log ONLY a real send. The router reports `success`; logging unconditionally
+  // fabricated SENT rows for every user whose push failed — inflating send
+  // analytics and letting the idempotency gate below swallow genuine retries.
+  if (!result.success) return false;
+
   await prisma.notificationLog.create({
     data: {
       userId,

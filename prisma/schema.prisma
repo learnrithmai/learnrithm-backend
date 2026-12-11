@@ -2526,6 +2526,24 @@ model CreditLedger {
   @@index([userId, createdAt])
 }
 
+/// Paystack ONE-OFF credit-pack purchases (web → backend reroute, 2026-12-11).
+/// The collection already exists (created by the web app's flow); this declares
+/// it for backend ownership now that the web Prisma/Accelerate path is retired.
+/// Mirrors web-app/prisma/schema.prisma exactly — keep the pair in sync.
+model CreditPackPurchase {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String
+  reference    String    @unique
+  credits      Int
+  amountKobo   Int
+  status       String    @default("pending")
+  grantedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, status])
+}
+
 /// Jerry's Path agent — per-student agent bookkeeping (one Path per student).
 model AgentPathCourse {
   id         String    @id @default(auto()) @map("_id") @db.ObjectId

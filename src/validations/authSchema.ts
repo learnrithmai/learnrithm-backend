@@ -209,6 +209,17 @@ export const googleServerAuthCodeSchema = {
 
 export type GoogleServerAuthCodeBody = z.infer<typeof googleServerAuthCodeSchema.body>;
 
+export const googleWebAuthCodeSchema = {
+  body: z.object({
+    code: z.string().min(1, { message: "Google authorization code is required" }),
+    // Exact redirect_uri the web app used in its authorize request — Google
+    // rejects exchanges that name a different one. Whitelisted in the controller.
+    redirectUri: z.string().url({ message: "redirectUri must be a valid URL" }),
+  }),
+};
+
+export type GoogleWebAuthCodeBody = z.infer<typeof googleWebAuthCodeSchema.body>;
+
 export const linkGoogleAccountSchema = {
   body: z.object({
     idToken: z.string().min(1, { message: "Google ID token is required" }),

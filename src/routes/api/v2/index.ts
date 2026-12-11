@@ -19,6 +19,7 @@ import analyticsRouter from "./analytics";
 import adminRouter from "./admin";
 import communityAdminRouter from "./admin/community";
 import paymentRouter from "./payment";
+import creditsRouter from "./credits";
 import streakRouter from "./streak";
 import emailWebhookRouter from "./emailWebhook";
 import emailUnsubscribeRouter from "./emailUnsubscribe";
@@ -61,6 +62,7 @@ router.use("/auth", authRouter);
 router.use("/oauth", oauthRouter);
 router.use("/mcp", mcpApiRouter); // MCP connector: consent + Connected AI (session auth per route)
 router.use("/payment", paymentRouter); // ðŸš€ SMOOTH Polar payment webhooks
+router.use("/credits", frontendSessionAuth, creditsRouter); // credit packs (Paystack one-offs) — web proxies here (Accelerate retirement)
 router.use("/exams", examsRouter); // exam bank catalog (public — powers pre-signup exam picker)
 router.use("/webhooks", emailWebhookRouter); // email-provider webhooks (auth via producer-signature HMAC)
 router.use("/email", emailUnsubscribeRouter); // one-click unsubscribe (auth via HMAC token in URL — PUBLIC by design)

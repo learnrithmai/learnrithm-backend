@@ -7,6 +7,7 @@ import {
   UpdateUserPassword,
   DeleteUserInfo,
   UpdateUserLanguage,
+  GetUserLanguage,
   uploadProfileImage,
   exportUserData,
 } from "@controllers/user-controller";
@@ -84,6 +85,10 @@ router.post("/update-info", frontendSessionAuth, validate(updateInfoSchema), upd
 // anyone's language. Clients still SEND {id, language} (expo sync) — the id
 // is now ignored in favor of the authenticated user.
 router.post("/update-language", frontendSessionAuth, validate(updateLanguageSchema), UpdateUserLanguage);
+
+// Read the authenticated user's language preference (web Settings read-back —
+// the web prisma path died with Accelerate; pair of /update-language).
+router.get("/language", frontendSessionAuth, GetUserLanguage);
 
 // Delete date user infos (with confirmation to prevent accidental deletion)
 router.post("/delete-user/:email", frontendSessionAuth, deleteAccountRateLimiter, validate(deleteUserSchema), DeleteUserInfo);

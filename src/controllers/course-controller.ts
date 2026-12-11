@@ -805,12 +805,20 @@ export const fixCompletionStatus = async (req: Request, res: Response) => {
 export const getPublicCourse = async (req: Request, res: Response) => {
   const { publicId } = req.params;
 
+  // `?share=1` (web share page): publicId alone is the capability — the web
+  // share page never required isPublic, so shared links to unlisted courses
+  // must keep working. Default behavior (public catalog) still gates on
+  // isPublic. updatedAt/viewCount/userEmail feed the web share page + SEO
+  // metadata (Accelerate-reroute fields).
+  const shareMode = req.query.share === '1';
+
   const course = await prisma.course.findFirst({
-    where: { publicId, isPublic: true },
+    where: shareMode ? { publicId } : { publicId, isPublic: true },
     select: {
       id: true, title: true, description: true, mainTopic: true, subtopic: true,
       content: true, contentType: true, difficulty: true, selectedSubtopics: true,
       progress: true, completed: true, publicId: true, createdAt: true,
+      updatedAt: true, viewCount: true, userEmail: true,
       userId: true, courseIdentifier: true, originalCourseName: true, videoId: true,
     },
   });

@@ -17,7 +17,7 @@ import {
   validateReferralPost,
   checkAuthMethod,
 } from "@/controllers/auth-support-controller";
-import { googleNativeAuth, linkGoogleAccount, unlinkGoogleAccount, googleServerAuthCodeAuth } from "@controllers/googleAuthController";
+import { googleNativeAuth, linkGoogleAccount, unlinkGoogleAccount, googleServerAuthCodeAuth, googleWebAuthCodeAuth } from "@controllers/googleAuthController";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import {
   registerUserSchema,
@@ -27,6 +27,7 @@ import {
   verifyEmailSchema,
   googleNativeAuthSchema,
   googleServerAuthCodeSchema,
+  googleWebAuthCodeSchema,
   linkGoogleAccountSchema,
   unlinkGoogleAccountSchema,
 } from "@/validations/authSchema";
@@ -125,6 +126,38 @@ router.post("/google-native", validate(googleNativeAuthSchema), asyncWrapper(goo
  *         description: Account linking required
  */
 router.post("/google-server-code", validate(googleServerAuthCodeSchema), asyncWrapper(googleServerAuthCodeAuth));
+
+/**
+ * @swagger
+ * /auth/google-web-code:
+ *   post:
+ *     summary: Sign in with Google using the web OAuth authorization code
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - code
+ *               - redirectUri
+ *             properties:
+ *               code:
+ *                 type: string
+ *                 description: Authorization code from the web OAuth callback
+ *               redirectUri:
+ *                 type: string
+ *                 description: Exact redirect_uri used in the authorize request (whitelisted)
+ *     responses:
+ *       200:
+ *         description: User signed in / created; returns userData + isNewUser
+ *       400:
+ *         description: Bad code / disallowed redirectUri / unverified email
+ *       403:
+ *         description: Account disabled
+ */
+router.post("/google-web-code", validate(googleWebAuthCodeSchema), asyncWrapper(googleWebAuthCodeAuth));
 
 /**
  * @swagger

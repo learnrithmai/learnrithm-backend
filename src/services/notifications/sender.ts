@@ -79,7 +79,20 @@ export async function sendCandidate(
     // (a) Deterministic idem key — survives scheduler replays / double-ticks.
     const idempotencyKey = computeIdempotencyKey(candidate, ctx);
 
-    // (b) Persist the log up-front as `queued` so a crash mid-send still leaves
+    // (b) Resolve devices BEFORE persisting anything. Device-less users used to
+    // burn a queued+failed `no_device` log row per candidate per day. The engine
+    // pre-gates on hasValidDevice, so this only fires for stray direct callers —
+    // skip silently instead of manufacturing a failure row.
+    const devices = await deviceService.getActiveDevices(ctx.userId);
+    const tokens = (devices ?? [])
+      .map((d) => (typeof d === 'string' ? d : d.pushToken))
+      .filter((t): t is string => Boolean(t));
+
+    if (tokens.length === 0) {
+      return { sent: false, logId: '' };
+    }
+
+    // (c) Persist the log up-front as `queued` so a crash mid-send still leaves
     // a traceable row. The persisted `data` mirrors the Expo payload MINUS the
     // `notificationId` (the row's own `id` plays that role server-side); the
     // client-bound payload gets `notificationId` added at send time.
@@ -99,36 +112,6 @@ export async function sendCandidate(
       }
     });
     logId = log.id;
-
-    // (c) Active devices. No devices → fail fast with a descriptive code.
-    const devices = await deviceService.getActiveDevices(ctx.userId);
-    if (!devices || devices.length === 0) {
-      await prisma.notificationLog.update({
-        where: { id: logId },
-        data: {
-          status: NotificationStatus.FAILED,
-          errorMessage: 'no_device',
-          updatedAt: new Date()
-        }
-      });
-      return { sent: false, logId };
-    }
-
-    const tokens = devices
-      .map((d) => (typeof d === 'string' ? d : d.pushToken))
-      .filter((t): t is string => Boolean(t));
-
-    if (tokens.length === 0) {
-      await prisma.notificationLog.update({
-        where: { id: logId },
-        data: {
-          status: NotificationStatus.FAILED,
-          errorMessage: 'no_device',
-          updatedAt: new Date()
-        }
-      });
-      return { sent: false, logId };
-    }
 
     // (d) Push. Data payload carries everything the client needs to route the
     // tap without an extra network round-trip. `sendToDevices` returns
@@ -177,21 +160,25 @@ export async function sendCandidate(
       });
     }
 
-    // (g) Activity event — fire-and-forget. Never gates the return.
-    recordEvent({
-      userId: ctx.userId,
-      eventType: ActivityEventType.NOTIFICATION_SENT,
-      entityId: candidate.entityId,
-      entityType: candidate.entityType,
-      metadata: {
-        notificationId: logId,
-        type: candidate.type,
-        reason: candidate.reason,
-        sent
-      }
-    }).catch((err: unknown) =>
-      console.warn('[sender] recordEvent(NOTIFICATION_SENT) failed', err)
-    );
+    // (g) Activity event — fire-and-forget. Never gates the return. Only
+    // recorded on a real send: an event per failed attempt doubled the write
+    // volume on the activity feed for zero analytical value.
+    if (sent) {
+      recordEvent({
+        userId: ctx.userId,
+        eventType: ActivityEventType.NOTIFICATION_SENT,
+        entityId: candidate.entityId,
+        entityType: candidate.entityType,
+        metadata: {
+          notificationId: logId,
+          type: candidate.type,
+          reason: candidate.reason,
+          sent
+        }
+      }).catch((err: unknown) =>
+        console.warn('[sender] recordEvent(NOTIFICATION_SENT) failed', err)
+      );
+    }
 
     // (h)
     return { sent, logId };

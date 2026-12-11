@@ -76,6 +76,66 @@ class PaystackService {
     return response.json();
   }
 
+  // ── One-off transaction helpers (credit packs) ────────────────────
+
+  /**
+   * Initialize a Paystack transaction (one-off charge — no `plan`).
+   * Mirrors the web app's paystackService.initializeTransaction; used by the
+   * credit-pack checkout route that moved here when the web Prisma/Accelerate
+   * path was retired.
+   */
+  async initializeTransaction(params: {
+    email: string;
+    amount: number; // kobo
+    reference: string;
+    callback_url: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<{ status: boolean; message?: string; data?: { authorization_url: string; reference: string } }> {
+    const response = await fetch(`${this.baseUrl}/transaction/initialize`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.secretKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(params),
+    });
+    const json = (await response.json().catch(() => null)) as {
+      status?: boolean;
+      message?: string;
+      data?: { authorization_url: string; reference: string };
+    } | null;
+    if (!response.ok) {
+      throw new Error(json?.message || `Paystack initialize failed: HTTP ${response.status}`);
+    }
+    return { status: Boolean(json?.status), message: json?.message, data: json?.data };
+  }
+
+  /**
+   * Verify a Paystack transaction by reference.
+   * Returns the raw Paystack envelope: { status, message, data: { status, amount, metadata, … } }.
+   */
+  async verifyTransaction(reference: string): Promise<{
+    status: boolean;
+    message?: string;
+    data?: { status: string; amount: number; metadata?: Record<string, unknown> };
+  }> {
+    const response = await fetch(`${this.baseUrl}/transaction/verify/${encodeURIComponent(reference)}`, {
+      headers: { Authorization: `Bearer ${this.secretKey}` },
+    });
+    const json = (await response.json().catch(() => null)) as {
+      status?: boolean;
+      message?: string;
+      data?: { status: string; amount: number; metadata?: Record<string, unknown> };
+    } | null;
+    if (!response.ok && !json?.status) {
+      // A 4xx from Paystack with a parsed envelope (e.g. invalid reference)
+      // still carries a usable { status: false } body — surface it rather than
+      // throwing so the verify route can mark the row failed.
+      if (!json) throw new Error(`Paystack verify failed: HTTP ${response.status}`);
+    }
+    return { status: Boolean(json?.status), message: json?.message, data: json?.data };
+  }
+
   // ── Amount conversion helpers ────────────────────────────────────
   /**
    * Currency-aware minor-unit → major-unit conversion.

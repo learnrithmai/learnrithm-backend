@@ -355,6 +355,36 @@ export const UpdateUserLanguage = asyncWrapper(
 );
 
 /**
+ * Read the authenticated user's stored answer-language preference.
+ * Backend-owned read-back for the web Settings page — the web app used to
+ * query user.language with its local Prisma client (Accelerate, retired).
+ * Pair of POST /user/update-language.
+ */
+export const GetUserLanguage = asyncWrapper(
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const id = (req as any).user?.id;
+      if (!id) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      const user = await prisma.user.findUnique({
+        where: { id },
+        select: { language: true },
+      });
+      if (!user) {
+        res.status(404).json({ error: "User not found" });
+        return;
+      }
+      res.status(200).json({ success: true, language: user.language ?? null });
+    } catch (error) {
+      console.error("Error in GetUserLanguage:", error);
+      res.status(500).json({ error: "Failed to read user language" });
+    }
+  },
+);
+
+/**
  * Update an existing user Password
  */
 

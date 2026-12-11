@@ -5,7 +5,7 @@ import log from '@/utils/chalkLogger';
  * Exchange Google authorization code for access token
  * This is used for server-side OAuth flow (mobile apps)
  */
-export async function exchangeGoogleCodeForTokens(code: string): Promise<{
+export async function exchangeGoogleCodeForTokens(code: string, redirectUriOverride?: string): Promise<{
   access_token: string;
   refresh_token?: string;
   expires_in?: number;
@@ -16,7 +16,10 @@ export async function exchangeGoogleCodeForTokens(code: string): Promise<{
     // Native Google Sign-In codes (iOS/Android SDK) must be exchanged with an
     // EMPTY redirect_uri — the web callback default caused
     // redirect_uri_mismatch at Google's token endpoint.
-    const redirectUri = process.env.GOOGLE_REDIRECT_URI ?? '';
+    // Web server-flow callers (e.g. /auth/google-web-code) pass the exact
+    // redirect_uri they used in the authorize request — Google rejects the
+    // exchange otherwise.
+    const redirectUri = redirectUriOverride ?? (process.env.GOOGLE_REDIRECT_URI ?? '');
 
     if (!clientId || !clientSecret) {
       throw new Error('Google OAuth credentials not configured');

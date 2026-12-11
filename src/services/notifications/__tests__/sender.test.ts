@@ -96,7 +96,14 @@ beforeEach(() => {
 
 describe('sendCandidate', () => {
   it('creates a queued log up-front with idempotencyKey + candidate fields', async () => {
-    mockGetDevices.mockResolvedValue([]);
+    mockGetDevices.mockResolvedValue([
+      { id: 'd1', pushToken: 'ExponentPushToken[aaa]' },
+    ]);
+    mockSend.mockResolvedValue({
+      results: [
+        { token: 'ExponentPushToken[aaa]', success: true, providerTicketId: 'ticket-A' },
+      ],
+    });
     await sendCandidate(candidate, ctx);
 
     expect(mp.notificationLog.create).toHaveBeenCalledTimes(1);
@@ -114,17 +121,15 @@ describe('sendCandidate', () => {
     });
   });
 
-  it('marks the log failed with errorMessage "no_device" when no active devices', async () => {
+  it('skips silently — no log row, no send — when the user has no devices with tokens', async () => {
     mockGetDevices.mockResolvedValue([]);
 
     const result = await sendCandidate(candidate, ctx);
 
-    expect(result).toEqual({ sent: false, logId: 'log-1' });
+    expect(result).toEqual({ sent: false, logId: '' });
+    expect(mp.notificationLog.create).not.toHaveBeenCalled();
     expect(mockSend).not.toHaveBeenCalled();
-    const updateArg = mp.notificationLog.update.mock.calls[0][0];
-    expect(updateArg.where.id).toBe('log-1');
-    expect(updateArg.data.status).toBe(NotificationStatus.FAILED);
-    expect(updateArg.data.errorMessage).toBe('no_device');
+    expect(mp.notificationLog.update).not.toHaveBeenCalled();
   });
 
   it('on success updates log to sent with first success providerTicketId', async () => {

@@ -593,3 +593,172 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
     }
   }
 }
+
+/**
+ * Google WEB server-flow authentication (auth code + explicit redirect_uri).
+ *
+ * The web app's OAuth callback used to do the code exchange AND all the
+ * find-or-link-or-create user writes itself with a local Prisma client —
+ * which broke when Prisma retired the Accelerate account the web client
+ * depended on (P6003 accelerateRetired). The web callback now just forwards
+ * the authorization code here.
+ *
+ * Why a separate endpoint from /auth/google-server-code: that one exchanges
+ * with GOOGLE_REDIRECT_URI (empty — native SDK codes). Web authorize requests
+ * bind the code to the web callback URL, and Google rejects any exchange that
+ * names a different redirect_uri. The caller must therefore send the exact
+ * redirect_uri it used, and we whitelist it.
+ *
+ * Behavior matches the OLD web callback (email lookup, auto-link for password
+ * users) so no one loses the ability to sign in; plus the backend-side extras
+ * (country fill, ad tracking, Telegram notify, email sync) that the web flow
+ * never had. Responds { success, userData: { user, tokens }, isNewUser }.
+ */
+export async function googleWebAuthCodeAuth(req: Request, res: Response): Promise<void> {
+  try {
+    const { code, redirectUri } = req.body as { code?: string; redirectUri?: string };
+
+    if (!code || !redirectUri) {
+      res.status(400).json({ error: 'Google authorization code and redirectUri are required' });
+      return;
+    }
+
+    // Whitelist the redirect_uri — this endpoint exchanges OAuth codes, so a
+    // caller-controlled redirect_uri must never broaden which URLs can claim
+    // Google codes for our client id.
+    const configured = process.env.GOOGLE_WEB_REDIRECT_URI;
+    const allowed = configured
+      ? redirectUri === configured
+      : /^https:\/\/[a-z0-9.-]*learnrithm\.com\/api\/auth\/google\/callback$/.test(redirectUri);
+    if (!allowed) {
+      log.warn('⛔ Google web auth: rejected redirect_uri', redirectUri);
+      res.status(400).json({ error: 'redirectUri is not allowed' });
+      return;
+    }
+
+    const tokenResponse = await exchangeGoogleCodeForTokens(code, redirectUri);
+    const accessToken = tokenResponse.access_token;
+    if (!accessToken) {
+      res.status(401).json({ error: 'Failed to exchange authorization code for access token' });
+      return;
+    }
+
+    const googleUser = await getGoogleUserInfo(accessToken);
+    const googleEmail = googleUser.email?.toLowerCase();
+    const googleName = googleUser.name;
+    const googlePicture = googleUser.picture;
+    const googleVerified = googleUser.verified_email;
+
+    if (!googleEmail || !googleVerified) {
+      res.status(400).json({ error: 'Email not verified or missing' });
+      return;
+    }
+
+    log.info('🔵 Google web auth: verified user', { email: googleEmail });
+
+    let user = await prisma.user.findUnique({ where: { email: googleEmail } });
+    let isNewUser = false;
+
+    if (user) {
+      if (user.archived) {
+        res.status(403).json({
+          error: 'Account disabled. Please contact support@learnrithm.com',
+          requiresAccountLinking: false,
+          existingEmail: 'support@learnrithm.com'
+        });
+        return;
+      }
+
+      // Auto-link for password/other-provider users — mirrors the old web
+      // callback so existing users can keep using "Continue with Google".
+      user = await prisma.user.update({
+        where: { email: googleEmail },
+        data: {
+          method: 'google',
+          image: googlePicture || user.image,
+          isVerified: true,
+          lastLogin: new Date().toISOString(),
+        }
+      });
+      log.info('✅ Google web auth: signed in / linked existing user', { userId: user.id });
+    } else {
+      isNewUser = true;
+      const newUser = await prisma.user.create({
+        data: {
+          email: googleEmail,
+          name: googleName,
+          image: googlePicture,
+          method: 'google',
+          isVerified: true,
+          privacyPolicy: false,
+          password: null,
+          plan: 'free',
+          lastLogin: new Date().toISOString(),
+          // BUG-032: leave country null (schema default) — background IP-geo
+          // fill below sets it; never write the 'Unknown' sentinel.
+          createdAt: new Date().toISOString(),
+        },
+      });
+
+      getUserCountryFromRequest(req)
+        .then(detectedCountry => {
+          if (detectedCountry) {
+            prisma.user.update({
+              where: { id: newUser.id },
+              data: { country: detectedCountry }
+            }).catch(err => log.warn('[Google web auth] country update failed:', err.message));
+          }
+        })
+        .catch(err => log.warn('[Google web auth] country detection failed:', err.message));
+
+      user = newUser;
+      dispatchRegistrationEvent({
+        userId: newUser.id,
+        userEmail: newUser.email,
+        userIp: req.metadata?.ip,
+        userAgent: req.metadata?.userAgent,
+      }).catch(err => log.warn('[Google web auth] registration ad tracking failed:', err.message));
+
+      notifyTelegramSignup(newUser.id).catch(() => {});
+
+      setImmediate(async () => {
+        if (!user) return;
+        try {
+          await createOrUpdateContact({
+            email: user.email,
+            name: user.name,
+            country: user.country || undefined,
+            signupMethod: 'google',
+          });
+          await convertKitService.addSubscriberToNewsletter(user.email, user.name);
+        } catch (emailError: any) {
+          log.warn('⚠️ [Google web auth] email provider sync failed (continuing):', emailError.message);
+        }
+      });
+
+      log.info('✅ Google web auth: new user created', { userId: user.id, email: user.email });
+    }
+
+    const tokens = await generateAuthTokens(user as any);
+
+    res.status(200).json({
+      success: 'Google Sign-In successful',
+      userData: { user, tokens },
+      isNewUser,
+    });
+
+    log.info('✅ Google web auth successful for', googleEmail);
+  } catch (error) {
+    if (error instanceof Error) {
+      log.error('❌ Google web auth error:', { message: error.message, name: error.name });
+      if (error.message.includes('Failed to exchange Google code')) {
+        res.status(401).json({ error: 'Failed to exchange authorization code. Please try again.' });
+        return;
+      }
+      res.status(500).json({ error: 'Google Sign-In failed', details: error.message });
+    } else {
+      log.error('❌ Unknown Google web auth error:', error);
+      res.status(500).json({ error: 'Google Sign-In failed' });
+    }
+  }
+}
