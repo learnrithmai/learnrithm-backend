@@ -215,6 +215,12 @@ export const googleWebAuthCodeSchema = {
     // Exact redirect_uri the web app used in its authorize request — Google
     // rejects exchanges that name a different one. Whitelisted in the controller.
     redirectUri: z.string().url({ message: "redirectUri must be a valid URL" }),
+    // The web app calls this endpoint from its own server, so the request IP
+    // here is the web server's, not the user's. It forwards the user's
+    // country code (from Cloudflare's geolocation of the browser request) and
+    // IP so a new Google account gets the right country, like normal signup.
+    countryCode: z.string().regex(/^[A-Za-z]{2}$/).optional(),
+    clientIp: z.string().max(64).optional(),
   }),
 };
 

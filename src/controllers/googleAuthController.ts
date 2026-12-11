@@ -5,7 +5,7 @@ import { verifyAndExtractGoogleToken, GoogleUserInfo } from '@/services/googleTo
 import prisma from '@/config/db/prisma';
 import { generateAuthTokens } from '@/utils/tokenUtils';
 import { exchangeGoogleCodeForTokens, getGoogleUserInfo } from '@/services/googleAuthService';
-import { getUserCountryFromRequest } from '@/utils/locationUtils';
+import { detectCountryFromIP, getUserCountryFromRequest } from '@/utils/locationUtils';
 import { createOrUpdateContact } from '@/services/brevoService';
 import { convertKitService } from '@/services/convertkit.service';
 import { dispatchRegistrationEvent } from '@/services/adTracking';
@@ -614,9 +614,38 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
  * (country fill, ad tracking, Telegram notify, email sync) that the web flow
  * never had. Responds { success, userData: { user, tokens }, isNewUser }.
  */
+/**
+ * Country for a new web Google account. The web app calls the backend from its
+ * own server, so the request IP is the web server's, not the user's: prefer the
+ * country code the web app forwards (Cloudflare's geolocation of the user),
+ * then the user's forwarded IP, then the request itself. Stored as the full
+ * English country name, the same form normal signup uses.
+ */
+async function webSignupCountry(countryCode: string | undefined, clientIp: string | undefined, req: Request): Promise<string | null> {
+  const code = countryCode?.toUpperCase();
+  if (code && code !== 'XX' && code !== 'T1') {
+    try {
+      const name = new Intl.DisplayNames(['en'], { type: 'region' }).of(code);
+      if (name && name !== code) return name;
+    } catch {
+      // fall through to IP detection
+    }
+  }
+  if (clientIp) {
+    const fromIp = await detectCountryFromIP(clientIp);
+    if (fromIp) return fromIp;
+  }
+  return getUserCountryFromRequest(req);
+}
+
 export async function googleWebAuthCodeAuth(req: Request, res: Response): Promise<void> {
   try {
-    const { code, redirectUri } = req.body as { code?: string; redirectUri?: string };
+    const { code, redirectUri, countryCode, clientIp } = req.body as {
+      code?: string;
+      redirectUri?: string;
+      countryCode?: string;
+      clientIp?: string;
+    };
 
     if (!code || !redirectUri) {
       res.status(400).json({ error: 'Google authorization code and redirectUri are required' });
@@ -700,7 +729,7 @@ export async function googleWebAuthCodeAuth(req: Request, res: Response): Promis
         },
       });
 
-      getUserCountryFromRequest(req)
+      webSignupCountry(countryCode, clientIp, req)
         .then(detectedCountry => {
           if (detectedCountry) {
             prisma.user.update({
