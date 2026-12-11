@@ -36,6 +36,20 @@ import { applyDailyTask } from "@/controllers/daily-task-controller";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
+/** Keep only well-formed resources, as the QuizAnalysis schema expects. */
+function toRecommendedResources(value: unknown): { title: string; type: string; description: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+    .map((r) => ({
+      title: String(r.title ?? "").slice(0, 300),
+      type: String(r.type ?? "article").slice(0, 40),
+      description: String(r.description ?? "").slice(0, 1000),
+    }))
+    .filter((r) => r.title)
+    .slice(0, 10);
+}
+
 const SaveQuizResultSchema = z.object({
   topic: z.string().min(1),
   score: z.number().int().min(0),
@@ -273,8 +287,13 @@ export async function persistSoloQuizResult(
           aiSuggestions: body.analysis.aiSuggestions,
           detailedAnalysis: body.analysis.detailedAnalysis,
           strengthsAnalysis: body.analysis.strengthsAnalysis,
-          recommendedResources: body.analysis.recommendedResources ?? {},
+          // The schema stores a list of { title, type, description }; the
+          // old `?? {}` default wrote an object and failed the create.
+          recommendedResources: toRecommendedResources(body.analysis.recommendedResources),
           modelUsed: body.analysis.modelUsed ?? null,
+          // Required by the schema. It was never set, so every save that
+          // carried an analysis failed with a 500 and nothing was stored.
+          generatedAt: new Date(),
         } as any,
       });
     }
