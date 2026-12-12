@@ -112,6 +112,14 @@ export class LangChainChatService {
       modelConfig.temperature = openaiConfig.temperature;
     }
 
+    // Zhipu GLM thinks by default, which multiplies output tokens on every
+    // AI Helper reply. The non-streaming and streaming paths in
+    // openaiService already send `thinking` (default "disabled"); this chat
+    // path built its model without it, so chat replies still thought.
+    if (/^glm-/i.test(modelName)) {
+      modelConfig.modelKwargs = { thinking: { type: openaiConfig.glmThinking } };
+    }
+
     this.modelConfig = modelConfig;
     this.maxHistoryTokens =
       config?.maxHistoryTokens ?? DEFAULT_MAX_HISTORY_TOKENS;
