@@ -14,8 +14,12 @@
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
-import jobManager from "@/services/jobs/jobManager";
-import { runCourseGeneration } from "@/services/course/courseGenerationService";
+import {
+  startRecommendationCourse,
+  expireStaleRecommendations,
+  isRecommendationStale,
+  STALE_RECOMMENDATION_ERROR,
+} from "@/services/course/recommendationCourse";
 import logger from "@/utils/chalkLogger";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
@@ -707,6 +711,7 @@ export const generatePersonalizedCourse = async (
   const body = GeneratePersonalizedCourseSchema.parse(req.body);
 
   // Dedup: skip if a recommendation is already pending/generating for this user + topic
+  await expireStaleRecommendations(user.id, body.topic);
   const existing = await prisma.quizCourseRecommendation.findFirst({
     where: {
       userId: user.id,
@@ -752,42 +757,14 @@ export const generatePersonalizedCourse = async (
   const subtopic = `Review: ${failedSummary}`.slice(0, 200);
 
   // Start async course generation
-  const jobId = jobManager.createJob(user.id, "personalized-course");
-
-  runCourseGeneration(jobId, user.id, {
-    course: body.topic,
+  void startRecommendationCourse({
+    recommendationId: recommendation.id,
+    user: { id: user.id, email: user.email },
+    topic: body.topic,
     subtopic,
     educationLevel: body.educationLevel,
-  })
-    .then(async () => {
-      // Get the generated course from the job result
-      const job = jobManager.getJob(jobId);
-      const courseData = job?.result as { courseId?: string } | undefined;
-
-      await prisma.quizCourseRecommendation.update({
-        where: { id: recommendation.id },
-        data: {
-          status: "completed",
-          courseId: courseData?.courseId || null,
-          generationCompleted: new Date(),
-        },
-      });
-    })
-    .catch(async (err) => {
-      logger.error(
-        "PersonalizedCourse",
-        `Generation failed for ${recommendation.id}: ${err}`
-      );
-      await prisma.quizCourseRecommendation
-        .update({
-          where: { id: recommendation.id },
-          data: {
-            status: "failed",
-            errorMessage: String(err).slice(0, 500),
-          },
-        })
-        .catch(() => { });
-    });
+    tag: "PersonalizedCourse",
+  });
 
   res.status(202).json({
     success: true,
@@ -810,6 +787,7 @@ export const generateProgressiveCourse = async (
   const body = GenerateProgressiveCourseSchema.parse(req.body);
 
   // Dedup: skip if already generating for this user + topic
+  await expireStaleRecommendations(user.id, body.topic);
   const existing = await prisma.quizCourseRecommendation.findFirst({
     where: {
       userId: user.id,
@@ -851,42 +829,14 @@ export const generateProgressiveCourse = async (
 
   const subtopic = `Review: ${failedSummary}`.slice(0, 200);
 
-  // Fire-and-forget
-  const jobId = jobManager.createJob(user.id, "progressive-course");
-
-  runCourseGeneration(jobId, user.id, {
-    course: body.topic,
+  void startRecommendationCourse({
+    recommendationId: recommendation.id,
+    user: { id: user.id, email: user.email },
+    topic: body.topic,
     subtopic,
     educationLevel: body.educationLevel,
-  })
-    .then(async () => {
-      const job = jobManager.getJob(jobId);
-      const courseData = job?.result as { courseId?: string } | undefined;
-
-      await prisma.quizCourseRecommendation.update({
-        where: { id: recommendation.id },
-        data: {
-          status: "completed",
-          courseId: courseData?.courseId || null,
-          generationCompleted: new Date(),
-        },
-      });
-    })
-    .catch(async (err) => {
-      logger.error(
-        "ProgressiveCourse",
-        `Generation failed for ${recommendation.id}: ${err}`
-      );
-      await prisma.quizCourseRecommendation
-        .update({
-          where: { id: recommendation.id },
-          data: {
-            status: "failed",
-            errorMessage: String(err).slice(0, 500),
-          },
-        })
-        .catch(() => { });
-    });
+    tag: "ProgressiveCourse",
+  });
 
   res.json({ success: true, message: "Progressive course generation started" });
 };
@@ -919,6 +869,24 @@ export const getRecommendation = async (
     return;
   }
 
+  // A record still "generating" long after it started will never finish
+  // (restart / lost job): report it failed so the client stops polling.
+  if (isRecommendationStale(recommendation)) {
+    await prisma.quizCourseRecommendation
+      .update({
+        where: { id: recommendation.id },
+        data: {
+          status: "failed",
+          errorMessage: STALE_RECOMMENDATION_ERROR,
+          generationCompleted: new Date(),
+          updatedAt: new Date(),
+        },
+      })
+      .catch(() => { });
+    recommendation.status = "failed";
+    recommendation.errorMessage = STALE_RECOMMENDATION_ERROR;
+  }
+
   // If completed and has courseId, fetch the course summary
   let course = null;
   if (recommendation.status === "completed" && recommendation.courseId) {
@@ -940,6 +908,7 @@ export const getRecommendation = async (
       status: recommendation.status,
       recommendationId: recommendation.id,
       course,
+      errorMessage: recommendation.status === "failed" ? recommendation.errorMessage : undefined,
     },
   });
 };
@@ -971,6 +940,24 @@ export const getRecommendationByTopic = async (
       data: { status: "not_found" },
     });
     return;
+  }
+
+  // A record still "generating" long after it started will never finish
+  // (restart / lost job): report it failed so the client stops polling.
+  if (isRecommendationStale(recommendation)) {
+    await prisma.quizCourseRecommendation
+      .update({
+        where: { id: recommendation.id },
+        data: {
+          status: "failed",
+          errorMessage: STALE_RECOMMENDATION_ERROR,
+          generationCompleted: new Date(),
+          updatedAt: new Date(),
+        },
+      })
+      .catch(() => { });
+    recommendation.status = "failed";
+    recommendation.errorMessage = STALE_RECOMMENDATION_ERROR;
   }
 
   // If completed and has courseId, fetch the course summary
@@ -1012,6 +999,7 @@ async function triggerCourseGeneration(
   quizResultId: string
 ): Promise<void> {
   // Dedup: skip if already generating
+  await expireStaleRecommendations(user.id, topic);
   const existing = await prisma.quizCourseRecommendation.findFirst({
     where: {
       userId: user.id,
@@ -1041,39 +1029,12 @@ async function triggerCourseGeneration(
     .join(", ");
 
   const subtopic = `Review: ${failedSummary}`.slice(0, 200);
-  const jobId = jobManager.createJob(user.id, "auto-personalized-course");
-
-  runCourseGeneration(jobId, user.id, {
-    course: topic,
+  void startRecommendationCourse({
+    recommendationId: recommendation.id,
+    user: { id: user.id, email: user.email },
+    topic: topic,
     subtopic,
     educationLevel: "intermediate",
-  })
-    .then(async () => {
-      const job = jobManager.getJob(jobId);
-      const courseData = job?.result as { courseId?: string } | undefined;
-
-      await prisma.quizCourseRecommendation.update({
-        where: { id: recommendation.id },
-        data: {
-          status: "completed",
-          courseId: courseData?.courseId || null,
-          generationCompleted: new Date(),
-        },
-      });
-    })
-    .catch(async (err) => {
-      logger.error(
-        "AutoCourseGen",
-        `Auto-gen failed for result ${quizResultId}: ${err}`
-      );
-      await prisma.quizCourseRecommendation
-        .update({
-          where: { id: recommendation.id },
-          data: {
-            status: "failed",
-            errorMessage: String(err).slice(0, 500),
-          },
-        })
-        .catch(() => { });
-    });
+    tag: "AutoCourseGen",
+  });
 }

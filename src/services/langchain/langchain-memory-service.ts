@@ -208,11 +208,21 @@ export class MongoDBChatMessageHistory extends BaseChatMessageHistory {
   // ── helpers ────────────────────────────────────────────────
 
   private _getRoleFromMessage(message: BaseMessage): string {
-    if (message instanceof HumanMessage) return "user";
-    if (message instanceof AIMessage) return "assistant";
-    if (message instanceof SystemMessage) return "system";
-    return "user";
+    return roleForMessage(message);
   }
+}
+
+/**
+ * Stored role for a LangChain message. Uses the message TYPE, not instanceof:
+ * streamed replies are AIMessageChunk, which is NOT an AIMessage subclass, so
+ * the old instanceof check saved every streamed AI answer as role "user"
+ * (reopened AI Helper chats rendered the assistant's replies as the user's).
+ */
+export function roleForMessage(message: BaseMessage): string {
+  const type = message._getType();
+  if (type === "ai") return "assistant";
+  if (type === "system") return "system";
+  return "user";
 }
 
 // ---------------------------------------------------------------------------

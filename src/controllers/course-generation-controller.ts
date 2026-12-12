@@ -12,6 +12,7 @@ import jobManager from "../services/jobs/jobManager";
 import logger from "../utils/chalkLogger";
 import { canGenerateCourse } from "@/utils/usageUtils";
 import { startCourseGenerationJob } from "@/services/course/courseGenerationJobs";
+import { getJobAnywhere, cancelPersistedJob } from "@/services/jobs/jobStore";
 
 export { isJobStale } from "@/services/course/courseGenerationJobs";
 
@@ -114,7 +115,7 @@ export const getJobStatus = async (
 
   logger.info("JobManager", `Job status requested: ${jobId} by user ${userId.substring(0, 8)}...`);
 
-  const job = jobManager.getJob(jobId, userId);
+  const job = await getJobAnywhere(jobId, userId);
 
   if (!job) {
     logger.warn("JobManager", `Job not found: ${jobId} for user ${userId.substring(0, 8)}...`);
@@ -151,7 +152,7 @@ export const getJobResult = async (
   const { jobId } = req.params;
   const userId = getUserId(req);
 
-  const job = jobManager.getJob(jobId, userId);
+  const job = await getJobAnywhere(jobId, userId);
 
   if (!job) {
     res.status(404).json({ error: "Job not found" });
@@ -181,7 +182,9 @@ export const cancelJob = async (
   const { jobId } = req.params;
   const userId = getUserId(req);
 
-  const cancelled = jobManager.cancelJob(jobId, userId);
+  const cancelled =
+    jobManager.cancelJob(jobId, userId) ||
+    (!jobManager.getJob(jobId, userId) && (await cancelPersistedJob(jobId, userId)));
 
   if (!cancelled) {
     res.status(404).json({ error: "Job not found or already completed" });

@@ -23,6 +23,12 @@ vi.mock('@/services/jobs/jobManager', () => ({
     getTimeoutMs: () => 5 * 60 * 1000,
   },
 }));
+// No DB here: the durable job store falls back to nothing (memory only).
+vi.mock('@/services/jobs/jobStore', () => ({
+  getJobAnywhere: async (jobId: string, userId?: string) => getJobSpy(jobId, userId),
+  cancelPersistedJob: async () => false,
+  installJobPersistence: () => {},
+}));
 vi.mock('@/utils/usageUtils', () => ({
   canGenerateCourse: async () => ({ canGenerate: true }),
   incrementCourseCount: async () => ({}),

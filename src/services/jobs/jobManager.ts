@@ -38,9 +38,30 @@ export interface Job {
 const JOB_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
 const JOB_TIMEOUT_MS = 5 * 60 * 1000; // 5-minute execution timeout
 
+export type JobPersistListener = (job: Job) => void;
+
 class JobManager {
   private jobs: Map<string, Job> = new Map();
   private cleanupInterval: ReturnType<typeof setInterval>;
+  private persistListener: JobPersistListener | null = null;
+
+  /**
+   * Register a listener that receives a copy of a job every time it changes
+   * (jobStore.ts writes it to MongoDB so polls survive a container restart).
+   */
+  setPersistListener(listener: JobPersistListener | null): void {
+    this.persistListener = listener;
+  }
+
+  private persist(jobId: string): void {
+    const job = this.jobs.get(jobId);
+    if (!job || !this.persistListener) return;
+    try {
+      this.persistListener({ ...job, progress: { ...job.progress } });
+    } catch (err) {
+      logger.error("JobManager", `Persist listener threw for ${jobId}: ${err}`);
+    }
+  }
 
   constructor() {
     // Clean up expired jobs every 2 minutes
@@ -69,6 +90,7 @@ class JobManager {
       updatedAt: now,
     });
 
+    this.persist(jobId);
     logger.info("JobManager", `Created job ${jobId} (${type}) for user ${userId.substring(0, 8)}...`);
     return jobId;
   }
@@ -99,6 +121,7 @@ class JobManager {
     job.progress = { ...job.progress, ...progress };
     job.status = "processing";
     job.updatedAt = new Date();
+    this.persist(jobId);
   }
 
   /**
@@ -113,6 +136,7 @@ class JobManager {
     job.progress.percentage = 100;
     job.progress.currentStepName = "Complete";
     job.updatedAt = new Date();
+    this.persist(jobId);
 
     logger.success("JobManager", `Job ${jobId} completed`);
   }
@@ -128,6 +152,7 @@ class JobManager {
     job.error = error;
     job.progress.currentStepName = "Failed";
     job.updatedAt = new Date();
+    this.persist(jobId);
 
     logger.error("JobManager", `Job ${jobId} failed: ${error}`);
   }
@@ -145,6 +170,7 @@ class JobManager {
     job.error = "Cancelled by user";
     job.progress.currentStepName = "Cancelled";
     job.updatedAt = new Date();
+    this.persist(jobId);
 
     logger.info("JobManager", `Job ${jobId} cancelled by user`);
     return true;
@@ -183,6 +209,7 @@ class JobManager {
         job.error = "Job timed out after 5 minutes";
         job.progress.currentStepName = "Timed out";
         job.updatedAt = new Date();
+        this.persist(jobId);
         removed++;
       }
     }

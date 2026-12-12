@@ -204,15 +204,16 @@ export class LangChainChatService {
     const { runnable, sessionId } =
       await this._createRunnableWithHistory(config);
 
-    const systemPrompt = this._getSystemPromptForMode(
-      config.mode,
-      config.language,
+    const systemPrompt = withSourceContext(
+      this._getSystemPromptForMode(config.mode, config.language),
+      config.sourceContext,
     );
 
-    // If source context was provided, prepend it to the user message
-    const input = config.sourceContext
-      ? `Reference material:\n${config.sourceContext}\n\nUser question: ${userMessage}`
-      : userMessage;
+    // The human input is the learner's own words ONLY: RunnableWithMessageHistory
+    // saves `input` verbatim as the stored user message, so the reference
+    // material (sent by the web app on every turn) goes in the system prompt.
+    // It used to be prepended here, so reopened chats showed the wrapper.
+    const input = userMessage;
 
     logger.info(
       "LangChain",
@@ -278,6 +279,15 @@ export class LangChainChatService {
       withinBudget: tokenCount <= this.maxHistoryTokens,
     };
   }
+}
+
+/**
+ * Attach per-turn reference material to the system prompt (not the stored
+ * user message).
+ */
+export function withSourceContext(systemPrompt: string, sourceContext?: string | null): string {
+  if (!sourceContext || !sourceContext.trim()) return systemPrompt;
+  return `${systemPrompt}\n\nReference material for the user's next question (use it when relevant):\n${sourceContext}`;
 }
 
 // ── Singleton ────────────────────────────────────────────────

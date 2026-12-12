@@ -7,6 +7,10 @@
 import jobManager, { type Job } from "@/services/jobs/jobManager";
 import { runCourseGeneration, type CourseGenerationInput } from "@/services/course/courseGenerationService";
 import logger from "@/utils/chalkLogger";
+import { installJobPersistence } from "@/services/jobs/jobStore";
+
+// Mirror job state to MongoDB so polls survive a container restart.
+installJobPersistence();
 
 /**
  * A job is stalled when it has not reported progress for `timeoutMs`.
