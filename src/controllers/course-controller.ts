@@ -853,8 +853,9 @@ export const getSharedCourse = async (req: Request, res: Response) => {
   // into the error boundary.
   const contentTopics: Array<{ id: string; title: string; theory: string; youtube: string | null }> = [];
   try {
-    const parsed = JSON.parse(course.content || "{}");
-    const sections = Array.isArray(parsed?.sections) ? parsed.sections : [];
+    // Mobile courses store {sections: [...]}, web courses a bare array of
+    // topics — parseContentSections reads both.
+    const sections = parseContentSections(course.content);
     sections.forEach((section: any, moduleIndex: number) => {
       (section?.subtopics || []).forEach((sub: any, lessonIndex: number) => {
         contentTopics.push({
@@ -890,7 +891,7 @@ export const getSharedCourse = async (req: Request, res: Response) => {
   if (topicId) {
     const computedMatch = topicId.match(/^lesson-(\d+)-(\d+)$/);
     if (computedMatch) {
-      const computed = contentTopics[Number(computedMatch[1])] ?? contentTopics[Number(computedMatch[2])];
+      const computed = contentTopics.find((t) => t.id === topicId);
       if (computed) {
         // Reuse the course row as the base; the topics payload below marks
         // this lesson as current via its id.
@@ -951,6 +952,81 @@ export const getSharedCourse = async (req: Request, res: Response) => {
     shareUrl: `${appUrl}/course/share/${publicId}`,
     originalCourseName: course.originalCourseName || course.mainTopic,
   });
+};
+
+/**
+ * POST /courses/share/:publicId/copy — "Add to my courses": copies a shared
+ * course into the signed-in user's account as a fresh course (no progress,
+ * quizzes regenerate), so they get tracking, quizzes, tutor and certificate.
+ * Copying the same share again returns the existing copy.
+ */
+export const copySharedCourse = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string };
+  const { publicId } = req.params;
+
+  const source = await prisma.course.findFirst({ where: { publicId, isPublic: true } });
+  if (!source) return res.status(404).json({ success: false, message: "Course not found or not public" });
+  if (source.userEmail === user.email) {
+    return res.json({ success: true, course: { id: source.id }, alreadyOwned: true });
+  }
+
+  const courseIdentifier = `shared-${publicId}`;
+  const existing = await prisma.course.findFirst({
+    where: { userEmail: user.email, courseIdentifier },
+    select: { id: true },
+  });
+  if (existing) return res.json({ success: true, course: existing, alreadyOwned: true });
+
+  // Reset per-learner state inside the content JSON, keep the shape as-is.
+  let content = source.content;
+  try {
+    const parsed = JSON.parse(source.content);
+    const reset = (topics: any[]) =>
+      topics.forEach((t) =>
+        (t?.subtopics || []).forEach((sub: any) => {
+          if (sub && typeof sub === "object") {
+            sub.done = false;
+            sub.quizGenerated = false;
+          }
+        })
+      );
+    if (Array.isArray(parsed)) reset(parsed);
+    else if (Array.isArray(parsed?.sections)) reset(parsed.sections);
+    content = JSON.stringify(parsed);
+  } catch {
+    // Unparseable content is copied verbatim.
+  }
+
+  const meta = { ...((source.metadata as Record<string, unknown>) || {}) };
+  meta.source = "shared-copy";
+
+  // saveCourseForUser treats (mainTopic, subtopic) as "same course" and
+  // overwrites it. Never let a copy replace a course the user made themselves.
+  const clash = await prisma.course.findFirst({
+    where: { userEmail: user.email, mainTopic: source.mainTopic, subtopic: source.subtopic },
+    select: { id: true },
+  });
+  const subtopic = clash ? `${source.subtopic} (shared)` : source.subtopic;
+
+  const { course } = await saveCourseForUser(user, {
+    title: source.title,
+    content,
+    mainTopic: source.mainTopic,
+    subtopic,
+    contentType: source.contentType || "text",
+    difficulty: source.difficulty || "medium",
+    originalCourseName: source.originalCourseName || source.mainTopic,
+    selectedSubtopics: source.selectedSubtopics || undefined,
+    courseIdentifier,
+    videoId: source.videoId,
+    description: source.description || undefined,
+    metadata: meta,
+  });
+
+  prisma.course
+    .update({ where: { id: source.id }, data: { viewCount: { increment: 1 } } })
+    .catch(() => { });
+  res.status(201).json({ success: true, course: { id: course.id } });
 };
 
 /** GET /stats/user-courses — course + quiz stats */

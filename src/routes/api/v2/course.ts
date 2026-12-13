@@ -49,6 +49,7 @@ import {
   fixCompletionStatus,
   getPublicCourse,
   getSharedCourse,
+  copySharedCourse,
   getCourseStats,
   submitFeedback,
 } from "@/controllers/course-controller";
@@ -86,6 +87,7 @@ router.get("/certificate/verify", certificateVerifyRateLimiter, asyncWrapper(ver
 router.get("/", frontendSessionAuth, asyncWrapper(listCourses));
 router.get("/dashboard", frontendSessionAuth, asyncWrapper(listDashboardCourses));
 router.post("/", frontendSessionAuth, asyncWrapper(createCourse));
+router.post("/share/:publicId/copy", frontendSessionAuth, asyncWrapper(copySharedCourse));
 router.post("/fix-completion-status", frontendSessionAuth, asyncWrapper(fixCompletionStatus));
 router.post("/certificate/claim", frontendSessionAuth, asyncWrapper(claimCertificate));
 router.get("/stats", frontendSessionAuth, asyncWrapper(getCourseStats));
