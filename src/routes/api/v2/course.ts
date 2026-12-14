@@ -33,6 +33,7 @@ import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import frontendSessionAuth from "@/middleware/auth/frontendSessionAuth";
 import { aiRateLimiter } from "@/middleware/rateLimiter/aiRateLimiter";
+import optionalFrontendSessionAuth from "@/middleware/auth/optionalFrontendSessionAuth";
 import {
   listCourses,
   listDashboardCourses,
@@ -50,6 +51,7 @@ import {
   getPublicCourse,
   getSharedCourse,
   copySharedCourse,
+  lessonQuiz,
   getCourseStats,
   submitFeedback,
 } from "@/controllers/course-controller";
@@ -79,8 +81,8 @@ import {
 const router = Router();
 
 // ─── Public routes (no auth) ──────────────────────────────────
-router.get("/public/:publicId", asyncWrapper(getPublicCourse));
-router.get("/share/:publicId", asyncWrapper(getSharedCourse));
+router.get("/public/:publicId", optionalFrontendSessionAuth, asyncWrapper(getPublicCourse));
+router.get("/share/:publicId", optionalFrontendSessionAuth, asyncWrapper(getSharedCourse));
 router.get("/certificate/verify", certificateVerifyRateLimiter, asyncWrapper(verifyCertificate));
 
 // ─── Protected routes (require auth) ──────────────────────────
@@ -118,6 +120,7 @@ router.put("/:id", frontendSessionAuth, asyncWrapper(updateCourse));
 router.delete("/:id", frontendSessionAuth, asyncWrapper(deleteCourse));
 router.post("/:id/progress", frontendSessionAuth, asyncWrapper(updateProgress));
 router.post("/:id/share", frontendSessionAuth, asyncWrapper(toggleShare));
+router.post("/:id/lesson-quiz", frontendSessionAuth, aiRateLimiter, asyncWrapper(lessonQuiz));
 router.get("/:id/subtopics", frontendSessionAuth, asyncWrapper(getSubtopicCompletions));
 router.get("/:id/subtopic/completions", frontendSessionAuth, asyncWrapper(getSubtopicCompletionList));
 router.post("/:id/subtopic/complete", frontendSessionAuth, asyncWrapper(completeSubtopic));

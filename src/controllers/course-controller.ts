@@ -18,6 +18,9 @@ async function generateUUID(): Promise<string> {
 import { generateAssignment, createAssignment } from "@/services/assignment/assignmentGenerationService";
 import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
 import logger from "@/utils/chalkLogger";
+import { readCourseAccess, materialsWithAccess, lessonTeaser } from "@/services/course/courseAccess";
+import { getLessonQuiz, LessonQuizError } from "@/services/course/lessonQuizService";
+import { isUserPro } from "@/utils/paymentUtils";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { emitSubtopicCompletedEvent } from '@/services/mastery/learningEventWiring';
@@ -47,6 +50,8 @@ const UpdateCourseSchema = z.object({
   selectedSubtopics: z.string().optional(),
   courseIdentifier: z.string().optional(),
   videoId: z.string().nullable().optional(),
+  /** Owner-set course access (see services/course/courseAccess). */
+  access: z.object({ proOnly: z.boolean().optional(), lessonQuizzes: z.boolean().optional() }).optional(),
 });
 
 const ShareCourseSchema = z.object({
@@ -396,10 +401,14 @@ export const updateCourse = async (req: Request, res: Response) => {
   if (!course) return res.status(404).json({ success: false, message: "Course not found" });
   if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
 
+  const { access, ...fields } = data;
+  const metadataPatch = access
+    ? { metadata: { ...((course.metadata as Record<string, unknown>) || {}), materials: materialsWithAccess(course.metadata, access) } as any }
+    : {};
   const updatedCourse = await executeWithRetry(() =>
     prisma.course.update({
       where: { id },
-      data: { ...data, videoId: data.videoId ?? null, updatedAt: new Date() },
+      data: { ...fields, ...metadataPatch, videoId: fields.videoId ?? null, updatedAt: new Date() },
     })
   );
   res.json({ success: true, course: updatedCourse, message: "Course updated successfully" });
@@ -820,10 +829,37 @@ export const getPublicCourse = async (req: Request, res: Response) => {
       progress: true, completed: true, publicId: true, createdAt: true,
       updatedAt: true, viewCount: true, userEmail: true,
       userId: true, courseIdentifier: true, originalCourseName: true, videoId: true,
+      metadata: true,
     },
   });
 
   if (!course) return res.status(404).json({ success: false, message: "Course not found" });
+
+  // Pro-only courses: same gate as the share page — teasers, no videos.
+  const viewer = req.user as { id: string; email: string } | undefined;
+  const { metadata, ...publicFields } = course;
+  if (
+    readCourseAccess(metadata).proOnly &&
+    !(viewer && (viewer.email === course.userEmail || (await isUserPro(viewer as any))))
+  ) {
+    try {
+      const parsed = JSON.parse(course.content || "[]");
+      const strip = (topics: any[]) =>
+        topics.forEach((t) =>
+          (t?.subtopics || []).forEach((sub: any) => {
+            if (sub && typeof sub === "object") {
+              sub.theory = lessonTeaser(String(sub.theory || ""));
+              delete sub.youtube;
+            }
+          })
+        );
+      if (Array.isArray(parsed)) strip(parsed);
+      else if (Array.isArray(parsed?.sections)) strip(parsed.sections);
+      publicFields.content = JSON.stringify(parsed);
+    } catch {
+      publicFields.content = "";
+    }
+  }
 
   // Get author info
   let author = null;
@@ -835,7 +871,7 @@ export const getPublicCourse = async (req: Request, res: Response) => {
     author = user;
   }
 
-  res.json({ success: true, course, author });
+  res.json({ success: true, course: publicFields, author });
 };
 
 /** GET /courses/share/:publicId — get shared course with topics */
@@ -845,6 +881,12 @@ export const getSharedCourse = async (req: Request, res: Response) => {
 
   const course = await prisma.course.findFirst({ where: { publicId, isPublic: true } });
   if (!course) return res.status(404).json({ success: false, message: "Course not found or not public" });
+
+  // Pro-only courses: everyone but Pro learners and the owner gets a teaser of
+  // each lesson and no video, so the gate can't be bypassed client-side.
+  const access = readCourseAccess(course.metadata);
+  const viewer = req.user as { id: string; email: string } | undefined;
+  const locked = access.proOnly && !(viewer && (viewer.email === course.userEmail || (await isUserPro(viewer as any))));
 
   // Compute lesson topics from the course content JSON (the mobile app's data
   // model: one Course row whose content holds sections/subtopics). The legacy
@@ -923,7 +965,9 @@ export const getSharedCourse = async (req: Request, res: Response) => {
           id: t.id,
           title: t.title,
           subtopic: t.title,
-          content: JSON.stringify({ theory: t.theory, videoId: t.youtube || undefined }),
+          content: JSON.stringify(
+            locked ? { theory: lessonTeaser(t.theory) } : { theory: t.theory, videoId: t.youtube || undefined }
+          ),
           isCurrent: t.id === topicId || (!topicId && t.id === contentTopics[0].id),
         }))
       : legacyTopics.map((t) => ({
@@ -941,7 +985,7 @@ export const getSharedCourse = async (req: Request, res: Response) => {
       title: currentTopic.title,
       mainTopic: currentTopic.mainTopic,
       subtopic: currentTopic.subtopic,
-      content: currentTopic.content,
+      content: locked ? "" : currentTopic.content,
       contentType: currentTopic.contentType,
       difficulty: currentTopic.difficulty,
       videoId: currentTopic.videoId,
@@ -951,6 +995,7 @@ export const getSharedCourse = async (req: Request, res: Response) => {
     topics: topicsPayload,
     shareUrl: `${appUrl}/course/share/${publicId}`,
     originalCourseName: course.originalCourseName || course.mainTopic,
+    access: { proOnly: access.proOnly, locked, signedIn: Boolean(viewer) },
   });
 };
 
@@ -968,6 +1013,10 @@ export const copySharedCourse = async (req: Request, res: Response) => {
   if (!source) return res.status(404).json({ success: false, message: "Course not found or not public" });
   if (source.userEmail === user.email) {
     return res.json({ success: true, course: { id: source.id }, alreadyOwned: true });
+  }
+
+  if (readCourseAccess(source.metadata).proOnly && !(await isUserPro(user as any))) {
+    return res.status(402).json({ success: false, code: "PRO_REQUIRED", message: "This course is for Pro learners." });
   }
 
   const courseIdentifier = `shared-${publicId}`;
@@ -1027,6 +1076,40 @@ export const copySharedCourse = async (req: Request, res: Response) => {
     .update({ where: { id: source.id }, data: { viewCount: { increment: 1 } } })
     .catch(() => { });
   res.status(201).json({ success: true, course: { id: course.id } });
+};
+
+/**
+ * POST /courses/:id/lesson-quiz — 10 questions on one lesson ({module, lesson})
+ * or the whole course ({final: true}), for courses with access.lessonQuizzes.
+ */
+const LessonQuizSchema = z.union([
+  z.object({ final: z.literal(true) }),
+  z.object({ module: z.number().int().min(0).max(200), lesson: z.number().int().min(0).max(200) }),
+]);
+
+export const lessonQuiz = async (req: Request, res: Response) => {
+  const user = req.user as { id: string; email: string };
+  const { id } = req.params;
+  const parsed = LessonQuizSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ success: false, message: "Say which lesson the quiz is for." });
+
+  const course = await prisma.course.findUnique({ where: { id } });
+  if (!course) return res.status(404).json({ success: false, message: "Course not found" });
+  if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
+  if (!readCourseAccess(course.metadata).lessonQuizzes) {
+    return res.status(404).json({ success: false, code: "NO_LESSON_QUIZZES", message: "This course has no lesson quizzes." });
+  }
+
+  const target = "final" in parsed.data ? ("final" as const) : { module: parsed.data.module, lesson: parsed.data.lesson };
+  try {
+    const quiz = await getLessonQuiz(course.id, course.originalCourseName || course.mainTopic || course.title, course.content, target);
+    res.json({ success: true, quiz });
+  } catch (error) {
+    if (error instanceof LessonQuizError) {
+      return res.status(error.code === "LESSON_NOT_FOUND" ? 404 : 503).json({ success: false, code: error.code, message: error.message });
+    }
+    throw error;
+  }
 };
 
 /** GET /stats/user-courses — course + quiz stats */
