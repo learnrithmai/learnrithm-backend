@@ -138,7 +138,8 @@ describe('lesson quizzes', () => {
     h.update.mockResolvedValueOnce({ id: 'c1' });
     await updateCourse({ params: { id: 'c1' }, body: { access: { proOnly: true, lessonQuizzes: true } }, user: { id: 'u', email: 'owner@x.com' } } as unknown as Request, mockRes());
     const data = h.update.mock.calls[0][0].data;
-    expect(readCourseAccess(data.metadata)).toEqual({ proOnly: true, lessonQuizzes: true });
+    expect(readCourseAccess({ materials: data.metadata.upsert.update.materials })).toEqual({ proOnly: true, lessonQuizzes: true });
+    expect(data.metadata.upsert.set.materials).toBe(data.metadata.upsert.update.materials);
     expect(data.access).toBeUndefined();
   });
 });

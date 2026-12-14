@@ -402,8 +402,11 @@ export const updateCourse = async (req: Request, res: Response) => {
   if (course.userEmail !== user.email) return res.status(403).json({ success: false, message: "Unauthorized" });
 
   const { access, ...fields } = data;
-  const metadataPatch = access
-    ? { metadata: { ...((course.metadata as Record<string, unknown>) || {}), materials: materialsWithAccess(course.metadata, access) } as any }
+  // Update only metadata.materials: rewriting the whole composite fails on
+  // older rows whose stored metadata no longer matches the strict type.
+  const materials = access ? materialsWithAccess(course.metadata, access) : null;
+  const metadataPatch = materials
+    ? { metadata: { upsert: { set: { materials, focusAreas: [] }, update: { materials } } } as any }
     : {};
   const updatedCourse = await executeWithRetry(() =>
     prisma.course.update({
