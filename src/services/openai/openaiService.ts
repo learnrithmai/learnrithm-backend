@@ -269,6 +269,32 @@ export function quizBatchFocus(batchIndex: number, numberOfBatches: number, subt
   return `- This is part ${batchIndex + 1} of ${numberOfBatches} of one quiz; the other parts are written separately.${about} In this part, test ${angle}, so the parts do not repeat each other.`;
 }
 
+
+/** How many quiz batches may run at once for this model. */
+export function quizBatchConcurrency(model: string | undefined, batches: number): number {
+  const override = Number(process.env.QUIZ_BATCH_CONCURRENCY);
+  if (Number.isFinite(override) && override > 0) return Math.min(override, batches);
+  return /flash/i.test(model || "") && !/flashx/i.test(model || "") ? Math.min(2, batches) : batches;
+}
+
+/** Promise.allSettled over jobs, at most `limit` running at a time, results in order. */
+export async function settleWithConcurrency<T>(jobs: Array<() => Promise<T>>, limit: number): Promise<PromiseSettledResult<T>[]> {
+  const results: PromiseSettledResult<T>[] = new Array(jobs.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const i = next++;
+      try {
+        results[i] = { status: "fulfilled", value: await jobs[i]() };
+      } catch (reason) {
+        results[i] = { status: "rejected", reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, jobs.length)) }, worker));
+  return results;
+}
+
 class OpenAIService {
   private _openai: OpenAI | null = null;
   private model: string;
@@ -704,7 +730,7 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
     // Build per-batch prompts, then delegate each to generateQuizBatch (which
     // has its own built-in retry strategy). allSettled ensures one batch failure
     // doesn't reject the entire parallel run.
-    const batchPromises = Array.from({ length: numberOfBatches }, (_, batchIndex) => {
+    const batchJobs = Array.from({ length: numberOfBatches }, (_, batchIndex) => () => {
       const batchStartQuestion = batchIndex * questionsPerBatch + 1;
       const batchEndQuestion = Math.min(batchStartQuestion + questionsPerBatch - 1, numberOfQuestions);
       const batchQuestionCount = batchEndQuestion - batchStartQuestion + 1;
@@ -732,8 +758,10 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       return this.generateQuizBatch(batchIndex, numberOfBatches, systemPrompt, userPrompt);
     });
 
-    // Execute all batches in parallel — allSettled so one failure doesn't reject all
-    const settledResults = await Promise.allSettled(batchPromises);
+    // Free "flash" models only accept a couple of requests at a time and turn
+    // the rest away ("busy"); run batches in small waves there. Paid models
+    // keep running every batch at once. QUIZ_BATCH_CONCURRENCY overrides.
+    const settledResults = await settleWithConcurrency(batchJobs, quizBatchConcurrency(openaiConfig.model, numberOfBatches));
 
     // Partition into fulfilled / rejected
     const successfulContents: string[] = [];

@@ -19,7 +19,7 @@ import { generateAssignment, createAssignment } from "@/services/assignment/assi
 import { sendAssignmentEmail } from "@/utils/assignmentEmailUtils";
 import logger from "@/utils/chalkLogger";
 import { readCourseAccess, materialsWithAccess, lessonTeaser } from "@/services/course/courseAccess";
-import { getLessonQuiz, LessonQuizError } from "@/services/course/lessonQuizService";
+import { getLessonQuiz, LessonQuizError, storedLessonQuiz, contentWithLessonQuiz } from "@/services/course/lessonQuizService";
 import { isUserPro } from "@/utils/paymentUtils";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
@@ -1104,8 +1104,20 @@ export const lessonQuiz = async (req: Request, res: Response) => {
   }
 
   const target = "final" in parsed.data ? ("final" as const) : { module: parsed.data.module, lesson: parsed.data.lesson };
+  // Lesson quizzes are written once and kept on the lesson (copies carry them),
+  // so most learners get theirs instantly with no AI call.
+  if (target !== "final") {
+    const saved = storedLessonQuiz(course.content, target);
+    if (saved) return res.json({ success: true, quiz: { title: "", final: false, questions: saved, stored: true } });
+  }
   try {
     const quiz = await getLessonQuiz(course.id, course.originalCourseName || course.mainTopic || course.title, course.content, target);
+    if (target !== "final") {
+      // Re-read so a lesson saved meanwhile isn't overwritten.
+      const fresh = await prisma.course.findUnique({ where: { id: course.id }, select: { content: true } });
+      const next = fresh?.content ? contentWithLessonQuiz(fresh.content, target, quiz.questions) : null;
+      if (next) await prisma.course.update({ where: { id: course.id }, data: { content: next } }).catch(() => null);
+    }
     res.json({ success: true, quiz });
   } catch (error) {
     if (error instanceof LessonQuizError) {

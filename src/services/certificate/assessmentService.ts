@@ -19,6 +19,7 @@ import prisma from "@/config/db/prisma";
 import openaiService from "@/services/openai/openaiService";
 import { ENV } from "@/validations/envSchema";
 import logger from "@/utils/chalkLogger";
+import { parseContentSections } from "@/services/course/progressSync";
 import {
   ASSESSMENT_PASS_MARK,
   COURSE_ASSESSMENT_TYPE,
@@ -184,7 +185,47 @@ function shuffled(question: SealedQuestion): SealedQuestion {
   };
 }
 
+/**
+ * Courses whose lessons carry stored quizzes (lesson quizzes, see
+ * services/course/lessonQuizService) get their final paper drawn from those:
+ * a random spread across every lesson, no AI call, works on any model.
+ */
+export function questionsFromLessonQuizzes(content: string | null | undefined): SealedQuestion[] {
+  const groups: SealedQuestion[][] = [];
+  for (const section of parseContentSections(content) as any[]) {
+    for (const lesson of section?.subtopics || []) {
+      const qs = Array.isArray(lesson?.lessonQuiz) ? cleanStored(lesson.lessonQuiz) : [];
+      if (qs.length) groups.push([...qs].sort(() => crypto.randomInt(3) - 1));
+    }
+  }
+  if (groups.reduce((n, g) => n + g.length, 0) < ASSESSMENT_QUESTION_COUNT) return [];
+  // Visit lessons in random order, one question each, until the paper is full.
+  const order = groups.map((_, i) => i).sort(() => crypto.randomInt(3) - 1);
+  const picked: SealedQuestion[] = [];
+  for (let round = 0; picked.length < ASSESSMENT_QUESTION_COUNT; round++) {
+    let added = false;
+    for (const i of order) {
+      if (picked.length >= ASSESSMENT_QUESTION_COUNT) break;
+      const q = groups[i][round];
+      if (q) { picked.push(q); added = true; }
+    }
+    if (!added) break;
+  }
+  return picked;
+}
+
+function cleanStored(raw: unknown[]): SealedQuestion[] {
+  return raw.flatMap((q: any) =>
+    q && typeof q.question === "string" && Array.isArray(q.options) && q.options.length === 4 && Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4
+      ? [{ question: q.question, options: q.options.map(String), answer: q.answer, explanation: typeof q.explanation === "string" ? q.explanation : "" }]
+      : [],
+  );
+}
+
 async function writeQuestions(course: CertificateCourse): Promise<SealedQuestion[]> {
+  const fromLessons = questionsFromLessonQuizzes(course.content);
+  if (fromLessons.length >= ASSESSMENT_QUESTION_COUNT) return fromLessons;
+
   const lessons = courseLessons(course);
   const name = certificateCourseName(course);
   const topic = lessons.length

@@ -69,6 +69,49 @@ export function quizSource(content: string, target: { module: number; lesson: nu
   };
 }
 
+/** A quiz stored on the lesson itself (subtopic.lessonQuiz), if it is complete. */
+export function storedLessonQuiz(content: string, target: { module: number; lesson: number }): LessonQuizQuestion[] | null {
+  const lesson = parseContentSections(content)[target.module]?.subtopics?.[target.lesson];
+  const saved = lesson?.lessonQuiz;
+  if (!Array.isArray(saved)) return null;
+  const ok = saved.filter(
+    (q: any) =>
+      q && typeof q.question === "string" && Array.isArray(q.options) && q.options.length === 4 &&
+      Number.isInteger(q.answer) && q.answer >= 0 && q.answer < 4,
+  );
+  return ok.length >= LESSON_QUIZ_COUNT ? ok.slice(0, LESSON_QUIZ_COUNT) : null;
+}
+
+/** Course content with `questions` stored on that lesson (same JSON shape back). */
+export function contentWithLessonQuiz(
+  content: string,
+  target: { module: number; lesson: number },
+  questions: LessonQuizQuestion[],
+): string | null {
+  try {
+    const parsed = JSON.parse(content);
+    const sections = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sections) ? parsed.sections : null;
+    const lesson = sections?.[target.module]?.subtopics?.[target.lesson];
+    if (!lesson || typeof lesson !== "object") return null;
+    lesson.lessonQuiz = questions;
+    return JSON.stringify(parsed);
+  } catch {
+    return null;
+  }
+}
+
+/** Every stored lesson question in the course, grouped per lesson. */
+export function storedQuestionBank(content: string): LessonQuizQuestion[][] {
+  const groups: LessonQuizQuestion[][] = [];
+  parseContentSections(content).forEach((section: any, m: number) =>
+    (section?.subtopics || []).forEach((_: unknown, l: number) => {
+      const q = storedLessonQuiz(content, { module: m, lesson: l });
+      if (q) groups.push(q);
+    }),
+  );
+  return groups;
+}
+
 export async function getLessonQuiz(
   courseId: string,
   courseName: string,
