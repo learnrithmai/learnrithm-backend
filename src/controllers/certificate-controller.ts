@@ -19,6 +19,7 @@ import {
   CertificateNotEarnedError,
   certificateCourseName,
   certificateVerifyUrl,
+  certificatePdfAttachment,
   findCertificate,
   getCertificateEligibility,
   issueCertificate,
@@ -81,10 +82,10 @@ async function ownedCourse(
   return { course, learner: account };
 }
 
-function certificateEmail(name: string, courseName: string, certificateId: string): string {
+function certificateEmail(name: string, courseName: string, certificateId: string, hasPdf = false): string {
   const url = certificateVerifyUrl(certificateId);
   const safe = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  return `<p>Hi ${safe(name)},</p><p>Congratulations! You passed the final assessment and earned your certificate for <strong>${safe(courseName)}</strong>.</p><p><a href="${url}">View, download or share your certificate</a></p><p>Anyone you share that link with can confirm it is genuine.</p>`;
+  return `<p>Hi ${safe(name)},</p><p>Congratulations! You passed the final assessment and earned your certificate for <strong>${safe(courseName)}</strong>.${hasPdf ? " Your certificate is attached as a PDF." : ""}</p><p><a href="${url}">View, download or share your certificate</a></p><p>Anyone you share that link with can confirm it is genuine.</p>`;
 }
 
 /** GET /course/:id/certificate/eligibility */
@@ -151,12 +152,14 @@ export const submitAssessmentHandler = async (req: Request, res: Response) => {
       };
       if (issued.created) {
         const courseName = certificateCourseName(owned.course);
-        void sendEmail({
-          to: owned.learner.email,
-          from: "Peter from Learnrithm AI <noreply@learnrithm.com>",
-          subject: `Your certificate for ${courseName}`,
-          html: certificateEmail(issued.certificate.userName || "there", courseName, issued.certificate.certificateUUID),
-        })
+        void certificatePdfAttachment(issued.certificate.certificateUUID, courseName)
+          .then((attachments) => sendEmail({
+            to: owned.learner.email,
+            from: "Peter from Learnrithm AI <noreply@learnrithm.com>",
+            subject: `Your certificate for ${courseName}`,
+            html: certificateEmail(issued.certificate.userName || "there", courseName, issued.certificate.certificateUUID, attachments.length > 0),
+            attachments,
+          }))
           .then(() => prisma.certificate.update({ where: { id: issued.certificate.id }, data: { emailSent: true } }))
           .catch((err) => logger.warn(`[Certificate] email failed: ${err instanceof Error ? err.message : String(err)}`));
       }
@@ -180,12 +183,14 @@ export const claimCertificate = async (req: Request, res: Response) => {
   try {
     const { certificate, created } = await issueCertificate(owned.course, owned.learner);
     const courseName = certificate.courseName || certificateCourseName(owned.course);
-    void sendEmail({
-      to: owned.learner.email,
-      from: "Peter from Learnrithm AI <noreply@learnrithm.com>",
-      subject: `Your certificate for ${courseName}`,
-      html: certificateEmail(certificate.userName || "there", courseName, certificate.certificateUUID),
-    })
+    void certificatePdfAttachment(certificate.certificateUUID, courseName)
+      .then((attachments) => sendEmail({
+        to: owned.learner.email,
+        from: "Peter from Learnrithm AI <noreply@learnrithm.com>",
+        subject: `Your certificate for ${courseName}`,
+        html: certificateEmail(certificate.userName || "there", courseName, certificate.certificateUUID, attachments.length > 0),
+        attachments,
+      }))
       .then(() => prisma.certificate.update({ where: { id: certificate.id }, data: { emailSent: true } }))
       .catch((err) => logger.warn(`[Certificate] email failed: ${err instanceof Error ? err.message : String(err)}`));
 

@@ -234,6 +234,31 @@ export function certificateVerifyUrl(certificateId: string): string {
 }
 
 /**
+ * The certificate PDF (rendered by the web app's public generate-pdf route),
+ * as an email attachment. Empty when it can't be fetched: the email still
+ * carries the view/download link, so a PDF hiccup never blocks the email.
+ */
+export async function certificatePdfAttachment(
+  certificateId: string,
+  courseName: string,
+): Promise<Array<{ filename: string; content: Buffer; contentType: string }>> {
+  const base = certificateVerifyUrl(certificateId).replace(/\/certificates\/verify.*$/, "");
+  try {
+    const res = await fetch(`${base}/api/certificates/generate-pdf?id=${encodeURIComponent(certificateId)}`, {
+      signal: AbortSignal.timeout(20000),
+    });
+    const type = res.headers.get("content-type") || "";
+    if (!res.ok || !type.includes("pdf")) return [];
+    const content = Buffer.from(await res.arrayBuffer());
+    if (content.length < 500) return [];
+    const safe = courseName.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "course";
+    return [{ filename: `Learnrithm-certificate-${safe}.pdf`, content, contentType: "application/pdf" }];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * What anyone holding a certificate id may see. Never the learner's email
  * address or any internal id.
  */
