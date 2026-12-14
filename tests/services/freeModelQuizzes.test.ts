@@ -47,3 +47,19 @@ describe('stored lesson quizzes', () => {
     expect(questionsFromLessonQuizzes(JSON.stringify([{ title: 'M', subtopics: [{ title: 'L', lessonQuiz: q(4) }] }]))).toEqual([]);
   });
 });
+
+import { standalone, lessonPlainText } from '@/services/course/lessonQuizService';
+describe('standalone lesson questions', () => {
+  const base = { options: ['A. one', 'b', 'c', 'd'], answer: 0, explanation: '' };
+  it('removes references to the source text', () => {
+    expect(standalone({ ...base, question: 'According to the text, what is automation?' }).question).toBe('What is automation?');
+    expect(standalone({ ...base, question: "According to the 'Check yourself' section, where is the Chat ID set?" }).question).toBe('Where is the Chat ID set?');
+    expect(standalone({ ...base, question: 'Where should the token go according to the lesson?' }).question).toBe('Where should the token go?');
+    expect(standalone({ ...base, question: 'In Step 1, which trigger is used?' }).question).toBe('Which trigger is used?');
+    expect(standalone({ ...base, question: 'What is an API as described in the text?' }).question).toBe('What is an API?');
+    expect(standalone({ ...base, question: 'x?' }).options[0]).toBe('one');
+  });
+  it('drops Check yourself sections before the model reads the lesson', () => {
+    expect(lessonPlainText('Intro\n\n## Check yourself\n\n```question\nQ: a\nA: b\n```\n\n## Key takeaways')).not.toMatch(/Check yourself|Q: a/);
+  });
+});

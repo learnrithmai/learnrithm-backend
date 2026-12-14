@@ -41,6 +41,7 @@ const TTL_MS = 60 * 60 * 1000;
 export function lessonPlainText(theory: string): string {
   return (theory || "")
     .replace(/```question[\s\S]*?```/g, "")
+    .replace(/^#+\s*Check yourself\s*$/gim, "")
     .replace(/[#>*_`|]/g, " ")
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
@@ -112,6 +113,22 @@ export function storedQuestionBank(content: string): LessonQuizQuestion[][] {
   return groups;
 }
 
+const SOURCE_REF =
+  "(?:the (?:text|document|lesson(?: text)?|course(?: context)?|key takeaways|'?check yourself'? section)|step \\d+)";
+
+/** Questions must read on their own: drop "According to the text," etc. and A./B. option prefixes. */
+export function standalone(q: LessonQuizQuestion): LessonQuizQuestion {
+  let question = q.question
+    .replace(new RegExp(`^according to ${SOURCE_REF},?\\s*`, "i"), "")
+    .replace(new RegExp(`,?\\s*according to ${SOURCE_REF}`, "ig"), "")
+    .replace(/^In Step \d+,\s*/i, "")
+    .replace(/ (?:as )?(?:described|mentioned|addressed) in (?:the text|step \d+)/gi, "")
+    .replace(/\s+\?/, "?")
+    .trim();
+  question = question.charAt(0).toUpperCase() + question.slice(1);
+  return { ...q, question, options: q.options.map((o) => o.replace(/^[A-D][.)]\s+/, "")) };
+}
+
 export async function getLessonQuiz(
   courseId: string,
   courseName: string,
@@ -139,10 +156,10 @@ export async function getLessonQuiz(
         educationLevel: "university",
         language: "english",
         subtopics: source.lessons.slice(0, 30),
-        documentContent: `Only ask about what this lesson text teaches.\n\n${source.text}`,
+        documentContent: `Only ask about what this lesson text teaches. Ask each question on its own: never refer to "the text", "the document", "the lesson", a section or a step.\n\n${source.text}`,
       });
       const parsed = JSON.parse(result.content) as { questions?: unknown };
-      const merged = [...collected, ...cleanGeneratedQuestions(parsed.questions)];
+      const merged = [...collected, ...cleanGeneratedQuestions(parsed.questions).map(standalone)];
       const unique = new Map(merged.map((q) => [q.question.toLowerCase(), q]));
       collected = dropNearDuplicates(Array.from(unique.values()));
     } catch (error) {
