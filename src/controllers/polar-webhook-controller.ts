@@ -79,12 +79,25 @@ function getPurchasedAt(data: PolarWebhookEvent['data']): Date {
     return new Date();
 }
 
-function getPlanType(productName: string, recurringInterval?: string): 'charged_monthly' | 'charged_yearly' {
-    if (recurringInterval) {
-        return recurringInterval === 'month' ? 'charged_monthly' : 'charged_yearly';
-    }
-    // Fallback to product name detection
-    return productName.toLowerCase().includes('monthly') ? 'charged_monthly' : 'charged_yearly';
+type PolarPlan =
+    | 'charged_weekly' | 'charged_monthly' | 'charged_yearly'
+    | 'trial_weekly' | 'trial_monthly' | 'trial_yearly';
+
+/**
+ * Plan from the billing interval. Weekly is its own plan: before, anything
+ * that wasn't 'month' became yearly, so a weekly subscriber was granted a
+ * year. A subscription in its free trial is recorded as trial_* (still Pro).
+ */
+export function getPlanType(productName: string, recurringInterval?: string | null, status?: string | null): PolarPlan {
+    const name = (productName || '').toLowerCase();
+    const interval = (recurringInterval || '').toLowerCase();
+    const period: 'weekly' | 'monthly' | 'yearly' =
+        interval === 'week' || (!interval && name.includes('week'))
+            ? 'weekly'
+            : interval === 'month' || (!interval && name.includes('month'))
+                ? 'monthly'
+                : 'yearly';
+    return `${status === 'trialing' ? 'trial' : 'charged'}_${period}` as PolarPlan;
 }
 
 async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
@@ -191,7 +204,7 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
     // Update user plan based on recurring interval
     const subscriptionData = data.subscription;
     const recurringInterval =
-        data.recurring_interval ?? data.product?.recurring_interval ?? (subscriptionData?.id ? 'year' : 'month');
+        data.recurring_interval ?? data.product?.recurring_interval ?? undefined;
     const planType = getPlanType(productName, recurringInterval);
     await applyUserEntitlement(user.id, {
         isPro: true,
@@ -307,7 +320,7 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
             userId: user.id,
             email: user.email,
             name: user.name ?? null,
-            planLabel: planType === 'charged_yearly' ? 'yearly' : 'monthly',
+            planLabel: planType.endsWith('yearly') ? 'yearly' : planType.endsWith('weekly') ? 'weekly' : 'monthly',
             planEndsAt: polarEndsDate,
             source: 'polar',
         }).catch(() => {});
@@ -415,8 +428,8 @@ async function handleSubscriptionCreated(event: PolarWebhookEvent): Promise<void
         create: subscriptionData
     });
 
-    // Update user plan based on recurring interval
-    const planType = getPlanType(productName, data.recurring_interval);
+    // Update user plan based on recurring interval (trialing → trial_*)
+    const planType = getPlanType(productName, data.recurring_interval ?? data.product?.recurring_interval, data.status);
     await applyUserEntitlement(user.id, {
         isPro: true,
         plan: planType,
@@ -538,8 +551,8 @@ async function handleSubscriptionUpdated(event: PolarWebhookEvent): Promise<void
     });
 
     // Update user plan based on status and recurring interval
-    if (status === 'active') {
-        const planType = getPlanType(productName, data.recurring_interval);
+    if (status === 'active' || status === 'trialing') {
+        const planType = getPlanType(productName, data.recurring_interval ?? data.product?.recurring_interval, status);
         await applyUserEntitlement(user.id, {
             isPro: true,
             plan: planType,
