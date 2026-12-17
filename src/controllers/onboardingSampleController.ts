@@ -37,6 +37,8 @@ import {
 
 /** Number of questions served per onboarding request. */
 const ONBOARDING_QUESTION_COUNT = 3;
+/** Most questions a caller may ask for with ?count=. */
+const MAX_ONBOARDING_QUESTION_COUNT = 5;
 
 /**
  * Response question shape. Same as the bank's `OnboardingSampleQuestion` plus
@@ -215,12 +217,17 @@ export const getOnboardingSample = async (
   const promptSubject = rawSubject.trim(); // original case for the AI prompt
   const level =
     typeof req.query.level === "string" ? req.query.level.trim() : undefined;
+  // Optional ?count= (1–5); the app asks for the default 3, the web signup 5.
+  const requested = parseInt(String(req.query.count ?? ""), 10);
+  const count = Number.isFinite(requested)
+    ? Math.min(MAX_ONBOARDING_QUESTION_COUNT, Math.max(1, requested))
+    : ONBOARDING_QUESTION_COUNT;
 
   // ── Primary: AI-generated questions on the user's subject ──────────────
   try {
     const aiResult = await openaiService.generateQuiz({
       topic: promptSubject || "general knowledge",
-      numberOfQuestions: ONBOARDING_QUESTION_COUNT,
+      numberOfQuestions: count,
       difficulty: "easy",
       educationLevel: level,
     });
@@ -240,8 +247,8 @@ export const getOnboardingSample = async (
       .map((q, i) => mapAiQuestion(q, normalized, i))
       .filter((q): q is OnboardingResponseQuestion => q !== null);
 
-    if (mapped.length >= ONBOARDING_QUESTION_COUNT) {
-      const questions = mapped.slice(0, ONBOARDING_QUESTION_COUNT);
+    if (mapped.length >= Math.min(count, ONBOARDING_QUESTION_COUNT)) {
+      const questions = mapped.slice(0, count);
       const withVideos = await attachExplanationVideos(questions, promptSubject);
       res.status(200).json(withVideos);
       return;
