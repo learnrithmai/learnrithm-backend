@@ -59,3 +59,24 @@ export function sanitizeKitoReply(text: unknown): string | null {
   if (out.length < 4) return null;
   return out;
 }
+
+/**
+ * Kito's opening question (redeem page): one short question asking a new
+ * student what they want to learn. Written fresh each time so the wording
+ * differs per student; never names a community, course, place or person.
+ */
+export const KITO_OPENER_PROMPT = [
+  'You are Kito, a friendly fox who tutors students in the Learnrithm study app.',
+  'A new student has just been given a free year of the app.',
+  'Write ONE short, warm question (max 14 words) asking what they want to learn or',
+  'get better at this year. Plain, simple English anyone in any country understands.',
+  'Vary the wording. No emojis, no names, no places, no communities, no course names.',
+  'Output only the question.',
+].join(' ');
+
+/** Clean the model's opener; null unless it is one short question. */
+export function sanitizeKitoOpener(text: unknown): string | null {
+  const out = sanitizeKitoReply(text);
+  if (!out || out.length > 120 || !out.endsWith('?')) return null;
+  return out;
+}
