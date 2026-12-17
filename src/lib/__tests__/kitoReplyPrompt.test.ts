@@ -1,7 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { sanitizeKitoOpener, buildKitoPrompt, sanitizeKitoReply, sanitizeTurns, scrub } from '@/lib/kitoReplyPrompt';
+import { buildOpenerPrompt, sanitizeKitoOpener, buildKitoPrompt, sanitizeKitoReply, sanitizeTurns, scrub } from '@/lib/kitoReplyPrompt';
 
 describe('kitoReplyPrompt', () => {
+  it('builds a lesson opener around the scrubbed topic', () => {
+    const p = buildOpenerPrompt('lesson', 'Photosynthesis, mail a@b.com');
+    expect(p.user).toContain('Photosynthesis');
+    expect(p.user).not.toContain('a@b.com');
+    expect(p.system).toContain('lesson');
+    expect(buildOpenerPrompt(undefined, undefined).user).toBe('Write the question.');
+  });
   it('accepts only one short question as an opener', () => {
     expect(sanitizeKitoOpener('"What do you want to get better at this year?"')).toBe('What do you want to get better at this year?');
     expect(sanitizeKitoOpener('Welcome to Learnrithm.')).toBeNull();

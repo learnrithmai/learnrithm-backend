@@ -9,7 +9,7 @@
 
 export const KITO_SYSTEM_PROMPT = [
   'You are Kito, a friendly fox who tutors students in the Learnrithm study app.',
-  'A new student is answering short setup questions. Reply to their latest answer',
+  'A student is answering your short questions in the app. Reply to their latest answer',
   'in ONE or TWO short sentences (max 30 words): warm, specific to what they said,',
   'and encouraging. Mention a concrete detail about their subject or goal when you can.',
   'Never ask a question back. No emojis, no lists, no markdown. Never repeat personal',
@@ -79,4 +79,33 @@ export function sanitizeKitoOpener(text: unknown): string | null {
   const out = sanitizeKitoReply(text);
   if (!out || out.length > 120 || !out.endsWith('?')) return null;
   return out;
+}
+
+export type KitoOpenerKind = 'redeem' | 'lesson' | 'result' | 'dashboard';
+
+/**
+ * The opener prompt for a screen. `topic` is what the student is looking at
+ * (lesson title, quiz topic and score); scrubbed and capped.
+ */
+export function buildOpenerPrompt(kind: unknown, topic: unknown): { system: string; user: string } {
+  const t = scrub(topic, 160);
+  switch (kind) {
+    case 'lesson':
+      return {
+        system: `${KITO_SYSTEM_PROMPT.split('. A student is')[0]}. Ask the student ONE short, friendly question (max 18 words) that checks they understood the lesson or invites them to apply it. Simple English. No emojis. Output only the question.`,
+        user: `The lesson is: ${t || 'a study topic'}. Write the question.`,
+      };
+    case 'result':
+      return {
+        system: `${KITO_SYSTEM_PROMPT.split('. A student is')[0]}. The student just finished a quiz. Ask ONE short, kind question (max 16 words) about which part felt hardest or what they want to review. Simple English. No emojis. Output only the question.`,
+        user: `Quiz: ${t || 'a study topic'}. Write the question.`,
+      };
+    case 'dashboard':
+      return {
+        system: `${KITO_SYSTEM_PROMPT.split('. A student is')[0]}. Ask the student ONE short, warm question (max 14 words) about what they want to study or work on today. Vary the wording. Simple English. No emojis. Output only the question.`,
+        user: t ? `They are studying: ${t}. Write the question.` : 'Write the question.',
+      };
+    default:
+      return { system: KITO_OPENER_PROMPT, user: 'Write the question.' };
+  }
 }
