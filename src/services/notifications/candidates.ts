@@ -50,6 +50,8 @@ import { QUIZ_PERFORMANCE_TEMPLATES } from '@/notifications/templates/quizPerfor
 import { MILESTONE_TEMPLATES } from '@/notifications/templates/milestone';
 import { REENGAGEMENT_TEMPLATES } from '@/notifications/templates/reengagement';
 import { localDayString } from '@/utils/streakEngine';
+import { COMEBACK_TEMPLATES } from '@/notifications/templates/comeback';
+import { comebackCandidate } from '@/services/notifications/comebackRules';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -72,7 +74,8 @@ const ALL_TEMPLATES: NotificationTemplateEntry[] = [
   ...LESSON_TEMPLATES,
   ...QUIZ_TEMPLATES,
   ...QUIZ_PERFORMANCE_TEMPLATES,
-  ...REENGAGEMENT_TEMPLATES
+  ...REENGAGEMENT_TEMPLATES,
+  ...COMEBACK_TEMPLATES
 ];
 
 /** Find the first template entry whose reason matches. Undefined if none. */
@@ -250,7 +253,9 @@ export async function generateCandidates(
     streakAtRiskCandidate,
     milestoneCandidate,
     dailyCandidate,
-    courseContinuationCandidate,
+    // comebackCandidate supersedes courseContinuationCandidate (it carries the
+    // per-course 3-day cap and "lesson N is next" copy).
+    comebackCandidate,
     abandonedQuizCandidate,
     reengagementCandidate
   ];

@@ -59,6 +59,13 @@ export enum NotificationReason {
   REENGAGEMENT_UNFINISHED = 'REENGAGEMENT_UNFINISHED',
   REENGAGEMENT_HABIT = 'REENGAGEMENT_HABIT',
   REENGAGEMENT_FINAL = 'REENGAGEMENT_FINAL',
+  // "Bring them back" rules (services/notifications/comebackRules.ts)
+  COMEBACK_COURSE = 'COMEBACK_COURSE',
+  COMEBACK_LEVEL_CLOSE = 'COMEBACK_LEVEL_CLOSE',
+  COMEBACK_WEEKLY_RECAP = 'COMEBACK_WEEKLY_RECAP',
+  COMEBACK_FRESH_WEEK = 'COMEBACK_FRESH_WEEK',
+  COMEBACK_LEADERBOARD_PASSED = 'COMEBACK_LEADERBOARD_PASSED',
+  COMEBACK_WE_MISS_YOU = 'COMEBACK_WE_MISS_YOU',
   WELCOME_PRO = 'WELCOME_PRO',
   LIMIT_WARNING = 'LIMIT_WARNING',
   LIMIT_REACHED = 'LIMIT_REACHED',
@@ -245,4 +252,37 @@ export function idempotencyKey(
   entityId?: string
 ): string {
   return [userId, reason, localDate, entityId ?? 'none'].join(':');
+}
+
+// ─── Re-engagement group ("bring them back") ─────────────────────────────────
+
+/**
+ * Every reason that counts as a re-engagement push. At most ONE of these goes
+ * out per user per local day (streak messages are separate and unaffected).
+ */
+export const REENGAGEMENT_GROUP_REASONS: ReadonlySet<string> = new Set<string>([
+  NotificationReason.REENGAGEMENT_UNFINISHED,
+  NotificationReason.REENGAGEMENT_HABIT,
+  NotificationReason.REENGAGEMENT_FINAL,
+  NotificationReason.COURSE_CONTINUATION,
+  NotificationReason.COMEBACK_COURSE,
+  NotificationReason.COMEBACK_LEVEL_CLOSE,
+  NotificationReason.COMEBACK_WEEKLY_RECAP,
+  NotificationReason.COMEBACK_FRESH_WEEK,
+  NotificationReason.COMEBACK_LEADERBOARD_PASSED,
+  NotificationReason.COMEBACK_WE_MISS_YOU
+]);
+
+/**
+ * Keep only the first (highest-ranked) re-engagement candidate in an already
+ * ranked list; everything else passes through untouched. Pure.
+ */
+export function limitReengagementToOne<T extends { reason: string }>(ranked: T[]): T[] {
+  let seen = false;
+  return ranked.filter((c) => {
+    if (!REENGAGEMENT_GROUP_REASONS.has(c.reason)) return true;
+    if (seen) return false;
+    seen = true;
+    return true;
+  });
 }

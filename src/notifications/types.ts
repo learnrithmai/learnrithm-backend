@@ -43,6 +43,12 @@ export interface TemplateVars {
   participantName?: string;
   total?: number;
   quizTitle?: string;
+  /** Comeback rules: next lesson number, XP to next level, weekly recap counts. */
+  lessonNumber?: number;
+  xpToNext?: number;
+  lessonsThisWeek?: number;
+  quizzesThisWeek?: number;
+  xpThisWeek?: number;
 }
 
 /** A single rendered notification message. */

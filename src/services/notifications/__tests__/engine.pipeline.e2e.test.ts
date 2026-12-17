@@ -30,13 +30,17 @@ vi.mock('@/config/db/prisma', () => {
   const mock = {
     user: { findUnique: vi.fn() },
     userProgress: { findUnique: vi.fn() },
-    userCourse: { findFirst: vi.fn(), count: vi.fn() },
+    userCourse: { findFirst: vi.fn(), count: vi.fn(), findMany: vi.fn() },
+    userActivityEvent: { findFirst: vi.fn() },
+    subtopicCompletion: { count: vi.fn() },
+    xpEvent: { groupBy: vi.fn(), aggregate: vi.fn() },
     quizResult: { count: vi.fn(), findFirst: vi.fn() },
     course: { findUnique: vi.fn() },
     device: { count: vi.fn(), findFirst: vi.fn() },
     notificationLog: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
+      count: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
     },
@@ -156,6 +160,14 @@ function applyDefaults() {
     progress: 0.4,
   });
   mp.userCourse.count.mockResolvedValue(1);
+  // Comeback rules (course rule fires: idle 5d, no nudge in 3d).
+  const anyMp = prisma as any;
+  anyMp.userCourse.findMany.mockResolvedValue([{ courseId: 'course-algebra' }]);
+  anyMp.userActivityEvent.findFirst.mockResolvedValue(null);
+  anyMp.subtopicCompletion.count.mockResolvedValue(2);
+  anyMp.xpEvent.groupBy.mockResolvedValue([]);
+  anyMp.xpEvent.aggregate.mockResolvedValue({ _sum: { amount: 0n } });
+  anyMp.notificationLog.count.mockResolvedValue(0);
   mp.quizResult.count.mockResolvedValue(0);
   mp.quizResult.findFirst.mockResolvedValue(null); // no abandoned quiz
   mp.course.findUnique.mockResolvedValue({ title: 'Algebra 101', mainTopic: 'Math' });
@@ -344,10 +356,11 @@ describe('runEngineForUser — dedup', () => {
 
     const result = await runEngineForUser(USER_ID, NOW);
 
-    // All 4 candidates generated; streak deduped → 3 survivors → 3 sent
-    // (course-continuation, daily, reengagement). None is the streak.
-    expect(result).toEqual({ candidates: 4, sent: 3 });
-    expect(mockSend).toHaveBeenCalledTimes(3);
+    // All 4 candidates generated; streak deduped → 3 survivors; only one
+    // re-engagement push per day (course beats the ladder) → 2 sent
+    // (course-continuation, daily). None is the streak.
+    expect(result).toEqual({ candidates: 4, sent: 2 });
+    expect(mockSend).toHaveBeenCalledTimes(2);
     expect(sentTypes()).not.toContain(NotificationType.STREAK_AT_RISK);
     expect(sentTypes()).toContain(NotificationType.COURSE_CONTINUATION);
     expect(sentTypes()).toContain(NotificationType.DAILY_LEARNING);

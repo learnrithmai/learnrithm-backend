@@ -24,7 +24,7 @@ import {
 } from '@/services/notifications/eligibility';
 import { defaultRanker } from '@/services/notifications/ranker';
 import { sendCandidate } from '@/services/notifications/sender';
-import { NotificationReason } from '@/notifications/constants';
+import { NotificationReason, limitReengagementToOne } from '@/notifications/constants';
 import type { NotificationCandidate } from '@/notifications/types';
 
 /**
@@ -107,7 +107,8 @@ export async function runEngineForUser(
     }
 
     // (4) Rank. The ranker is pure — no IO — and may reorder/drop candidates.
-    const ranked = defaultRanker.rank(survivors, ctx);
+    // At most one re-engagement push per user per day (streak pushes unaffected).
+    const ranked = limitReengagementToOne(defaultRanker.rank(survivors, ctx));
     if (ranked.length === 0) {
       return { candidates: candidates.length, sent: 0 };
     }
