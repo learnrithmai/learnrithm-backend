@@ -9,10 +9,15 @@ describe('kitoReplyPrompt', () => {
     expect(p.system).toContain('lesson');
     expect(buildOpenerPrompt(undefined, undefined).user).toBe('Write the question.');
   });
+  it('builds a step rephrase using earlier answers', () => {
+    const p = buildOpenerPrompt('step', 'What are you studying?', [{ question: 'Grades?', answer: 'Average' }]);
+    expect(p.user).toContain('Student: Average');
+    expect(p.user).toContain('Setup question: What are you studying?');
+  });
   it('accepts only one short question as an opener', () => {
     expect(sanitizeKitoOpener('"What do you want to get better at this year?"')).toBe('What do you want to get better at this year?');
     expect(sanitizeKitoOpener('Welcome to Learnrithm.')).toBeNull();
-    expect(sanitizeKitoOpener('x'.repeat(130) + '?')).toBeNull();
+    expect(sanitizeKitoOpener('x'.repeat(190) + '?')).toBeNull();
   });
   it('strips emails and phone numbers', () => {
     expect(scrub('mail me at a.b@x.com or +234 803 555 1234', 200)).toBe('mail me at [email] or [number]');

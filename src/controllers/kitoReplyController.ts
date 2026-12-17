@@ -43,14 +43,14 @@ export const KitoReplyHandler = asyncWrapper(async (req: Request, res: Response)
 export const KitoOpenerHandler = asyncWrapper(async (req: Request, res: Response) => {
   try {
     // Optional: { kind: 'redeem' | 'lesson' | 'result' | 'dashboard', topic }.
-    const prompt = buildOpenerPrompt(req.body?.kind, req.body?.topic);
+    const prompt = buildOpenerPrompt(req.body?.kind, req.body?.topic, req.body?.context);
     const result = await openaiService.chatCompletion(
       [
         { role: 'system', content: prompt.system },
         { role: 'user', content: prompt.user },
       ],
       // Warm on purpose: the wording should differ per student.
-      { temperature: 1, maxTokens: 40, timeoutMs: 10000 },
+      { temperature: 1, maxTokens: 60, timeoutMs: 10000 },
     );
     res.status(200).json({ question: sanitizeKitoOpener(result.content) });
   } catch {

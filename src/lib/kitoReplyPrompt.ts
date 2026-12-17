@@ -77,19 +77,31 @@ export const KITO_OPENER_PROMPT = [
 /** Clean the model's opener; null unless it is one short question. */
 export function sanitizeKitoOpener(text: unknown): string | null {
   const out = sanitizeKitoReply(text);
-  if (!out || out.length > 120 || !out.endsWith('?')) return null;
+  if (!out || out.length > 180 || !out.endsWith('?')) return null;
   return out;
 }
 
-export type KitoOpenerKind = 'redeem' | 'lesson' | 'result' | 'dashboard';
+export type KitoOpenerKind = 'redeem' | 'lesson' | 'result' | 'dashboard' | 'step';
 
 /**
  * The opener prompt for a screen. `topic` is what the student is looking at
  * (lesson title, quiz topic and score); scrubbed and capped.
  */
-export function buildOpenerPrompt(kind: unknown, topic: unknown): { system: string; user: string } {
+export function buildOpenerPrompt(kind: unknown, topic: unknown, context?: unknown): { system: string; user: string } {
   const t = scrub(topic, 160);
   switch (kind) {
+    case 'step': {
+      // Onboarding: Kito asks the step's question in his own words, shaped by
+      // what this student already said, so no two students get the same text.
+      // The meaning must stay the same: the step's answer choices still apply.
+      const prior = sanitizeTurns(context)
+        .map((c) => `Kito asked: ${c.question} / Student: ${c.answer}`)
+        .join('\n');
+      return {
+        system: `${KITO_SYSTEM_PROMPT.split('. A student is')[0]}. Rewrite the setup question below as ONE short, warm question in your own words (max 22 words), keeping exactly the same meaning so the same answer choices still fit. If it helps, refer naturally to something the student said before (never their name). Simple English. No emojis. Output only the question.`,
+        user: `${prior ? `Earlier:\n${prior}\n\n` : ''}Setup question: ${t || 'What do you want to learn?'}`,
+      };
+    }
     case 'lesson':
       return {
         system: `${KITO_SYSTEM_PROMPT.split('. A student is')[0]}. Ask the student ONE short, friendly question (max 18 words) that checks they understood the lesson or invites them to apply it. Simple English. No emojis. Output only the question.`,
