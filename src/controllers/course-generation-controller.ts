@@ -14,6 +14,7 @@ import { canGenerateCourse } from "@/utils/usageUtils";
 import { startCourseGenerationJob } from "@/services/course/courseGenerationJobs";
 import { getJobAnywhere, cancelPersistedJob } from "@/services/jobs/jobStore";
 import { markJobPolled } from "@/services/jobs/backgroundJobs";
+import { markUserPolled } from "@/services/jobs/pollPresence";
 
 export { isJobStale } from "@/services/course/courseGenerationJobs";
 
@@ -126,6 +127,7 @@ export const getJobStatus = async (
 
   // The app is on screen polling — background jobs skip the completion push.
   markJobPolled(jobId);
+  markUserPolled(userId);
 
   const responseData = {
     jobId: job.jobId,

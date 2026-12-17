@@ -43,6 +43,10 @@ vi.mock('@/services/notifications/sender', () => ({
   sendImmediateNotification: vi.fn().mockResolvedValue({ success: true }),
 }));
 
+vi.mock('@/services/scheduler/streakReminderService', () => ({
+  wasStreakNudgedToday: vi.fn().mockResolvedValue(false),
+}));
+
 // ─── Imports (after mocks) ───────────────────────────────────────────────────
 
 import prisma from '@/config/db/prisma';
@@ -50,7 +54,7 @@ import * as notificationRouter from '@/services/notificationRouter';
 import * as notificationSender from '@/services/notifications/sender';
 import { NotificationType, NotificationReason } from '@/notifications/constants';
 import { applyStreakAdvanceOnActivity } from '@/services/streakService';
-import { runStreakAtRiskSweep } from '@/services/scheduler/streakReminderService';
+import { wasStreakNudgedToday } from '@/services/scheduler/streakReminderService';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -219,89 +223,35 @@ describe('applyStreakAdvanceOnActivity', () => {
   });
 });
 
-// ─── runStreakAtRiskSweep ────────────────────────────────────────────────────
+describe('streak saved push (closes the at-risk loop)', () => {
+  const now = new Date('2026-08-12T21:10:00Z');
+  const yesterday = new Date('2026-08-11T10:00:00Z');
 
-describe('runStreakAtRiskSweep', () => {
-  const targetHour = 20; // NOTIFICATION_CONFIG.streakAtRiskLocalHour
-
-  /** Wire the device + user candidate queries for a single user. */
-  function mockCandidate(timezone: string, userId = 'u1') {
-    (prisma.device.findMany as unknown as Mock).mockResolvedValue([]);
-    (prisma.user.findMany as unknown as Mock)
-      .mockResolvedValueOnce([{ id: userId, timezone }])
-      .mockResolvedValueOnce([]);
-    // Gate 1.5 — the sweep pushes via the legacy User token; user must be pushable.
-    (prisma.user.findUnique as unknown as Mock).mockResolvedValue({
-      expoPushToken: 'ExponentPushToken[aaa]',
-      notificationsEnabled: true,
-    });
-    (prisma.notificationLog.findFirst as unknown as Mock).mockResolvedValue(null);
-    (prisma.notificationLog.create as unknown as Mock).mockResolvedValue({});
-    sendNotification().mockResolvedValue({ success: true, service: 'expo' });
-  }
-
-  it('fires only when localHour === config target (UTC 20:00 vs 21:00)', async () => {
-    // 20:00 UTC with tz=UTC → local hour 20 == target → sends.
-    mockCandidate('UTC');
-    (prisma.userProgress.findUnique as unknown as Mock).mockResolvedValue(
-      makeProgress({ currentStreak: 4, lastActive: new Date('2026-08-11T10:00:00Z') })
+  it('no push for a plain extension when no at-risk nudge went out today', async () => {
+    (wasStreakNudgedToday as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false);
+    userProgressFindUnique().mockResolvedValue(
+      makeProgress({ currentStreak: 4, maxStreak: 4, lastActive: yesterday })
     );
-    const fired = await runStreakAtRiskSweep(new Date('2026-08-12T20:30:00Z'));
-    expect(fired.notified).toBe(1);
-
-    // Reset + 21:00 UTC → local hour 21 != target → skip.
-    vi.clearAllMocks();
-    mockCandidate('UTC');
-    (prisma.userProgress.findUnique as unknown as Mock).mockResolvedValue(
-      makeProgress({ currentStreak: 4, lastActive: new Date('2026-08-11T10:00:00Z') })
-    );
-    const skipped = await runStreakAtRiskSweep(new Date('2026-08-12T21:30:00Z'));
-    expect(skipped.notified).toBe(0);
-    expect(sendNotification()).not.toHaveBeenCalled();
+    const { result } = await applyStreakAdvanceOnActivity('u1', now);
+    await flushSideEffects();
+    await flushSideEffects();
+    expect(result.newStreak).toBe(5);
+    expect(sendImmediate()).not.toHaveBeenCalled();
   });
 
-  it('dedups via NotificationLog.idempotencyKey (already sent → skip)', async () => {
-    mockCandidate('UTC');
-    (prisma.userProgress.findUnique as unknown as Mock).mockResolvedValue(
-      makeProgress({ currentStreak: 4, lastActive: new Date('2026-08-11T10:00:00Z') })
+  it('"streak saved" STREAK_EXTENDED push after an at-risk nudge', async () => {
+    (wasStreakNudgedToday as ReturnType<typeof vi.fn>).mockResolvedValueOnce(true);
+    userProgressFindUnique().mockResolvedValue(
+      makeProgress({ currentStreak: 4, maxStreak: 4, lastActive: yesterday })
     );
-    (prisma.notificationLog.findFirst as unknown as Mock).mockResolvedValue({ id: 'log-1' });
-
-    const { notified } = await runStreakAtRiskSweep(new Date('2026-08-12T20:30:00Z'));
-
-    expect(notified).toBe(0);
-    expect(sendNotification()).not.toHaveBeenCalled();
-    // The create is what would record the send — must not run on a dup.
-    expect(prisma.notificationLog.create as unknown as Mock).not.toHaveBeenCalled();
-  });
-
-  it('skips users already active today (their TZ)', async () => {
-    mockCandidate('UTC');
-    (prisma.userProgress.findUnique as unknown as Mock).mockResolvedValue(
-      makeProgress({ currentStreak: 4, lastActive: new Date('2026-08-12T05:00:00Z') }) // same UTC day
-    );
-
-    const { notified } = await runStreakAtRiskSweep(new Date('2026-08-12T20:30:00Z'));
-
-    expect(notified).toBe(0);
-    expect(sendNotification()).not.toHaveBeenCalled();
-  });
-
-  it('uses calm Learnrithm voice (no emoji spam, uses streak number)', async () => {
-    mockCandidate('UTC');
-    (prisma.userProgress.findUnique as unknown as Mock).mockResolvedValue(
-      makeProgress({ currentStreak: 9, lastActive: new Date('2026-08-11T10:00:00Z') })
-    );
-
-    await runStreakAtRiskSweep(new Date('2026-08-12T20:30:00Z'));
-
-    expect(sendNotification()).toHaveBeenCalledTimes(1);
-    const [, , title, body, data] = sendNotification().mock.calls[0];
-    expect(title).toBe('9-day streak');
-    expect(body).toMatch(/9-day streak is still alive/);
-    expect(body).not.toMatch(/🔥|!!!|Don't lose/i);
-    expect(data).toEqual(
-      expect.objectContaining({ streak: 9, reason: 'STREAK_AT_RISK' })
+    await applyStreakAdvanceOnActivity('u1', now);
+    await flushSideEffects();
+    await flushSideEffects();
+    expect(sendImmediate()).toHaveBeenCalledWith(
+      NotificationReason.STREAK_EXTENDED,
+      'u1',
+      expect.objectContaining({ streak: 5 }),
+      expect.objectContaining({ entityType: 'streak' })
     );
   });
 });

@@ -42,6 +42,7 @@ import topicRouter from "./topic";
 import leaderboardRouter from "./leaderboard";
 import adsRouter from "./ads";
 import onboardingChatRouter from "./onboardingChat";
+import internalCronRouter from "./internalCron";
 import { kitoReplyRateLimiter } from "@/middleware/rateLimiter/kitoReplyRateLimiter";
 
 const router = Router();
@@ -60,6 +61,7 @@ if (isDev) {
 //*  --------- Public routes ---------------
 router.use(appRedirectRouter); // smart redirect page for email deep links (/o/a/:id)
 router.use("/health", healthRouter);
+router.use("/internal", internalCronRouter); // Worker scheduled() → streak sweep / engine tick (secret-guarded)
 router.use("/auth", authRouter);
 router.use("/oauth", oauthRouter);
 router.use("/mcp", mcpApiRouter); // MCP connector: consent + Connected AI (session auth per route)

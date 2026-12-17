@@ -149,7 +149,7 @@ describe('POST /api/v2/notifications/expo-token', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ success: true, deviceId: 'dev-42', multiDevice: true });
+    expect(res.body).toEqual({ success: true, deviceId: 'dev-42', multiDevice: true, timezoneSaved: false });
     expect(mocks.upsertDevice).toHaveBeenCalledTimes(1);
     expect(mocks.upsertDevice).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'u1', pushToken: TOKEN_A, platform: 'ios' })
@@ -186,6 +186,32 @@ describe('POST /api/v2/notifications/expo-token', () => {
         where: { id: 'u1' },
         data: { timezone: 'America/New_York' },
       })
+    );
+  });
+
+  it('ignores an invalid timezone (still registers, timezoneSaved:false, User untouched)', async () => {
+    mocks.userTimezoneUpdate.mockClear();
+    const res = await auth('post', '/api/v2/notifications/expo-token').send({
+      expoToken: TOKEN_A,
+      platform: 'ios',
+      timezone: 'Mars/Olympus_Mons',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.timezoneSaved).toBe(false);
+    expect(mocks.userTimezoneUpdate).not.toHaveBeenCalled();
+  });
+
+  it('stores a valid IANA timezone and reports timezoneSaved:true', async () => {
+    mocks.userTimezoneUpdate.mockClear();
+    const res = await auth('post', '/api/v2/notifications/expo-token').send({
+      expoToken: TOKEN_A,
+      platform: 'ios',
+      timezone: 'Africa/Lagos',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.timezoneSaved).toBe(true);
+    expect(mocks.userTimezoneUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'u1' }, data: { timezone: 'Africa/Lagos' } })
     );
   });
 

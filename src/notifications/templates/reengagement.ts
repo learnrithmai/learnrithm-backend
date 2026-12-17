@@ -113,6 +113,12 @@ export const REENGAGEMENT_TEMPLATES: NotificationTemplateEntry[] = [
       (): RenderedMessage => ({
         title: 'A small step',
         body: 'No pressure — five minutes is enough to keep the habit alive.'
+      }),
+
+      // 5 — Gentle "we miss you" (the ladder stops after reengagementMaxDay).
+      (): RenderedMessage => ({
+        title: 'We miss you 👋',
+        body: 'Your lessons are right where you left them. Five minutes is plenty.'
       })
     ]
   },

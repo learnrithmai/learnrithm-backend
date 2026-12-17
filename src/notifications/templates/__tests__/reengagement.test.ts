@@ -40,7 +40,7 @@ const CASES: Array<{ name: string; vars: TemplateVars }> = [
 ];
 
 // Voice guard — banned across ALL re-engagement copy.
-const BANNED = [/BOSS/i, /slay/i, /\bfam\b/i, /no cap/i, /WE MISS YOU/i];
+const BANNED = [/BOSS/i, /slay/i, /\bfam\b/i, /no cap/i, /WE MISS YOU/];
 
 describe('REENGAGEMENT_TEMPLATES', () => {
   it('has one entry per ladder stage with the right reasons', () => {

@@ -525,7 +525,11 @@ export async function sendStreakExtendedNotification(
     // Clamp: negative/NaN streak values produce nonsensical copy.
     const newStreak = Math.max(0, Math.floor(payload?.newStreak ?? 0));
     const previousStreak = Math.max(0, Math.floor(payload?.previousStreak ?? 0));
-    const isMilestone = Boolean(payload?.isMilestone) && newStreak > 0;
+    // Push milestones follow the notification ladder (3/7/14/30/50/100/365,
+    // then every 100) — independent of the streak engine's reward ladder.
+    const { isStreakMilestone: isPushMilestone } = await import('@/notifications/constants.js');
+    void payload?.isMilestone;
+    const isMilestone = newStreak > 0 && isPushMilestone(newStreak);
 
     // Lazy import — sender imports this module (sendToDevices), so a static
     // top-level import would form a cycle. Loaded at call time only.
@@ -557,6 +561,14 @@ export async function sendStreakExtendedNotification(
     // hardcoded off-voice copy, mislabeled plain extensions as
     // STREAK_MILESTONE, bypassed prefs/quiet-hours, and wrote no log row —
     // so the scheduler's dedup couldn't see it and double-fired.)
+    // "Streak saved" only closes the loop on an at-risk nudge sent today —
+    // otherwise every first lesson of the day would ping the learner.
+    if (!isMilestone) {
+      const { wasStreakNudgedToday } = await import('./scheduler/streakReminderService.js');
+      if (!(await wasStreakNudgedToday(userId))) {
+        return { success: false, error: 'No at-risk nudge today' };
+      }
+    }
     const reason = isMilestone
       ? NotificationReason.STREAK_MILESTONE
       : NotificationReason.STREAK_EXTENDED;

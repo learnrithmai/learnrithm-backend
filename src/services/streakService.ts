@@ -30,6 +30,8 @@ import { advanceDayStreak } from '@/utils/streakEngine';
 import type { AdvanceStreakResult } from '@/utils/streakEngine';
 import { NotificationReason } from '@/notifications/constants';
 import { sendImmediateNotification } from '@/services/notifications/sender';
+import { isStreakMilestone as isPushMilestone } from '@/notifications/constants';
+import { wasStreakNudgedToday } from '@/services/scheduler/streakReminderService';
 
 // ─── Public API ──────────────────────────────────────────────────────────────
 
@@ -172,7 +174,10 @@ function emitSideEffects(userId: string, result: AdvanceStreakResult, now: Date)
   // NotificationLog row (so the scheduler's dedup couldn't see it and the
   // milestone double-fired minutes later with different copy), and no
   // quiet-hours / category-opt-out respect.
-  if (result.isMilestone) {
+  // Push milestones follow the notification ladder (3/7/14/30/50/100/365…).
+  // A plain extension ("streak saved") is pushed only when an at-risk nudge
+  // went out today, so it closes that loop instead of pinging every day.
+  if (result.extended && isPushMilestone(result.newStreak)) {
     tasks.push(
       sendImmediateNotification(NotificationReason.STREAK_MILESTONE, userId, {
         streak: result.newStreak
@@ -180,9 +185,13 @@ function emitSideEffects(userId: string, result: AdvanceStreakResult, now: Date)
     );
   } else if (result.extended) {
     tasks.push(
-      sendImmediateNotification(NotificationReason.STREAK_EXTENDED, userId, {
-        streak: result.newStreak
-      }, { entityType: 'streak' })
+      wasStreakNudgedToday(userId, now).then((nudged) =>
+        nudged
+          ? sendImmediateNotification(NotificationReason.STREAK_EXTENDED, userId, {
+              streak: result.newStreak
+            }, { entityType: 'streak' })
+          : undefined
+      )
     );
   }
 

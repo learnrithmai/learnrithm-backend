@@ -118,6 +118,7 @@ export function categoryEnabled(
 function isUrgent(reason: string): boolean {
   return (
     reason === NotificationReason.STREAK_AT_RISK ||
+    reason === NotificationReason.STREAK_LAST_CHANCE ||
     reason === NotificationReason.STREAK_BROKEN || // 48h restore window — time-sensitive
     reason === NotificationReason.STREAK_MILESTONE
   );

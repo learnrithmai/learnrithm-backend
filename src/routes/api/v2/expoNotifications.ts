@@ -21,6 +21,28 @@ import {
   updateNotificationPreference,
 } from '@/services/deviceService';
 import { ActivityEventType } from '@/notifications/constants';
+import { normalizeTimezone } from '@/utils/timezone';
+
+/**
+ * Persist the learner's IANA timezone on User.timezone (what the streak sweep
+ * and engine read) and mirror it to NotificationPreference.timezone when that
+ * row exists. Best-effort: never throws, never fails the registration.
+ */
+export async function saveUserTimezone(userId: string, tz: string): Promise<void> {
+  try {
+    await prisma.user.update({ where: { id: userId }, data: { timezone: tz } });
+  } catch (err) {
+    console.warn('[expo-token] timezone update failed', err);
+  }
+  try {
+    await prisma.notificationPreference.updateMany({
+      where: { userId },
+      data: { timezone: tz },
+    });
+  } catch {
+    /* mirror only */
+  }
+}
 
 const router = Router();
 
@@ -73,21 +95,19 @@ router.post(
     // UTC and "today" in their notifications was wrong. Writing it here (on
     // every registration, not just when null) also keeps it accurate when
     // the learner travels. Best-effort: never fails the registration.
-    if (typeof timezone === 'string' && timezone.trim() !== '') {
-      prisma.user
-        .update({
-          where: { id: user.id },
-          data: { timezone: timezone.trim() },
-        })
-        .catch((err: unknown) =>
-          console.warn('[expo-token] timezone update failed', err)
-        );
+    // Only a zone Intl accepts is stored — an invalid one would throw inside
+    // the local-hour math. Invalid values are ignored (registration still
+    // succeeds) and reported back as timezoneSaved:false.
+    const tz = normalizeTimezone(timezone);
+    if (tz) {
+      await saveUserTimezone(user.id, tz);
     }
 
     return res.status(200).json({
       success: true,
       deviceId: device.id,
       multiDevice: true,
+      timezoneSaved: Boolean(tz),
     });
   })
 );

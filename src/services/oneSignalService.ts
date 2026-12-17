@@ -11,6 +11,7 @@
 
 import axios from 'axios';
 import { sendNotification as routerSendNotification, NotificationType } from './notificationRouter';
+import { wasUserRecentlyPolling } from './jobs/pollPresence';
 
 /**
  * OneSignal REST API Configuration
@@ -231,19 +232,26 @@ export async function sendNotificationToAll(
 }
 
 /**
- * Course generation complete notification
- * Uses notificationRouter for Expo-first delivery with OneSignal fallback
+ * Course generation complete notification (COURSE_READY).
+ *
+ * Delivered over Expo to every active device via notificationRouter. Skipped
+ * when the learner polled a generation job in the last ~20s — the app is on
+ * screen and shows the course directly (same rule as backgroundJobs).
+ * Data: { type: "course", courseId } — the app routes the tap to the course.
  */
 export async function notifyCourseGenerated(
   userId: string,
   courseId: string,
   courseTitle: string
-): Promise<void> {
+): Promise<{ sent: boolean; skipped?: 'on_screen' }> {
+  if (wasUserRecentlyPolling(userId)) return { sent: false, skipped: 'on_screen' };
+
+  const title = (courseTitle || '').trim().slice(0, 80);
   const result = await routerSendNotification(
     NotificationType.COURSE_READY,
     userId,
-    'Your course is ready!',
-    `${courseTitle} - Tap to start learning`,
+    'Your course is ready 🎉',
+    title ? `${title} is ready. Tap to start your first lesson.` : 'Tap to start your first lesson.',
     {
       type: 'course',
       courseId,
@@ -251,8 +259,9 @@ export async function notifyCourseGenerated(
   );
 
   if (!result.success) {
-    console.error('[OneSignal] Course notification failed:', result.error);
+    console.error('[Push] Course notification failed:', result.error);
   }
+  return { sent: result.success };
 }
 
 /**

@@ -13,6 +13,9 @@ export const FORWARD_ENV: readonly string[] = [
   "DATABASE_URL", "DB_NAME", "DB_USER", "DB_HOST", "DB_PORT",
   // Admin API (x-admin-key) — external admin dashboard authenticates with this
   "ADMIN_API_KEY",
+  // Guards /api/v2/internal/cron/* (Worker scheduled() → container). Optional:
+  // without it the routes accept only the Worker's direct DO call.
+  "BACKEND_INTERNAL_SECRET",
   // Polar one-off credit-pack product map {"10":id,"30":id,"60":id}
   "POLAR_CREDIT_PACK_PRODUCTS",
   // OpenAI / AI

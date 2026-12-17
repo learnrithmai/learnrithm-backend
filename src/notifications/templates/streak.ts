@@ -7,9 +7,14 @@
  *   - STREAK_EXTENDED   : low-key same-day confirmation, never pushy.
  *   - STREAK_MILESTONE  : tiered recognition (7 / 30 / 100 / 365).
  *
- * Hard rules honored: no "don't lose your streak!!!", no "we miss you", no
- * all-caps shouting, no exclamation spam. Each variant falls back cleanly when
- * its preferred var is absent.
+ * Duolingo-style but kind: short, friendly, escalating with streak length,
+ * at most one emoji, no guilt-tripping, no all-caps. Each variant branches on
+ * the streak tier so the copy grows with the streak, and the engine rotates
+ * variants per user per local day (no repeat on consecutive days).
+ *   - STREAK_AT_RISK     : evening nudge (20:00 local)
+ *   - STREAK_LAST_CHANCE : late-evening last call (21:00 local, before quiet hours)
+ *   - STREAK_EXTENDED    : "streak saved" — only sent when an at-risk nudge
+ *                          went out that day (closes the loop)
  */
 import { NotificationReason, NotificationType } from '@/notifications/constants';
 import type {
@@ -17,83 +22,105 @@ import type {
   TemplateVars,
 } from '@/notifications/types';
 
+/** Streak tiers drive escalation: the longer the streak, the more it matters. */
+type StreakTier = 'none' | 'start' | 'building' | 'strong' | 'legend';
+
+export function streakTier(streak: number | undefined): StreakTier {
+  const s = streak ?? 0;
+  if (s < 1) return 'none';
+  if (s < 3) return 'start';
+  if (s < 14) return 'building';
+  if (s < 50) return 'strong';
+  return 'legend';
+}
+
+const days = (n: number) => `${n}-day`;
+
 export const STREAK_TEMPLATES: NotificationTemplateEntry[] = [
-  // ─── Streak at risk ──────────────────────────────────────────────────────
+  // ─── Streak at risk (evening) ────────────────────────────────────────────
   {
     id: 'streak.at_risk',
     type: NotificationType.STREAK_AT_RISK,
     reason: NotificationReason.STREAK_AT_RISK,
     priority: 8,
     variants: [
-      // identity — leans on the streak as part of who they are (long streaks)
       (vars: TemplateVars) => {
-        const streak = vars.streak ?? 0;
-        if (streak >= 30) {
-          return {
-            title: `Your streak is still alive`,
-            body: `${streak} days of showing up. One session keeps it going.`,
-          };
+        const s = vars.streak ?? 0;
+        switch (streakTier(s)) {
+          case 'legend':
+            return { title: `${s} days and counting 🔥`, body: `That's rare. One short lesson tonight keeps it alive.` };
+          case 'strong':
+            return { title: `Your ${days(s)} streak ends at midnight`, body: `One quick lesson keeps all ${s} days.` };
+          case 'building':
+            return { title: `Your ${days(s)} streak ends at midnight`, body: `A 5-minute lesson keeps it going.` };
+          case 'start':
+            return { title: `Keep it going 🔥`, body: `You're on a ${days(s)} streak. A quick lesson keeps it alive.` };
+          default:
+            return { title: `Time for today's lesson`, body: `A few minutes is all it takes.` };
         }
-        if (streak >= 7) {
-          return {
-            title: `Your streak is still alive`,
-            body: `${streak} days and counting. One session today holds the line.`,
-          };
-        }
-        // "Still alive" reads overwrought for a 1–6 day streak — calm and plain.
-        return {
-          title: `Keep your streak going`,
-          body: `One session today keeps your streak intact.`,
-        };
       },
-
-      // habit — encouraging routine (short streaks)
       (vars: TemplateVars) => {
-        const streak = vars.streak ?? 0;
-        if (streak > 0 && streak < 7) {
-          return {
-            title: `Keep the rhythm going`,
-            body: `You're ${streak} day${streak === 1 ? '' : 's'} in. A short session settles the habit.`,
-          };
+        const s = vars.streak ?? 0;
+        switch (streakTier(s)) {
+          case 'legend':
+          case 'strong':
+            return { title: `${s} days strong`, body: `Your streak is waiting for today's lesson. Keep the run going.` };
+          case 'building':
+            return { title: `Day ${s + 1} is up for grabs`, body: `Finish one lesson before midnight to keep your streak.` };
+          case 'start':
+            return { title: `Day ${s + 1} is up for grabs`, body: `One lesson today and your streak keeps growing.` };
+          default:
+            return { title: `Quick lesson?`, body: `Kito has today's lesson ready for you.` };
         }
-        return {
-          title: `Keep the rhythm going`,
-          body: `A few minutes today is all the habit needs to take root.`,
-        };
       },
-
-      // milestone-anticipation — surfaces a close milestone, else falls back
       (vars: TemplateVars) => {
+        const s = vars.streak ?? 0;
         const { nextMilestone, daysAway } = vars;
-        if (
-          typeof nextMilestone === 'number' &&
-          typeof daysAway === 'number' &&
-          daysAway > 0 &&
-          daysAway <= 3
-        ) {
+        if (typeof nextMilestone === 'number' && typeof daysAway === 'number' && daysAway > 0 && daysAway <= 3) {
           return {
-            title: `Almost at a milestone`,
-            body: `You're ${daysAway} day${daysAway === 1 ? '' : 's'} from ${nextMilestone}. Today keeps it within reach.`,
+            title: `${daysAway} day${daysAway === 1 ? '' : 's'} from ${nextMilestone}`,
+            body: `Keep your ${days(s)} streak tonight and the milestone stays in reach.`,
           };
         }
-        const streak = vars.streak ?? 0;
-        if (streak > 0) {
-          return {
-            title: `Keep your streak going`,
-            body: `You're on day ${streak}. Today makes it ${streak + 1}.`,
-          };
+        if (s >= 1) {
+          return { title: `Your streak needs you tonight`, body: `Keep your ${days(s)} streak with one quick lesson.` };
         }
-        return {
-          title: `Keep your streak going`,
-          body: `One session today keeps your streak where it is.`,
-        };
+        return { title: `Your streak needs you tonight`, body: `One quick lesson keeps it going.` };
       },
+      (vars: TemplateVars) => {
+        const s = vars.streak ?? 0;
+        if (s >= 1) {
+          return { title: `Still time today`, body: `Two minutes is enough to keep your ${days(s)} streak.` };
+        }
+        return { title: `Still time today`, body: `Two minutes is enough to keep your streak.` };
+      },
+    ],
+  },
 
-      // plain — no numbers, calm nudge
-      () => ({
-        title: `Today's session`,
-        body: `One session today keeps your streak right where it is.`,
-      }),
+  // ─── Streak last chance (late evening, only if still not done) ───────────
+  {
+    id: 'streak.last_chance',
+    type: NotificationType.STREAK_AT_RISK,
+    reason: NotificationReason.STREAK_LAST_CHANCE,
+    priority: 9,
+    variants: [
+      (vars: TemplateVars) => {
+        const s = vars.streak ?? 0;
+        return s >= 1
+          ? { title: `Last call for your ${days(s)} streak`, body: `A couple of hours left today. One quick lesson keeps it.` }
+          : { title: `Last call for today`, body: `A couple of hours left. One quick lesson keeps your streak.` };
+      },
+      (vars: TemplateVars) => {
+        const s = vars.streak ?? 0;
+        if (streakTier(s) === 'legend' || streakTier(s) === 'strong') {
+          return { title: `Don't let ${s} days slip`, body: `Still time tonight. One short lesson saves your streak.` };
+        }
+        return { title: `Quick one before bed?`, body: s >= 1 ? `One short lesson saves your ${days(s)} streak.` : `One short lesson saves your streak.` };
+      },
+      (vars: TemplateVars) => {
+        const s = vars.streak ?? 0;
+        return { title: `Still time tonight 🌙`, body: s >= 1 ? `Your ${days(s)} streak is waiting. Two minutes is enough.` : `Your streak is waiting. Two minutes is enough.` };
+      },
     ],
   },
 
@@ -140,7 +167,7 @@ export const STREAK_TEMPLATES: NotificationTemplateEntry[] = [
     ],
   },
 
-  // ─── Streak extended (same-day confirmation) ────────────────────────────
+  // ─── Streak saved / extended (closes the loop after an at-risk nudge) ─────
   {
     id: 'streak.extended',
     type: NotificationType.STREAK_EXTENDED,
@@ -148,34 +175,25 @@ export const STREAK_TEMPLATES: NotificationTemplateEntry[] = [
     priority: 3,
     variants: [
       (vars: TemplateVars) => {
-        const { streak } = vars;
-        if (typeof streak === 'number') {
-          return { title: `Day complete`, body: `Nice work. Day ${streak} complete.` };
-        }
-        return { title: `Session complete`, body: `Nice work. Today's session is logged.` };
+        const s = vars.streak;
+        return typeof s === 'number'
+          ? { title: `Streak saved 🔥`, body: `Day ${s} done. See you tomorrow.` }
+          : { title: `Streak saved 🔥`, body: `Today's lesson is done. See you tomorrow.` };
       },
       (vars: TemplateVars) => {
-        const { streak } = vars;
-        if (typeof streak === 'number') {
-          return { title: `Logged`, body: `Day ${streak} logged. Steady progress.` };
-        }
-        return { title: `Logged`, body: `Session logged. Steady progress.` };
+        const s = vars.streak;
+        return typeof s === 'number'
+          ? { title: `Nice save`, body: `Your streak is now ${s} days.` }
+          : { title: `Nice save`, body: `Your streak lives on.` };
       },
       (vars: TemplateVars) => {
-        const { streak } = vars;
-        if (typeof streak === 'number') {
-          return { title: `Steady`, body: `That's ${streak} in a row. Quiet, consistent work.` };
-        }
-        return { title: `Steady`, body: `Another session done. Quiet, consistent work.` };
+        const s = vars.streak;
+        return typeof s === 'number'
+          ? { title: `Day ${s}, locked in`, body: `That's how streaks are built.` }
+          : { title: `Locked in`, body: `That's how streaks are built.` };
       },
     ],
   },
 
-  // ─── Streak milestone ─────────────────────────────────────────────────────
-  // NOTE: the milestone entry lives ONLY in templates/milestone.ts (tiered
-  // copy aligned to the milestone ladder). This module previously carried a
-  // duplicate entry whose tier helpers gated at 100/365 — thresholds that sit
-  // between actual milestones (the ladder is 3/7/14/30/60/90/180/365), so its
-  // "≥100" branch could only ever render at 180. Removed to keep one source
-  // of milestone copy.
+  // NOTE: the milestone entry lives ONLY in templates/milestone.ts.
 ];

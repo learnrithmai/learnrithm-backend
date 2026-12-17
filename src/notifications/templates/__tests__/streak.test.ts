@@ -29,13 +29,14 @@ const scenarios: { name: string; vars: TemplateVars }[] = [
 const EXPECTED: Record<string, { type: NotificationType; reason: NotificationReason; priority: number }> = {
   'streak.at_risk': { type: NotificationType.STREAK_AT_RISK, reason: NotificationReason.STREAK_AT_RISK, priority: 8 },
   'streak.extended': { type: NotificationType.STREAK_EXTENDED, reason: NotificationReason.STREAK_EXTENDED, priority: 3 },
+  'streak.last_chance': { type: NotificationType.STREAK_AT_RISK, reason: NotificationReason.STREAK_LAST_CHANCE, priority: 9 },
   'streak.broken': { type: NotificationType.STREAK_BROKEN, reason: NotificationReason.STREAK_BROKEN, priority: 8 },
   'streak.milestone': { type: NotificationType.STREAK_MILESTONE, reason: NotificationReason.STREAK_MILESTONE, priority: 7 },
 };
 
 describe('STREAK_TEMPLATES', () => {
-  it('exports the three expected entries with correct contracts', () => {
-    expect(STREAK_TEMPLATES).toHaveLength(3);
+  it('exports the four expected entries with correct contracts', () => {
+    expect(STREAK_TEMPLATES).toHaveLength(4);
     for (const entry of STREAK_TEMPLATES) {
       const expected = EXPECTED[entry.id];
       expect(expected, `unknown entry id ${entry.id}`).toBeDefined();

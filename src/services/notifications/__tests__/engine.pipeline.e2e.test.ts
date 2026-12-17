@@ -228,13 +228,13 @@ describe('runEngineForUser — happy path (full pipeline)', () => {
   it('renders the streak candidate with Learnrithm-voice copy (not Gen-Z)', async () => {
     await runEngineForUser(USER_ID, NOW);
 
-    // pickVariant deterministically selects variant 0 here (recentNotificationReasons
-    // carries reasons, never template-ids, so the novelty set never matches). For
-    // streak=46 (≥30) variant 0 is the identity tier — calm, no exclamation spam.
+    // pickVariant rotates per user per local day (seeded by userId + date).
+    // Whatever variant lands, streak=46 copy must mention the streak and
+    // stay short and calm.
     const title = mockSend.mock.calls[0][1] as string;
     const body = mockSend.mock.calls[0][2] as string;
-    expect(title).toBe('Your streak is still alive');
-    expect(body).toBe('46 days of showing up. One session keeps it going.');
+    expect(`${title} ${body}`).toMatch(/46/);
+    expect(body.length).toBeLessThan(160);
 
     // Learnrithm voice rule: no all-caps shouting, no exclamation spam.
     expect(title).not.toMatch(/!$/);
@@ -255,8 +255,6 @@ describe('runEngineForUser — happy path (full pipeline)', () => {
       userId: USER_ID,
       type: NotificationType.STREAK_AT_RISK,
       reason: NotificationReason.STREAK_AT_RISK,
-      title: 'Your streak is still alive',
-      body: '46 days of showing up. One session keeps it going.',
       status: NotificationStatus.QUEUED,
       idempotencyKey: 'u1:STREAK_AT_RISK:2026-08-12:none',
       entityId: null,

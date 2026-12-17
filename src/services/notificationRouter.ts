@@ -18,7 +18,8 @@
  */
 import prisma from '@/config/db/prisma';
 import { NotificationType } from '@/notifications/constants';
-import { sendExpoNotification } from './expoNotificationService';
+import { sendToDevices } from './expoNotificationService';
+import * as deviceService from './deviceService';
 
 // Re-export so `import { NotificationType } from '@/services/notificationRouter'`
 // keeps working across the codebase. Do NOT redefine — constants.ts owns it.
@@ -63,15 +64,46 @@ export async function sendNotification(
     return { success: false, service: 'disabled', error: 'Notifications disabled' };
   }
 
-  // No Expo token registered → nothing to send to. Caller may surface soft UI.
-  if (!user.expoPushToken) {
+  // Every active Device (multi-device users get the push on each phone) plus
+  // the legacy User.expoPushToken cache when it isn't one of them. Previously
+  // only the cached token was used, so a learner's other devices — and anyone
+  // whose cache was cleared while a Device row stayed active — got nothing.
+  let devices: Array<{ id: string; pushToken: string }> = [];
+  try {
+    devices = ((await deviceService.getActiveDevices(userId)) ?? []).filter(
+      (d) => d && typeof d.pushToken === 'string' && d.pushToken.length > 0
+    );
+  } catch {
+    devices = [];
+  }
+  const tokens = devices.map((d) => d.pushToken);
+  if (user.expoPushToken && !tokens.includes(user.expoPushToken)) {
+    tokens.push(user.expoPushToken);
+  }
+
+  if (tokens.length === 0) {
     return { success: false, service: 'no_token', error: 'No Expo push token for user' };
   }
 
-  const result = await sendExpoNotification(user.expoPushToken, title, message, data);
-  return {
-    success: result.success,
-    service: 'expo',
-    error: result.success ? undefined : result.errorMessage
-  };
+  try {
+    const { results } = await sendToDevices(tokens, title, message, data);
+    // Prune devices Expo reports as gone (positional w.r.t. `tokens`).
+    for (let i = 0; i < results.length && i < devices.length; i++) {
+      if (results[i]?.invalidDevice) {
+        deviceService.markDeviceInvalid(devices[i].id, 'expo_invalid').catch(() => {});
+      }
+    }
+    const ok = results.find((r) => r?.success);
+    return {
+      success: Boolean(ok),
+      service: 'expo',
+      error: ok ? undefined : results.map((r) => r?.errorMessage).filter(Boolean)[0] ?? 'send_failed'
+    };
+  } catch (err) {
+    return {
+      success: false,
+      service: 'expo',
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
 }

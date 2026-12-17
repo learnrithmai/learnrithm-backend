@@ -46,6 +46,7 @@ export enum NotificationType {
 export enum NotificationReason {
   DAILY_LEARNING_HABIT = 'DAILY_LEARNING_HABIT',
   STREAK_AT_RISK = 'STREAK_AT_RISK',
+  STREAK_LAST_CHANCE = 'STREAK_LAST_CHANCE',
   STREAK_BROKEN = 'STREAK_BROKEN',
   STREAK_EXTENDED = 'STREAK_EXTENDED',
   STREAK_MILESTONE = 'STREAK_MILESTONE',
@@ -160,7 +161,8 @@ export const TYPE_TO_PREFERENCE: Partial<Record<NotificationType, PreferenceFlag
  */
 export const NOTIFICATION_CONFIG = {
   /** Streak milestones worth celebrating. Spec Phase 6. */
-  milestones: [1, 3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365, 500, 1000],
+  // Push-worthy ladder; past 365, every 100 days (see isStreakMilestone).
+  milestones: [3, 7, 14, 30, 50, 100, 365],
 
   /** Frequency protection defaults (spec Phase 13). Per-user overridable via prefs. */
   // Cap raised 3 → 20 (product decision, Sep 2026): 3/day was choking the
@@ -174,6 +176,10 @@ export const NOTIFICATION_CONFIG = {
 
   /** Streak-at-risk evening "last chance" window. Spec Phase 18. */
   streakAtRiskLocalHour: 20, // user-local hour to fire the at-risk reminder
+  /** Late-evening last call (only if still not done; must be before quiet hours). */
+  streakLastChanceLocalHour: 21,
+  /** Minimum gap between the at-risk nudge and the last call. */
+  streakLastChanceMinGapMinutes: 45,
 
   /** Daily learning reminder: fire within ±90min of the learned preferred hour. */
   dailyWindowMinutes: 90,

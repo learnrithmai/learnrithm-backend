@@ -189,7 +189,8 @@ function buildCandidate(
   const { templateId, rendered } = pickVariant(
     entry,
     ctx.recentNotificationReasons || [],
-    vars
+    vars,
+    ctx.userId && ctx.localDate ? { userId: ctx.userId, localDate: ctx.localDate } : undefined
   );
   return {
     type: entry.type,

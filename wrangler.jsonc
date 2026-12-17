@@ -58,7 +58,8 @@
 
   "triggers": {
     // Keep-warm: pings the singleton every 5 min via worker.ts `scheduled()`
-    // so it never sleeps and node-cron jobs run on schedule.
+    // so it never sleeps and node-cron jobs run on schedule. On the quarter
+    // hours scheduled() also POSTs /api/v2/internal/cron/{streak-sweep,engine-tick}.
     "crons": ["*/5 * * * *"]
   }
 }
