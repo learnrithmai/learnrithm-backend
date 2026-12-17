@@ -20,6 +20,32 @@ import { getUserId, getUserInfo } from "../utils/requestUtils";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { emitAiTeacherSignal } from "@/services/mastery/learningEventWiring";
+import { sendNotification, NotificationType } from "@/services/notificationRouter";
+
+/**
+ * The student left while Kito was replying: the reply was still generated and
+ * saved, so tell them it's there. Deep link: { type: "chat", conversationId }.
+ */
+export function clientGone(req: Request, res: Response): boolean {
+  return Boolean(req.socket?.destroyed || res.destroyed || res.writableEnded);
+}
+
+export async function notifyChatReplyInBackground(
+  userId: string,
+  conversationId: string,
+  fullText: string,
+): Promise<void> {
+  if (!userId || userId === "anonymous" || !fullText.trim()) return;
+  const preview = fullText.replace(/\s+/g, " ").trim().slice(0, 100);
+  try {
+    await sendNotification(NotificationType.CHAT_REPLY, userId, "Kito replied", preview, {
+      type: "chat",
+      conversationId,
+    });
+  } catch (e) {
+    logger.warn("ChatStream", `Chat reply push failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Request/Response Types
@@ -149,6 +175,12 @@ export const chatCompletion = async (
       fullText += chunk;
     }
 
+    // The reply is already saved (history runnable). If the app went away
+    // while Kito was thinking (backgrounded / closed), tell them by push.
+    if (clientGone(req, res)) {
+      void notifyChatReplyInBackground(userId, conversationId, fullText);
+    }
+
     // ---- Return response as JSON ----
     logger.info("ChatCompletion", "Response generated", {
       conversationId,
@@ -265,15 +297,15 @@ export const streamChat = async (
       },
       lastUserMsg.content,
     )) {
-      if (aborted) {
-        logger.debug("ChatStream", "Aborted by client");
-        break;
-      }
-
+      // Client gone (app backgrounded / closed): keep generating to the end
+      // so the reply is saved to the conversation history (the history
+      // runnable persists after the stream completes) — just stop writing.
       chunkCount++;
       fullText += chunk;
 
-      res.write(`data: ${JSON.stringify({ type: "text", delta: chunk })}\n\n`);
+      if (!aborted) {
+        res.write(`data: ${JSON.stringify({ type: "text", delta: chunk })}\n\n`);
+      }
     }
 
     if (!aborted) {
@@ -293,7 +325,8 @@ export const streamChat = async (
       res.write(`data: ${JSON.stringify(doneData)}\n\n`);
       res.end();
     } else {
-      logger.debug("ChatStream", "Client aborted, not sending done event");
+      logger.debug("ChatStream", "Client left mid-stream; reply saved, sending push");
+      void notifyChatReplyInBackground(userId, conversationId, fullText);
     }
 
     // Cost tracking (fire-and-forget)

@@ -55,6 +55,7 @@ import {
 } from "@/controllers/quiz-result-controller";
 import { uploadAndExtract } from "@/controllers/upload-controller";
 import { generateQuiz } from "@/controllers/quizGenerationController";
+import { withAsyncJob } from "@/services/jobs/backgroundJobs";
 import { generateFromBank } from "@/controllers/examBankController";
 import { getOnboardingSample } from "@/controllers/onboardingSampleController";
 import { onboardingSampleRateLimiter } from "@/middleware/rateLimiter/onboardingRateLimiter";
@@ -106,7 +107,7 @@ router.post(
   asyncWrapper(inviteStudents)
 );
 router.post("/upload-document", frontendSessionAuth, uploadAndExtract);
-router.post("/generate", frontendSessionAuth, asyncWrapper(generateQuiz));
+router.post("/generate", frontendSessionAuth, asyncWrapper(withAsyncJob("quiz", generateQuiz)));
 
 // ─── Bank quiz generation (require auth) ──────────────────────
 // Real ingested past-exam questions (zero AI tokens). Response follows the

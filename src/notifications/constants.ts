@@ -18,6 +18,9 @@ export enum NotificationType {
   // transactional (event-triggered, sent immediately)
   COURSE_READY = 'course_ready',
   QUIZ_READY = 'quiz_ready',
+  TOPICS_READY = 'topics_ready',
+  LESSON_READY = 'lesson_ready',
+  CHAT_REPLY = 'chat_reply',
   QUIZ_PARTICIPANT = 'quiz_participant',
   WELCOME_PRO = 'welcome_pro',
   LIMIT_WARNING = 'limit_warning',
@@ -142,6 +145,9 @@ export const TYPE_TO_PREFERENCE: Partial<Record<NotificationType, PreferenceFlag
   [NotificationType.LEVEL_UP]: 'enabled',
   [NotificationType.COURSE_READY]: 'courseReminders',
   [NotificationType.QUIZ_READY]: 'quizReminders',
+  [NotificationType.TOPICS_READY]: 'courseReminders',
+  [NotificationType.LESSON_READY]: 'courseReminders',
+  [NotificationType.CHAT_REPLY]: 'enabled',
   [NotificationType.QUIZ_PARTICIPANT]: 'quizReminders',
   [NotificationType.SUBSCRIPTION]: 'enabled'
 };

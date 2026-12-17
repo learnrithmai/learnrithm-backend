@@ -13,6 +13,7 @@ import logger from "../utils/chalkLogger";
 import { canGenerateCourse } from "@/utils/usageUtils";
 import { startCourseGenerationJob } from "@/services/course/courseGenerationJobs";
 import { getJobAnywhere, cancelPersistedJob } from "@/services/jobs/jobStore";
+import { markJobPolled } from "@/services/jobs/backgroundJobs";
 
 export { isJobStale } from "@/services/course/courseGenerationJobs";
 
@@ -122,6 +123,9 @@ export const getJobStatus = async (
     res.status(404).json({ error: "Job not found" });
     return;
   }
+
+  // The app is on screen polling — background jobs skip the completion push.
+  markJobPolled(jobId);
 
   const responseData = {
     jobId: job.jobId,

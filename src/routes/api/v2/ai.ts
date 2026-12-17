@@ -29,6 +29,7 @@ import {
   getJobResult,
   cancelJob,
 } from "@/controllers/course-generation-controller";
+import { withAsyncJob } from "@/services/jobs/backgroundJobs";
 
 const router = Router({ mergeParams: true });
 
@@ -40,14 +41,17 @@ router.post("/conversation-title", asyncWrapper(generateConversationTitle));
 router.post("/chat-suggestions", asyncWrapper(getChatSuggestions));
 
 // ---- Course / Content Generation ----
+// withAsyncJob: opt-in background mode (body `async: true` or header
+// `X-Async-Job: 1`) → 202 { jobId }; poll GET /ai/jobs/:jobId. Default
+// stays synchronous. See services/jobs/backgroundJobs.ts.
 // attachUserLanguage: fill body.language from the stored profile language
 // (Settings preference) when the client didn't send one — BUG A1.
-router.post("/generate-topics", attachUserLanguage(), asyncWrapper(generateTopics));
-router.post("/generate-content", attachUserLanguage(), asyncWrapper(generateContent));
-router.post("/get-topic-content", attachUserLanguage(), asyncWrapper(getTopicContent));
+router.post("/generate-topics", attachUserLanguage(), asyncWrapper(withAsyncJob("topics", generateTopics, (b) => b.courseName as string)));
+router.post("/generate-content", attachUserLanguage(), asyncWrapper(withAsyncJob("lesson", generateContent, (b) => b.subtopicTitle as string)));
+router.post("/get-topic-content", attachUserLanguage(), asyncWrapper(withAsyncJob("lesson", getTopicContent, (b) => b.subtopicTitle as string)));
 
 // ---- Quiz ----
-router.post("/generate-quiz", attachUserLanguage(), asyncWrapper(generateQuiz));
+router.post("/generate-quiz", attachUserLanguage(), asyncWrapper(withAsyncJob("quiz", generateQuiz, (b) => b.topic as string)));
 router.post("/analyze-quiz-results", asyncWrapper(analyzeQuizResults));
 router.post("/analyze-failed-questions", asyncWrapper(analyzeFailedQuestions));
 router.post("/quiz-explain-video", asyncWrapper(quizExplainVideo));
