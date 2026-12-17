@@ -28,8 +28,8 @@ export const KitoReplyHandler = asyncWrapper(async (req: Request, res: Response)
         { role: 'system', content: KITO_SYSTEM_PROMPT },
         { role: 'user', content: buildKitoPrompt(turns) },
       ],
-      // Default model (OPENAI_MODEL); short and fast — the app waits ~6s.
-      { temperature: 0.8, maxTokens: 80, timeoutMs: 6000 },
+      // Default model (OPENAI_MODEL); the app waits 20s, so give up just before.
+      { temperature: 0.8, maxTokens: 80, timeoutMs: 19000 },
     );
     res.status(200).json({ reply: sanitizeKitoReply(result.content) });
   } catch {
