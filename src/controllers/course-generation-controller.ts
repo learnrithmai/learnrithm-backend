@@ -133,6 +133,7 @@ export const getJobStatus = async (
     progress: job.progress,
     result: job.status === "completed" ? job.result : undefined,
     error: job.status === "failed" ? job.error : undefined,
+    errorDetails: job.status === "failed" ? job.errorDetails : undefined,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
   };

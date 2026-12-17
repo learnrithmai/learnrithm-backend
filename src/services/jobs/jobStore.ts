@@ -32,6 +32,7 @@ interface PersistedJob {
   progress: Job["progress"];
   result?: unknown;
   error?: string | null;
+  errorDetails?: Job["errorDetails"] | null;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -56,6 +57,7 @@ export function persistJob(job: Job): Promise<void> {
     progress: job.progress,
     result: job.status === "completed" ? (job.result ?? null) : null,
     error: job.error ?? null,
+    errorDetails: job.status === "failed" ? (job.errorDetails ?? null) : null,
     createdAtMs: new Date(job.createdAt).getTime(),
     updatedAtMs: new Date(job.updatedAt).getTime(),
   };
@@ -86,6 +88,7 @@ function toJob(doc: PersistedJob): Job {
     progress: doc.progress,
     result: doc.result ?? undefined,
     error: doc.error ?? undefined,
+    errorDetails: doc.errorDetails ?? undefined,
     createdAt: new Date(doc.createdAtMs),
     updatedAt: new Date(doc.updatedAtMs),
   };

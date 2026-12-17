@@ -27,6 +27,8 @@ export interface Job {
   progress: JobProgress;
   result?: unknown;
   error?: string;
+  /** Background handler jobs: the HTTP status + body the sync endpoint would have returned. */
+  errorDetails?: { httpStatus: number; body: unknown };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -144,12 +146,13 @@ class JobManager {
   /**
    * Mark job as failed with error message.
    */
-  failJob(jobId: string, error: string): void {
+  failJob(jobId: string, error: string, errorDetails?: Job["errorDetails"]): void {
     const job = this.jobs.get(jobId);
     if (!job) return;
 
     job.status = "failed";
     job.error = error;
+    if (errorDetails) job.errorDetails = errorDetails;
     job.progress.currentStepName = "Failed";
     job.updatedAt = new Date();
     this.persist(jobId);

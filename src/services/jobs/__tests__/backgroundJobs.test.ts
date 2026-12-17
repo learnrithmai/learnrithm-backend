@@ -69,6 +69,7 @@ describe("startHandlerJob", () => {
     const job = jobManager.getJob(jobId);
     expect(job?.status).toBe("failed");
     expect(job?.error).toBe("Quota reached");
+    expect(job?.errorDetails).toEqual({ httpStatus: 403, body: { error: "Quota reached" } });
     expect(notifier).not.toHaveBeenCalled();
   });
 

@@ -207,7 +207,7 @@ export function startHandlerJob(
         await pushCompletion(kind, jobId, userId, label);
       } else {
         if (nextErr) logger.error("BackgroundJobs", `Job ${jobId} errored: ${String(nextErr)}`);
-        jobManager.failJob(jobId, errorMessageOf(body, statusCode));
+        jobManager.failJob(jobId, errorMessageOf(body, statusCode), { httpStatus: statusCode, body });
       }
     })
     .catch((err) => {
