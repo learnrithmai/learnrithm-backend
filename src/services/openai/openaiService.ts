@@ -1,7 +1,7 @@
 // Type-only: the runtime client is loaded via dynamic import in getOpenAI()
 // (see the comment there — a top-of-file require would defeat Respan tracing).
 import type OpenAI from "openai";
-import { openaiConfig, getCompletionTokenLimit } from "../../config/openai/openaiConfig";
+import { openaiConfig, getCompletionTokenLimit, takesThinkingToggle } from "../../config/openai/openaiConfig";
 import logger from "../../utils/chalkLogger";
 import { monitoredAICall, trackTokenUsage, monitorAIStreaming } from "../../utils/aiServiceMonitoring";
 
@@ -274,7 +274,10 @@ export function quizBatchFocus(batchIndex: number, numberOfBatches: number, subt
 export function quizBatchConcurrency(model: string | undefined, batches: number): number {
   const override = Number(process.env.QUIZ_BATCH_CONCURRENCY);
   if (Number.isFinite(override) && override > 0) return Math.min(override, batches);
-  return /flash/i.test(model || "") && !/flashx/i.test(model || "") ? Math.min(2, batches) : batches;
+  // Only Zhipu's FREE flash models (glm-4.7-flash, glm-4.5-flash) are rate
+  // limited this hard; paid ones (glm-*-flashx, deepseek-flash) are not.
+  const m = model || "";
+  return /^glm-.*flash/i.test(m) && !/flashx/i.test(m) ? Math.min(2, batches) : batches;
 }
 
 /** Promise.allSettled over jobs, at most `limit` running at a time, results in order. */
@@ -410,7 +413,7 @@ class OpenAIService {
           // Disabled by default (env OPENAI_GLM_THINKING=enabled to flip):
           // same answers, 2.5x faster, 3.4x cheaper. GLM rejects
           // reasoning_effort, so this mirrors the gpt-5 gate in reverse.
-          if (/^glm-/.test(model)) {
+          if (takesThinkingToggle(model)) {
             (params as { thinking?: { type: string } }).thinking = {
               type: openaiConfig.glmThinking,
             };
@@ -530,7 +533,7 @@ class OpenAIService {
         streamParams.reasoning_effort = openaiConfig.reasoningEffort;
       }
       // Same GLM thinking gate as chatCompletion (streaming path).
-      if (/^glm-/.test(model)) {
+      if (takesThinkingToggle(model)) {
         streamParams.thinking = { type: openaiConfig.glmThinking };
       }
 

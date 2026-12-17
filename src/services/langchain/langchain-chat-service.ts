@@ -26,7 +26,7 @@ import {
 } from "@langchain/core/prompts";
 import { RunnableWithMessageHistory } from "@langchain/core/runnables";
 import { createMongoDBHistory } from "./langchain-memory-service";
-import { openaiConfig } from "../../config/openai/openaiConfig";
+import { openaiConfig, takesThinkingToggle } from "../../config/openai/openaiConfig";
 import { getRespanLangChainCallbacks } from "../../config/respan";
 import openaiService from "../openai/openaiService";
 import logger from "../../utils/chalkLogger";
@@ -116,7 +116,7 @@ export class LangChainChatService {
     // AI Helper reply. The non-streaming and streaming paths in
     // openaiService already send `thinking` (default "disabled"); this chat
     // path built its model without it, so chat replies still thought.
-    if (/^glm-/i.test(modelName)) {
+    if (takesThinkingToggle(modelName)) {
       modelConfig.modelKwargs = { thinking: { type: openaiConfig.glmThinking } };
     }
 

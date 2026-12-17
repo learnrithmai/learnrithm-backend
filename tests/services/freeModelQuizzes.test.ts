@@ -11,6 +11,7 @@ describe('quiz batches on free models', () => {
     expect(quizBatchConcurrency('glm-4.7-flash', 7)).toBe(2);
     expect(quizBatchConcurrency('glm-4.7-flashx', 7)).toBe(7);
     expect(quizBatchConcurrency('glm-4.7', 7)).toBe(7);
+    expect(quizBatchConcurrency('deepseek-flash', 7)).toBe(7);
   });
   it('never runs more jobs at once than the limit, and keeps order', async () => {
     let running = 0, peak = 0;
@@ -61,5 +62,15 @@ describe('standalone lesson questions', () => {
   });
   it('drops Check yourself sections before the model reads the lesson', () => {
     expect(lessonPlainText('Intro\n\n## Check yourself\n\n```question\nQ: a\nA: b\n```\n\n## Key takeaways')).not.toMatch(/Check yourself|Q: a/);
+  });
+});
+
+import { takesThinkingToggle } from '@/config/openai/openaiConfig';
+describe('thinking switch', () => {
+  it('is sent to GLM and DeepSeek models only', () => {
+    expect(takesThinkingToggle('glm-4.7-flashx')).toBe(true);
+    expect(takesThinkingToggle('deepseek-flash')).toBe(true);
+    expect(takesThinkingToggle('deepseek-v4-pro')).toBe(true);
+    expect(takesThinkingToggle('gpt-4o-mini')).toBe(false);
   });
 });

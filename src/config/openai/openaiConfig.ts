@@ -14,6 +14,7 @@ const MODEL_TOKEN_LIMITS: Record<string, number> = {
   // Zhipu GLM (OpenAI-compat endpoint accepts max_completion_tokens — verified
   // live 2026-10-16). Conservative cap matches the gpt-5-nano precedent.
   "glm-4.7": 16384,
+  "deepseek": 16384,
   "glm-4.5": 16384,
   "o1-mini": 65536,
   "o1": 32768,
@@ -32,6 +33,7 @@ export const COMPLETION_TOKEN_LIMITS: Record<string, number> = {
   "gpt-3.5-turbo": 4096,
   "gpt-5-nano": 16384,
   "glm-4.7": 16384,
+  "deepseek": 16384,
   "glm-4.5": 16384,
   "o1-mini": 65536,
   "o1": 32768,
@@ -73,3 +75,10 @@ export const openaiConfig = {
   // and must never appear here.
   baseUrl: ENV.OPENAI_BASE_URL || undefined,
 };
+
+/**
+ * Models that think by default and take a `thinking: {type}` switch on the
+ * OpenAI-compatible API: Zhipu GLM and DeepSeek. We send OPENAI_GLM_THINKING
+ * (default "disabled") to all of them — same answers, much faster/cheaper.
+ */
+export const takesThinkingToggle = (model: string): boolean => /^(glm-|deepseek-)/i.test(model || "");
