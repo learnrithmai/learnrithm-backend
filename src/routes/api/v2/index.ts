@@ -41,6 +41,8 @@ import quizFlowRouter from "./quizFlow";
 import topicRouter from "./topic";
 import leaderboardRouter from "./leaderboard";
 import adsRouter from "./ads";
+import onboardingChatRouter from "./onboardingChat";
+import { kitoReplyRateLimiter } from "@/middleware/rateLimiter/kitoReplyRateLimiter";
 
 const router = Router();
 
@@ -83,6 +85,8 @@ router.use("/chat", frontendSessionAuth, aiRateLimiter, chatRouter);
 // while this sat behind frontendSessionAuth. Its own per-IP bucket replaces
 // aiRateLimiter, which needs a user (and spent the learner's AI quota on ads).
 router.use("/ads", adsIntentRateLimiter, adsRouter);
+// PUBLIC on purpose: onboarding runs before sign-up. Own per-IP bucket.
+router.use("/onboarding-chat", kitoReplyRateLimiter, onboardingChatRouter);
 router.use("/avatar", frontendSessionAuth, avatarRouter);
 router.use("/agent-path", frontendSessionAuth, agentPathDebugRouter); // Jerry's Path admin/debug driver
 router.use("/onboarding-context", frontendSessionAuth, onboardingContextRouter); // Jerry's Path cold-start input (declared onboarding context)
