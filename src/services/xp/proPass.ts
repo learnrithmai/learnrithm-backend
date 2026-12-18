@@ -88,6 +88,14 @@ export async function grantProPass(userId: string, now: Date = new Date()): Prom
   }
   const release = () => xpUpdate(XP_COLLECTIONS.limits, { _id: rollingId(userId), lastAtMs: nowMs }, { $set: { lastAtMs: previous ?? 0 } }).catch(() => 0);
 
+  const u = user as unknown as { plan?: string | null; subscriptionPlan?: string | null; subscriptionStatus?: string | null; subscriptionExpiresAt?: Date | null };
+  // Read before the write: what the plan columns held, to put back when the pass ends.
+  const prior: ProPassDoc["prior"] = {
+    plan: u.plan ?? null,
+    subscriptionPlan: u.subscriptionPlan === PASS ? null : u.subscriptionPlan ?? null,
+    subscriptionStatus: u.subscriptionStatus ?? null,
+    subscriptionExpiresAt: u.subscriptionExpiresAt ? new Date(u.subscriptionExpiresAt).toISOString() : null,
+  };
   const endAt = new Date(nowMs + SHOP_CONFIG.proPassHours * MS_HOUR);
   let written = 0;
   try {
@@ -111,19 +119,13 @@ export async function grantProPass(userId: string, now: Date = new Date()): Prom
     return { ok: false, code: "ALREADY_PRO" };
   }
 
-  const u = user as unknown as { plan?: string | null; subscriptionPlan?: string | null; subscriptionStatus?: string | null; subscriptionExpiresAt?: Date | null };
   const doc: ProPassDoc = {
     _id: `${userId}:${nowMs}`,
     userId,
     startAtMs: nowMs,
     endAtMs: endAt.getTime(),
     endedAtMs: null,
-    prior: {
-      plan: u.plan ?? null,
-      subscriptionPlan: u.subscriptionPlan === PASS ? null : u.subscriptionPlan ?? null,
-      subscriptionStatus: u.subscriptionStatus ?? null,
-      subscriptionExpiresAt: u.subscriptionExpiresAt ? new Date(u.subscriptionExpiresAt).toISOString() : null,
-    },
+    prior,
     endingPushAtMs: null,
     endReason: null,
   };
