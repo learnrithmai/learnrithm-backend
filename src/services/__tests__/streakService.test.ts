@@ -112,6 +112,23 @@ describe('applyStreakAdvanceOnActivity', () => {
     expect(userProgressUpdateMany()).not.toHaveBeenCalled();
   });
 
+  it('a streak of 0 with lastActive today starts at 1 (row created by a quiz save earlier that day)', async () => {
+    const now = new Date('2026-08-12T10:00:00Z');
+    const startOfToday = new Date('2026-08-12T00:00:00Z');
+    userProgressFindUnique().mockResolvedValue(makeProgress({ currentStreak: 0, maxStreak: 0, lastActive: startOfToday }));
+
+    const { result, changed } = await applyStreakAdvanceOnActivity('u1', now);
+
+    expect(changed).toBe(true);
+    expect(result).toMatchObject({ newStreak: 1, newMaxStreak: 1, extended: true, broke: false });
+    expect(userProgressUpdateMany()).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'progress-1', lastActive: startOfToday },
+        data: expect.objectContaining({ currentStreak: BigInt(1), maxStreak: BigInt(1), lastActive: now })
+      })
+    );
+  });
+
   it('extends yesterday → conditional update keyed on lastActive + notifies', async () => {
     const now = new Date('2026-08-12T10:00:00Z');
     const yesterday = new Date('2026-08-11T10:00:00Z');
