@@ -298,6 +298,7 @@ async function startServer() {
     // Start server
     const server = app.listen(port, '0.0.0.0', () => {
       logger.success("Server Started", `Express server listening on port ${port}`);
+      import("./services/xp/xpStore").then((m) => m.ensureXpCollections()).catch(() => {});
       logger.server("Server Ready", "All systems operational âœ…");
     });
 

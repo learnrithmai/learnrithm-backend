@@ -53,6 +53,17 @@ async function ensureIndexes(): Promise<void> {
     runCommand({ createIndexes: collection, indexes }).catch((err) =>
       logger.warn("XpStore", `Index ensure failed for ${collection}: ${err instanceof Error ? err.message : String(err)}`)
     );
+  // Create every collection up front. Creating a collection inside a
+  // multi-document transaction write-conflicts on first use, and these are new
+  // in production. "Already exists" (code 48) is the normal case.
+  await Promise.all(
+    Object.values(XP_COLLECTIONS).map((name) =>
+      runCommand({ create: name }).catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/already exists|NamespaceExists|\b48\b/i.test(msg)) logger.warn("XpStore", `Create failed for ${name}: ${msg}`);
+      })
+    )
+  );
   await Promise.all([
     mk(XP_COLLECTIONS.daily, [
       { key: { expiresAt: 1 }, name: "expiresAt_ttl", expireAfterSeconds: 0 },
@@ -69,6 +80,15 @@ async function ensureIndexes(): Promise<void> {
     ]),
     mk(XP_COLLECTIONS.leagueCohorts, [{ key: { weekKey: 1, tier: 1, size: 1 }, name: "weekKey_tier_size" }]),
   ]);
+}
+
+/** Called once at server start so first use never creates a collection. Never throws. */
+export async function ensureXpCollections(): Promise<void> {
+  try {
+    await ensureIndexes();
+  } catch {
+    /* logged inside */
+  }
 }
 
 type Cursor<T> = { cursor?: { firstBatch?: T[] } };
