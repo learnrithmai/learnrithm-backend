@@ -138,21 +138,25 @@ describe('study sessions over the real routes', () => {
     await backdate(plan.body.sessionId, 10);
     const done = await api.complete(u, plan.body.sessionId, { learnDone: true, practiseScore: 1, proveAnswers: await rightAnswers(plan.body.sessionId), minutesFocused: 0 });
     expect(done.status).toBe(200);
-    expect(done.body).toMatchObject({ passed: true, xp: 25, streakDays: 1, minutesFocused: 10, fullCompletion: true, streakCounted: true });
+    expect(done.body).toMatchObject({ passed: true, streakDays: 1, minutesFocused: 10, fullCompletion: true, streakCounted: true });
+    // 25 is the session's base XP; the shared award adds the streak bonus and the day's first-session 2x
+    expect(done.body.award.breakdown).toMatchObject({ base: 25, firstSessionMultiplier: 2 });
+    expect(done.body.xp).toBe(done.body.award.xp);
+    expect(done.body.xp).toBeGreaterThanOrEqual(25 * 2);
 
     const p = await progress(u);
     expect(Number(p!.currentStreak)).toBe(1);
     expect(Number(p!.maxStreak)).toBe(1);
     expect(Number(p!.totalStudyTime)).toBe(600);
     expect(await tasks(u)).toEqual(['complete_lesson', 'maintain_streak']);
-    // 25 for the session + 15 "Keep Your Streak" + 20 "Complete a Lesson"
-    expect(Number(p!.currentXp)).toBe(60);
+    // the session award + 15 "Keep Your Streak" + 20 "Complete a Lesson"
+    expect(Number(p!.currentXp)).toBe(done.body.xp + 15 + 20);
     expect(await xpEvents(u)).toHaveLength(1);
 
     // replay: same summary, nothing credited twice
     const again = await api.complete(u, plan.body.sessionId, { proveAnswers: await rightAnswers(plan.body.sessionId) });
-    expect(again.body.xp).toBe(25);
-    expect(Number((await progress(u))!.currentXp)).toBe(60);
+    expect(again.body.xp).toBe(done.body.xp);
+    expect(Number((await progress(u))!.currentXp)).toBe(done.body.xp + 15 + 20);
     expect(Number((await progress(u))!.totalStudyTime)).toBe(600);
   });
 
@@ -161,7 +165,11 @@ describe('study sessions over the real routes', () => {
     const plan = await api.plan(u, { minutes: 10, goal: { type: 'topic', topic: 'Osmosis' } });
     await backdate(plan.body.sessionId, 6);
     const done = await api.complete(u, plan.body.sessionId, { learnDone: true, proveAnswers: await rightAnswers(plan.body.sessionId) });
-    expect(done.body).toMatchObject({ streakDays: 1, minutesFocused: 6, fullCompletion: true, xp: 15 });
+    expect(done.body).toMatchObject({ streakDays: 1, minutesFocused: 6, fullCompletion: true });
+    // 15 is the session's base XP; the shared award adds the streak bonus and the day's first-session 2x
+    expect(done.body.award.breakdown).toMatchObject({ base: 15, firstSessionMultiplier: 2 });
+    expect(done.body.xp).toBe(done.body.award.xp);
+    expect(done.body.xp).toBeGreaterThanOrEqual(15 * 2);
     expect(Number((await progress(u))!.totalStudyTime)).toBe(360);
   });
 
@@ -194,7 +202,11 @@ describe('study sessions over the real routes', () => {
     await backdate(plan.body.sessionId, 9);
     const done = await api.complete(u, plan.body.sessionId, { learnDone: true, proveAnswers: await rightAnswers(plan.body.sessionId) });
     // 85 × 9/45
-    expect(done.body).toMatchObject({ passed: true, xp: 17, minutesFocused: 9, fullCompletion: false, streakCounted: true, streakDays: 1 });
+    expect(done.body).toMatchObject({ passed: true, minutesFocused: 9, fullCompletion: false, streakCounted: true, streakDays: 1 });
+    // 17 is the session's base XP; the shared award adds the streak bonus and the day's first-session 2x
+    expect(done.body.award.breakdown).toMatchObject({ base: 17, firstSessionMultiplier: 2 });
+    expect(done.body.xp).toBe(done.body.award.xp);
+    expect(done.body.xp).toBeGreaterThanOrEqual(17 * 2);
     expect(await tasks(u)).toEqual(['maintain_streak']);
   });
 
@@ -214,7 +226,11 @@ describe('study sessions over the real routes', () => {
     await backdate(plan.body.sessionId, 25);
     const answers = await rightAnswers(plan.body.sessionId);
     const done = await api.complete(u, plan.body.sessionId, { learnDone: true, proveAnswers: answers });
-    expect(done.body).toMatchObject({ passed: true, fullCompletion: true, xp: 50 });
+    expect(done.body).toMatchObject({ passed: true, fullCompletion: true });
+    // 50 is the session's base XP; the shared award adds the streak bonus and the day's first-session 2x
+    expect(done.body.award.breakdown).toMatchObject({ base: 50, firstSessionMultiplier: 2 });
+    expect(done.body.xp).toBe(done.body.award.xp);
+    expect(done.body.xp).toBeGreaterThanOrEqual(50 * 2);
     // one of six parts covered, one perfect exit quiz (confidence 1/3) → round(100 × (0.5/6 + 0.5/3))
     expect(done.body.readiness).toMatchObject({ subject: 'Biology', before: 0, after: 25, status: 'ok' });
     expect(done.body.nextSession).toMatchObject({ title: 'Enzymes', when: 'tomorrow' });
