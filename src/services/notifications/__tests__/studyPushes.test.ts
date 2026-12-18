@@ -17,6 +17,8 @@ vi.mock('@/services/expoNotificationService', () => ({ sendToDevices: vi.fn() })
 vi.mock('node-cron', () => ({ default: { schedule: vi.fn() } }));
 vi.mock('@/services/activityService', () => ({ lastLearningAt: vi.fn() }));
 vi.mock('@/services/quiz/questionOfTheDay', () => ({ getQuestionOfTheDay: vi.fn() }));
+vi.mock('@/services/study/studyExams', () => ({ getStudyToday: vi.fn() }));
+vi.mock('@/services/study/studyStore', () => ({ findUpcomingExams: vi.fn() }));
 
 import prisma from '@/config/db/prisma';
 import { getActiveDevices } from '@/services/deviceService';
@@ -39,7 +41,9 @@ import {
 import { NotificationReason } from '@/notifications/constants';
 import { lastLearningAt } from '@/services/activityService';
 import { getQuestionOfTheDay } from '@/services/quiz/questionOfTheDay';
-import { qotdCopy, notifyChallengeTaken, challengeTakenCopy } from '@/services/notifications/studyPushes';
+import { qotdCopy, notifyChallengeTaken, challengeTakenCopy, examCountdownCopy, isExamNudgeDay } from '@/services/notifications/studyPushes';
+import { getStudyToday } from '@/services/study/studyExams';
+import { findUpcomingExams } from '@/services/study/studyStore';
 
 const mp = prisma as any;
 const mSend = sendToDevices as unknown as ReturnType<typeof vi.fn>;
@@ -80,6 +84,8 @@ beforeEach(() => {
   mp.quizResult.findFirst.mockResolvedValue(null);
   mp.quizResult.findMany.mockResolvedValue([]);
   mp.device.findMany.mockResolvedValue([]);
+  (findUpcomingExams as any).mockResolvedValue([]);
+  (getStudyToday as any).mockResolvedValue({ exam: null, session: null });
   (getActiveDevices as any).mockResolvedValue([{ id: 'd1', pushToken: 'ExpoPushToken[x]' }]);
   mSend.mockResolvedValue({ results: [{ success: true, providerTicketId: 't1' }] });
 });
@@ -440,5 +446,62 @@ describe('question of the day push', () => {
   it('copy needs four real options', () => {
     expect(qotdCopy({ topic: 'T', question: 'Q?', options: ['a', 'b', 'c'] })).toBeNull();
     expect(qotdCopy({ topic: '', question: 'Q?', options: ['a', 'b', 'c', 'd'] })!.title).toBe('Question of the day');
+  });
+});
+
+// ─── 8. exam countdown ───────────────────────────────────────────────────────
+
+describe('exam countdown push', () => {
+  const mToday = getStudyToday as unknown as ReturnType<typeof vi.fn>;
+  const TODAY = {
+    exam: { id: 'e1', subject: 'Chemistry', examDate: '2026-12-30', daysLeft: 12, readiness: 62 },
+    session: { minutes: 25, title: 'Electrolysis', topic: 'Electrolysis', done: false, goal: { type: 'exam', examId: 'e1' } }
+  };
+
+  beforeEach(() => {
+    mSend.mockResolvedValue({ results: [{ success: true, providerTicketId: 't1' }] });
+    (findUpcomingExams as any).mockResolvedValue([{ _id: 'e1', userId: 'u1' }, { _id: 'e2', userId: 'u1' }]);
+    mToday.mockResolvedValue(TODAY);
+  });
+
+  it('says how many days are left and what today covers, once per user', async () => {
+    const s = await runStudyPushTick(NOW);
+    expect(s.exam).toBe(1);
+    expect(mSend).toHaveBeenCalledTimes(1);
+    const [, title, body, data] = mSend.mock.calls[0];
+    expect(title).toBe('Chemistry exam in 12 days');
+    expect(body).toBe("Today's 25-min session covers Electrolysis.");
+    expect(data).toMatchObject({ type: 'study_session', goalType: 'exam', examId: 'e1', minutes: 25 });
+    const log = mp.notificationLog.create.mock.calls[0][0].data;
+    expect(log).toMatchObject({ reason: NotificationReason.EXAM_COUNTDOWN, idempotencyKey: 'exam_countdown:e1:2026-12-18' });
+  });
+
+  it('is skipped once today\'s session is done, outside the usual hour, and under the daily cap', async () => {
+    mToday.mockResolvedValue({ ...TODAY, session: { ...TODAY.session, done: true } });
+    expect((await runStudyPushTick(NOW)).exam).toBe(0);
+    mToday.mockResolvedValue(TODAY);
+    expect((await runStudyPushTick(new Date('2026-12-18T06:00:00Z'))).exam).toBe(0);
+    mp.notificationLog.count.mockResolvedValue(1);
+    expect((await runStudyPushTick(NOW)).exam).toBe(0);
+    expect(mSend).not.toHaveBeenCalled();
+  });
+
+  it('nudges daily in the last two weeks and every third day before', async () => {
+    expect([0, 1, 14, 15, 16, 30].map(isExamNudgeDay)).toEqual([true, true, true, true, false, true]);
+    mToday.mockResolvedValue({ ...TODAY, exam: { ...TODAY.exam, daysLeft: 16 } });
+    expect((await runStudyPushTick(NOW)).exam).toBe(0);
+  });
+
+  it('copy is built only from real data', () => {
+    expect(examCountdownCopy({ subject: 'Chemistry', daysLeft: 1, minutes: 25, topic: 'Acids' })).toEqual({
+      title: 'Chemistry exam is tomorrow',
+      body: "Today's 25-min session covers Acids."
+    });
+    expect(examCountdownCopy({ subject: 'Chemistry', daysLeft: 0, minutes: 10, topic: 'Chemistry' })).toEqual({
+      title: 'Chemistry exam is today',
+      body: "Today's 10-min session is ready."
+    });
+    expect(examCountdownCopy({ subject: '', daysLeft: 3, minutes: 25, topic: 'Acids' })).toBeNull();
+    expect(examCountdownCopy({ subject: 'Chemistry', daysLeft: 3, minutes: 25, topic: '' })).toBeNull();
   });
 });

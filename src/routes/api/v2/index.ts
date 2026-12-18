@@ -39,6 +39,7 @@ import assignmentRouter from "./assignments";
 import progressRouter from "./progress";
 import onesignalRouter from "./onesignal";
 import quizFlowRouter from "./quizFlow";
+import studyRouter from "./study";
 import topicRouter from "./topic";
 import leaderboardRouter from "./leaderboard";
 import adsRouter from "./ads";
@@ -97,6 +98,7 @@ router.use("/onboarding-context", frontendSessionAuth, onboardingContextRouter);
 router.use("/upload", frontendSessionAuth, uploadRouter);
 router.use("/quiz", quizRouter);
 router.use("/quiz-flow", frontendSessionAuth, quizFlowRouter);
+router.use("/study", frontendSessionAuth, studyRouter); // guided study sessions + exam mode
 router.use("/course", courseRouter);
 router.use(topicRouter);
 router.use("/assignments", frontendSessionAuth, assignmentRouter);
