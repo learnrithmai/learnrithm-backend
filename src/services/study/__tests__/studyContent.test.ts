@@ -66,6 +66,8 @@ describe('validation', () => {
     const rejected = (over: Record<string, unknown>) => (validateQuestion(raw(over)) as { rejected: string }).rejected;
     expect(rejected({ question: '' })).toBe('malformed');
     expect(rejected({ options: ['Nucleus', 'Mitochondrion', 'Ribosome'] })).toBe('malformed');
+    // a statement that already contains its answer
+    expect(rejected({ question: 'Enzymes speed up reactions by lowering the energy needed to start them.' })).toBe('not_a_question');
     // the keyed answer is not one of the options
     expect(rejected({ correctAnswer: 'Chloroplast' })).toBe('answer_not_in_options');
     expect(rejected({ correctAnswer: undefined })).toBe('answer_not_in_options');
@@ -78,6 +80,16 @@ describe('validation', () => {
     expect(rejected({ explanation: 'Ribosome is correct because it releases energy.' })).toBe('explanation_contradicts_key');
     // the writer explained why its own keyed option is wrong
     expect(rejected({ whyWrong: [{ option: 'Mitochondrion', reason: 'It does not release energy.' }] })).toBe('wrong_reason_for_key');
+  });
+
+  it('accepts completion stems, and says things plainly instead of "the lesson states"', () => {
+    expect('question' in validateQuestion(raw({ question: 'The organelle that releases most energy is the ____' }))).toBe(true);
+    expect('question' in validateQuestion(raw({ question: 'Complete the sentence: respiration happens in the' + ':' }))).toBe(true);
+    const v = validateQuestion(
+      raw({ explanation: 'The lesson states that aerobic respiration happens in the mitochondrion.', whyWrong: [{ option: 'Nucleus', reason: 'According to the material, it stores DNA.' }] })
+    ) as { question: any };
+    expect(v.question.explanation).toBe('Aerobic respiration happens in the mitochondrion.');
+    expect(v.question.optionNotes[0]).toBe('It stores DNA.');
   });
 
   it('does not mistake an explanation that mentions other options for a contradiction', () => {

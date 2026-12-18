@@ -128,8 +128,18 @@ export function shuffleQuestions<T extends StudyQuestion>(list: T[], rng: Rng = 
 
 const CATCH_ALL = /\b(all|none|both|neither) of (the|these|those)\b|\b(all|none) of the above\b|\bboth [a-d] and [a-d]\b/i;
 
+/** "The lesson states that X." → "X." (the student reads these next to the lesson, not about it). */
+function plain(text: string): string {
+  const out = clean(text).replace(
+    /^(?:according to (?:the )?(?:lesson|material|text)(?: material)?,?\s*|(?:the |this )?(?:lesson|material|text)(?: material)? (?:explicitly )?(?:states|says|explains|notes|mentions|teaches)(?: that)?[,:]?\s*)/i,
+    ""
+  );
+  return out ? out[0].toUpperCase() + out.slice(1) : out;
+}
+
 export type Rejection =
   | "malformed"
+  | "not_a_question"
   | "answer_not_in_options"
   | "duplicate_options"
   | "catch_all_option"
@@ -145,6 +155,8 @@ export function validateQuestion(raw: unknown): { question: StudyQuestion } | { 
   const question = clean(q.question);
   const options = Array.isArray(q.options) ? (q.options as unknown[]).map(clean) : [];
   if (question.length < 8 || options.length !== 4 || options.some((o) => !o)) return { rejected: "malformed" };
+  // A stem that is a finished statement has usually given its own answer away.
+  if (!/[?:…]$|\.{3}$|_{2,}/.test(question)) return { rejected: "not_a_question" };
   const lettered = options.every((o, i) => new RegExp(`^${LETTERS[i]}[).:]\\s+`, "i").test(o));
   const stripped = lettered ? options.map((o) => o.replace(/^[a-d][).:]\s+/i, "")) : options;
 
@@ -158,7 +170,7 @@ export function validateQuestion(raw: unknown): { question: StudyQuestion } | { 
   if (new Set(stripped.map(norm)).size !== 4 || stripped.some((o) => !norm(o))) return { rejected: "duplicate_options" };
   if (stripped.some((o) => CATCH_ALL.test(o))) return { rejected: "catch_all_option" };
 
-  const explanation = clean(q.explanation);
+  const explanation = plain(q.explanation as string);
   const key = stripped[correctIndex];
   // "The correct answer is <another option>" / "<another option> is correct".
   for (const [i, o] of stripped.entries()) {
@@ -179,7 +191,7 @@ export function validateQuestion(raw: unknown): { question: StudyQuestion } | { 
       : [];
   for (const [opt, reason] of why) {
     const i = indexOf(opt);
-    const text = clean(reason);
+    const text = plain(reason as string);
     if (i < 0 || !text) continue;
     // The writer explained why its own "correct" option is wrong: the key cannot be trusted.
     if (i === correctIndex) return { rejected: "wrong_reason_for_key" };
@@ -372,7 +384,8 @@ const QUESTION_RULES = `Rules for every question:
 - It must be answerable from the lesson material alone. Do not test anything the material does not state.
 - Four options. Exactly one is correct, and a student who has learnt the material would pick it without hesitating.
 - The three wrong options must be clearly wrong according to the material: not partly right, not another name or a special case of the correct answer, not something a specialist could also defend. If two options could both be argued, rewrite the question.
-- The stem must be true to the material and must not state or assume anything the material contradicts. Ask one thing. Do not use "not" or "except" stems, and do not use "all of the above", "none of the above" or "both A and B".
+- No wrong option may be something the material says is true and that would also answer the stem. If the material lists several examples, do not ask for "an example" with other listed examples as wrong options.
+- The stem is a question ending in a question mark that does not contain its own answer. It must be true to the material and must not state or assume anything the material contradicts. Ask one thing. Do not use "not" or "except" stems, and do not use "all of the above", "none of the above" or "both A and B".
 - Options are short (at most 12 words), the same kind of thing and similar in length. Do not label them with letters, and do not give the answer away in the stem.
 - "correctAnswer" is the exact text of the correct option.
 - "explanation": one sentence (two at most, under 35 words) that says why the correct option is right, in the material's own terms. State the reason directly; do not write "the lesson says" or "according to the material".
@@ -434,7 +447,7 @@ function ordinalPart(index: number, of: number): string {
  */
 export async function checkAnswers(src: QuestionSource, questions: StudyQuestion[], timeoutMs: number): Promise<number[] | null> {
   if (questions.length === 0) return [];
-  const user = `Answer these multiple-choice questions using ONLY the lesson material. For each question give the number (0 to 3) of the one option the material supports. Give -1 if no option is supported, if more than one option could be defended, or if the question itself contradicts the material.
+  const user = `Answer these multiple-choice questions using ONLY the lesson material. For each question give the number (0 to 3) of the one option the material supports. Test every option against the material before you answer: give -1 if no option is supported, if two or more options are each supported as an answer to the question, or if the question itself contradicts the material.
 
 ${materialBlock(src)}
 
