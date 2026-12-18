@@ -144,8 +144,10 @@ describe('pure helpers', () => {
 
   it('caps study XP per day by amount and by number of paying sessions', () => {
     expect(applyDailyXpCap(85, [])).toEqual({ xp: 85, capReached: false, left: DAILY_XP_CAP - 85 });
-    expect(applyDailyXpCap(85, [85, 85, 85])).toEqual({ xp: 45, capReached: true, left: 0 });
-    expect(applyDailyXpCap(85, [100, 100, 100]).xp).toBe(0);
+    // No XP clamp here any more: the app-wide soft cap in services/xp is the one XP rule.
+    expect(applyDailyXpCap(85, [85, 85, 85])).toEqual({ xp: 85, capReached: false, left: DAILY_XP_CAP - 340 });
+    expect(applyDailyXpCap(85, [300, 300]).capReached).toBe(true);
+    expect(applyDailyXpCap(85, [100, 100, 100]).xp).toBe(85);
     expect(applyDailyXpCap(10, Array(MAX_PAID_SESSIONS_PER_DAY).fill(10))).toEqual({ xp: 0, capReached: true, left: 0 });
     // sessions that paid nothing do not use up a slot
     expect(applyDailyXpCap(10, [0, 0, 0, 0, 0, 0, 0]).xp).toBe(10);
@@ -374,7 +376,7 @@ describe('completing', () => {
     const plan = await planned();
     const end = after(25);
     const summary = await completeStudySession('u1', plan.sessionId, { learnDone: true, practiseScore: 0.8, proveAnswers: answers(plan.sessionId, 3) }, end);
-    expect(summary).toMatchObject({ proveScore: 75, proveCorrect: 3, proveTotal: 4, passed: true, gaveUp: false, xp: 45, streakDays: 4, reviewScheduled: true });
+    expect(summary).toMatchObject({ proveScore: 75, proveCorrect: 3, proveTotal: 4, passed: true, gaveUp: false, xp: 54, streakDays: 4, reviewScheduled: true });
     expect(summary).toMatchObject({ minutesFocused: 25, fullCompletion: true, streakCounted: true });
     expect(summary.timing).toEqual({ plannedMinutes: 25, minimumMinutes: 13, elapsedSeconds: 1500, focusedSeconds: 1500 });
     expect(summary.xpDetail).toEqual({ potential: 45, timeShare: 1, dailyCapReached: false, dailyXpLeft: DAILY_XP_CAP - 45 });
@@ -397,15 +399,18 @@ describe('completing', () => {
     expect(summary.review[0].whyYoursIsWrong).toBeNull();
     expect(summary.review[0].explanation).toBe(summary.review[0].correctExplanation);
 
-    expect(mp.xpEvent.create.mock.calls[0][0].data).toMatchObject({ source: 'study_session', sourceId: plan.sessionId, amount: BigInt(45) });
+    expect(mp.xpEvent.create.mock.calls[0][0].data).toMatchObject({ source: 'study_session', sourceId: plan.sessionId, amount: BigInt(54) });
+    // base 45 × the 4-day streak bonus (+20%); the full breakdown rides along
+    expect((summary as any).award).toMatchObject({ xp: 54, breakdown: { base: 45, streakBonusPct: 20 } });
     expect(syncSubtopicCompletion).toHaveBeenCalledWith(expect.objectContaining({ courseId: COURSE_ID, subtopicTitle: 'Electrolysis' }));
-    expect(stored(plan.sessionId)).toMatchObject({ xp: 45, fullCompletion: true, focusedSeconds: 1500, completedDate: '2026-12-18' });
+    expect(stored(plan.sessionId)).toMatchObject({ xp: 54, fullCompletion: true, focusedSeconds: 1500, completedDate: '2026-12-18' });
 
     // replay returns the stored summary and credits nothing twice
     const again = await completeStudySession('u1', plan.sessionId, { proveAnswers: answers(plan.sessionId, 4) }, after(26));
     expect(again).toEqual(summary);
     expect(mp.quizResult.create).toHaveBeenCalledTimes(1);
-    expect(mp.xpEvent.create).toHaveBeenCalledTimes(1);
+    // one XP row + one coin row, written once
+    expect(mp.xpEvent.create.mock.calls.map((c: any[]) => c[0].data.source)).toEqual(['study_session', 'coin_earn']);
   });
 
   it('the reported exploit: a 45-minute plan completed 5 seconds later pays nothing and counts for nothing', async () => {
@@ -431,7 +436,7 @@ describe('completing', () => {
     const plan = await planned();
     const summary = await completeStudySession('u1', plan.sessionId, { learnDone: true, proveAnswers: answers(plan.sessionId, 4) }, after(5));
     // (30 + 4×5) × 5/25
-    expect(summary).toMatchObject({ passed: true, xp: 10, minutesFocused: 5, fullCompletion: false, streakCounted: true });
+    expect(summary).toMatchObject({ passed: true, xp: 12, minutesFocused: 5, fullCompletion: false, streakCounted: true });
     expect(summary.xpDetail).toMatchObject({ potential: 50, timeShare: 0.2 });
     expect(applyStreakAdvanceOnActivity).toHaveBeenCalled();
     expect((applyDailyTask as any).mock.calls.map((c: unknown[]) => c[1])).toEqual(['maintain_streak']);
@@ -441,7 +446,7 @@ describe('completing', () => {
   it('not passed: half the base XP, lesson stays open', async () => {
     const plan = await planned();
     const summary = await completeStudySession('u1', plan.sessionId, { learnDone: true, proveAnswers: answers(plan.sessionId, 1) }, after(25));
-    expect(summary).toMatchObject({ passed: false, proveScore: 25, xp: 20 });
+    expect(summary).toMatchObject({ passed: false, proveScore: 25, xp: 24 });
     expect(syncSubtopicCompletion).not.toHaveBeenCalled();
     expect(summary.nextSession).toMatchObject({ title: 'Electrolysis', goal: { type: 'course', courseId: COURSE_ID } });
   });
@@ -450,23 +455,23 @@ describe('completing', () => {
     const a = await planned(45);
     const b = await planStudySession('u1', { minutes: 45, goal: { type: 'topic', topic: 'Osmosis' } }, NOW);
     const first = await completeStudySession('u1', a.sessionId, { proveAnswers: answers(a.sessionId, 5) }, after(45));
-    expect(first.xp).toBe(85);
+    expect(first.xp).toBe(102); // 85 × 1.2 streak bonus
     // opened at the same time, finished two minutes after the first
     const second = await completeStudySession('u1', b.sessionId, { proveAnswers: answers(b.sessionId, 5) }, after(47));
     expect(second).toMatchObject({ minutesFocused: 2, fullCompletion: false });
-    expect(second.xp).toBe(Math.round(85 * (2 / 45)));
+    expect(second.xp).toBe(Math.round(Math.round(85 * (2 / 45)) * 1.2));
   });
 
-  it('stops paying at the daily cap', async () => {
-    for (let i = 0; i < 3; i++) {
+  it('stops paying after the daily number of sessions', async () => {
+    for (let i = 0; i < MAX_PAID_SESSIONS_PER_DAY - 1; i++) {
       db.col(STUDY_SESSIONS_COLLECTION).set(`old${i}`, { _id: `old${i}`, userId: 'u1', date: '2026-12-18', completedDate: '2026-12-18', completedAtMs: NOW.getTime() - (i + 1) * 3_600_000, gaveUp: false, xp: 85 });
     }
     db.col(STUDY_SESSIONS_COLLECTION).set('yesterday', { _id: 'yesterday', userId: 'u1', date: '2026-12-17', completedDate: '2026-12-17', completedAtMs: NOW.getTime() - 86_400_000, gaveUp: false, xp: 85 });
     const plan = await planned(45);
     const summary = await completeStudySession('u1', plan.sessionId, { proveAnswers: answers(plan.sessionId, 5) }, after(45));
-    // 300 a day: 255 already paid today
-    expect(summary.xp).toBe(45);
-    expect(summary.xpDetail).toMatchObject({ potential: 85, dailyCapReached: true, dailyXpLeft: 0 });
+    // the last paying session of the day pays in full (the XP soft cap lives in services/xp)
+    expect(summary.xp).toBe(102);
+    expect(summary.xpDetail).toMatchObject({ potential: 85, dailyXpLeft: 0 });
     mp.xpEvent.create.mockClear();
     const next = await planStudySession('u1', { minutes: 10, goal: { type: 'topic', topic: 'Osmosis' } }, after(50));
     const none = await completeStudySession('u1', next.sessionId, { proveAnswers: answers(next.sessionId, 3) }, after(60));

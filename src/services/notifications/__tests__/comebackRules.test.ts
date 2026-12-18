@@ -91,12 +91,17 @@ describe('continueCourseRule', () => {
 
 describe('levelCloseRule', () => {
   it('fires within 15% of the next level', async () => {
-    const xp = cumulativeXpForLevel(5) - 10; // 10 XP short of level 5
+    const xp = cumulativeXpForLevel(6) - 10; // 10 XP short of level 6 (a level with no unlock)
     mp.userProgress.findUnique.mockResolvedValue({ currentXp: BigInt(xp) });
     const c = await levelCloseRule(ctx());
     expect(c?.reason).toBe(NotificationReason.COMEBACK_LEVEL_CLOSE);
     expect(`${c?.title} ${c?.body}`).toContain('10 XP');
-    expect(`${c?.title} ${c?.body}`).toMatch(/level 5/i);
+    expect(`${c?.title} ${c?.body}`).toMatch(/level 6/i);
+  });
+  it('leaves a level that unlocks something to the XP_NEAR_LEVEL push', async () => {
+    const xp = cumulativeXpForLevel(5) - 10; // level 5 unlocks a profile frame
+    mp.userProgress.findUnique.mockResolvedValue({ currentXp: BigInt(xp) });
+    expect(await levelCloseRule(ctx())).toBeUndefined();
   });
   it('does not fire when far from the next level or already learned today', async () => {
     mp.userProgress.findUnique.mockResolvedValue({ currentXp: BigInt(cumulativeXpForLevel(4)) });

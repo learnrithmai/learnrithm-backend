@@ -216,7 +216,8 @@ describe('answerQuestionOfTheDay', () => {
     const again = await answerQuestionOfTheDay('u1', '2026-12-18', 3, NOW);
     expect(again).toMatchObject({ correct: true, correctIndex: 1, xpAwarded: 0, alreadyAnswered: true });
     expect(applyStreakAdvanceOnActivity).toHaveBeenCalledTimes(1);
-    expect(mp.xpEvent.create).toHaveBeenCalledTimes(1);
+    // one XP row and one coin row, written once
+    expect(mp.xpEvent.create.mock.calls.map((c: any[]) => c[0].data.source)).toEqual(['daily', 'coin_earn']);
     expect(toPublic(db.docs.get('u1:2026-12-18'))).toMatchObject({ answered: true, answerIndex: 1, correctIndex: 1, correct: true });
   });
 
@@ -239,7 +240,7 @@ describe('answerQuestionOfTheDay', () => {
       answerQuestionOfTheDay('u1', '2026-12-18', 0, NOW)
     ]);
     expect([a.alreadyAnswered, b.alreadyAnswered].sort()).toEqual([false, true]);
-    expect(mp.xpEvent.create).toHaveBeenCalledTimes(1);
+    expect(mp.xpEvent.create.mock.calls.filter((c: any[]) => c[0].data.source === 'daily')).toHaveLength(1);
   });
 
   it('creates the progress row for a learner who has none', async () => {

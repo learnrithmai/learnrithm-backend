@@ -43,6 +43,13 @@ vi.mock('@/services/notifications/sender', () => ({
   sendImmediateNotification: vi.fn().mockResolvedValue({ success: true }),
 }));
 
+// Coin milestones (3 / 7 / 14 / 30 …) are paid and announced by the XP
+// economy (services/xp/streakRewards) instead of the plain milestone push.
+vi.mock('@/services/xp/streakRewards', () => ({
+  onStreakAdvanced: vi.fn(),
+  streakMilestoneCoins: (n: number) => ({ 3: 20, 7: 50, 14: 100, 30: 250 } as Record<number, number>)[n] ?? 0,
+}));
+
 vi.mock('@/services/scheduler/streakReminderService', () => ({
   wasStreakNudgedToday: vi.fn().mockResolvedValue(false),
 }));
@@ -55,6 +62,7 @@ import * as notificationSender from '@/services/notifications/sender';
 import { NotificationType, NotificationReason } from '@/notifications/constants';
 import { applyStreakAdvanceOnActivity } from '@/services/streakService';
 import { wasStreakNudgedToday } from '@/services/scheduler/streakReminderService';
+import { onStreakAdvanced } from '@/services/xp/streakRewards';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -153,15 +161,10 @@ describe('applyStreakAdvanceOnActivity', () => {
         streakFreezeCount: 0,
       }),
     });
-    // 3 is a milestone in the engine's STREAK_MILESTONES → milestone path
-    // via the engine sender: sendImmediateNotification(reason, userId, data, opts).
-    expect(sendImmediate()).toHaveBeenCalledTimes(1);
-    expect(sendImmediate()).toHaveBeenCalledWith(
-      NotificationReason.STREAK_MILESTONE,
-      'u1',
-      expect.objectContaining({ streak: 3 }),
-      expect.objectContaining({ entityType: 'streak' })
-    );
+    // 3 is a coin milestone → the XP economy pays the coins and sends the
+    // one milestone push; the plain STREAK_MILESTONE push is not sent as well.
+    expect(onStreakAdvanced).toHaveBeenCalledWith('u1', expect.objectContaining({ newStreak: 3, extended: true }));
+    expect(sendImmediate()).not.toHaveBeenCalled();
   });
 
   it('updateMany count:0 → re-reads + recomputes once (single retry)', async () => {
@@ -210,7 +213,8 @@ describe('applyStreakAdvanceOnActivity', () => {
   it('milestone day dispatches STREAK_MILESTONE (not STREAK_EXTENDED)', async () => {
     const now = new Date('2026-08-12T10:00:00Z');
     userProgressFindUnique().mockResolvedValue(
-      makeProgress({ currentStreak: 6, maxStreak: 6, lastActive: new Date('2026-08-11T10:00:00Z') })
+      // 50 is on the push ladder but pays no coins → plain milestone push.
+      makeProgress({ currentStreak: 49, maxStreak: 49, lastActive: new Date('2026-08-11T10:00:00Z') })
     );
 
     await applyStreakAdvanceOnActivity('u1', now);
@@ -220,7 +224,7 @@ describe('applyStreakAdvanceOnActivity', () => {
     expect(sendImmediate()).toHaveBeenCalledWith(
       NotificationReason.STREAK_MILESTONE,
       'u1',
-      expect.objectContaining({ streak: 7 }),
+      expect.objectContaining({ streak: 50 }),
       expect.objectContaining({ entityType: 'streak' })
     );
   });

@@ -722,7 +722,7 @@ export async function completeStudySession(userId: string, sessionId: string, in
         passed,
         proveScore: grade.score,
         goal: doc.goal.type,
-      }, grade.perQuestion.map((g) => g.isCorrect === true), now);
+      }, undefined, now);
       xp = award?.xp ?? 0;
       if (xp > 0) await updateSession(sessionId, { xp });
       if (passed && timing.fullCompletion && input.learnDone && doc.learn.kind === "lesson" && doc.courseId && doc.learn.lessonTitle && user.email) {
