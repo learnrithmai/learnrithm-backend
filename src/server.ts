@@ -49,6 +49,7 @@ import {
   morganSuccessHandler,
 } from "./config/logging/morganConfig";
 import { initInactiveUserEmailScheduler } from "./services/scheduler/inactiveUserEmailService";
+import { ensureXpCollections } from "./services/xp/xpStore";
 import { initSubscriptionFollowUpScheduler } from "./services/scheduler/subscriptionFollowUpService";
 import { startReconciliationJob } from "./jobs/reconcile";
 import { initExpirySweepScheduler } from "./jobs/expirySweep";
@@ -298,7 +299,7 @@ async function startServer() {
     // Start server
     const server = app.listen(port, '0.0.0.0', () => {
       logger.success("Server Started", `Express server listening on port ${port}`);
-      import("./services/xp/xpStore").then((m) => m.ensureXpCollections()).catch(() => {});
+      ensureXpCollections().catch(() => {});
       logger.server("Server Ready", "All systems operational âœ…");
     });
 
