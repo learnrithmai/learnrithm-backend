@@ -98,7 +98,7 @@ export function buildOpenerPrompt(kind: unknown, topic: unknown, context?: unkno
         .map((c) => `Kito asked: ${c.question} / Student: ${c.answer}`)
         .join('\n');
       return {
-        system: `${KITO_SYSTEM_PROMPT.split('. A student is')[0]}. Rewrite the setup question below as ONE short, warm question in your own words (max 22 words), keeping exactly the same meaning so the same answer choices still fit. If it helps, refer naturally to something the student said before (never their name). Simple English. No emojis. Output only the question.`,
+        system: `${KITO_SYSTEM_PROMPT.split('. A student is')[0]}. Rewrite the setup question below as ONE short, warm, clear question in your own words (max 18 words). Keep exactly the same meaning and keep any unit or format it asks for (for example \"minutes a day\"), so the same answer choices still fit and a student instantly knows what to answer. You may refer to something the student said before, but only repeat it exactly — never guess, assume or add facts (for example, if they said \"University\", do not say they are preparing for university). Never use their name. Simple English. No emojis. Output only the question.`,
         user: `${prior ? `Earlier:\n${prior}\n\n` : ''}Setup question: ${t || 'What do you want to learn?'}`,
       };
     }
