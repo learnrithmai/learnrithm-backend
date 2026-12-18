@@ -362,6 +362,42 @@ async function sendPathEmail(
 
 // ─── Push leg (NotificationLog type "path_updated") ─────────────────────────
 
+function clipText(text: string, max: number): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > max * 0.5 ? cut.slice(0, sp) : cut) + '…';
+}
+
+/** Push copy from the real course title + the quiz evidence behind it (null when unknown). */
+export async function pathPushCopy(
+  userId: string,
+  outcome: PathRunOutcome,
+): Promise<{ title: string; body: string } | null> {
+  const execution = outcome.execution!;
+  let courseTitle = execution.lessonsAdded[0]?.topic || '';
+  if (!courseTitle && execution.courseId) {
+    courseTitle =
+      (await prisma.course
+        .findUnique({ where: { id: execution.courseId }, select: { title: true } })
+        .catch(() => null))?.title ?? '';
+  }
+  if (!courseTitle.trim()) return null;
+  const evidence = await latestMissedEvidence(userId).catch(() => null);
+  const lessons = execution.lessonsAdded.length;
+  const title = `New course for you: ${clipText(courseTitle, 50)}`;
+  let body: string;
+  if (evidence && evidence.total > 0) {
+    body = `You scored ${evidence.score}/${evidence.total} on ${clipText(evidence.topic, 40)} — this course targets what you missed.`;
+  } else if (lessons > 1) {
+    body = `${lessons} short lessons, starting with ${clipText(execution.lessonsAdded[0].title || courseTitle, 50)}.`;
+  } else {
+    body = `Built from your recent quiz answers. First lesson: ${clipText(execution.lessonsAdded[0]?.title || courseTitle, 50)}.`;
+  }
+  return { title, body };
+}
+
 async function sendPathPush(userId: string, outcome: PathRunOutcome, teacherName: string): Promise<boolean> {
   const courseId = outcome.execution!.courseId;
   const devices = await prisma.device.findMany({
@@ -374,15 +410,20 @@ async function sendPathPush(userId: string, outcome: PathRunOutcome, teacherName
     return false;
   }
 
-  // Peter's copy (2026-10-18): short hook — notifications get truncated and the
-  // diagnosis belongs in the email body, not here.
-  const title = `Professor ${teacherName} assigned you a new course`;
-  const body = 'Based on your recent quizzes — tap to start it.';
+  // Real-data copy only: the course's actual title and, when we have it, the
+  // quiz result that triggered it. No title → no push (never generic).
+  const copy = await pathPushCopy(userId, outcome);
+  if (!copy) {
+    logger.info(TAG, `no real course title for ${userId} — push skipped`);
+    return false;
+  }
+  void teacherName; // the push no longer leans on a teacher persona
+  const { title, body } = copy;
   const destination = `course/detail/${courseId}`;
 
   let anySent = false;
   try {
-    const res = await sendToDevices(tokens, title, body, { destination });
+    const res = await sendToDevices(tokens, title, body, { destination, courseId });
     anySent = res.results.some((r) => r.success);
   } catch (err) {
     logger.warn(TAG, `push send failed for ${userId}: ${err instanceof Error ? err.message : err}`);

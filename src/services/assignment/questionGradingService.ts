@@ -9,7 +9,6 @@ import prisma from '@/config/db/prisma';
 import { recordEvidence } from '@/services/mastery/learningEvidenceService';
 import { applyEvidence } from '@/services/mastery/conceptMasteryService';
 import { sendJerryGradedEmail } from '@/services/mastery/professorJerryComms';
-import { sendToDevices } from '@/services/expoNotificationService';
 
 const norm = (s: unknown): string => String(s ?? '').trim().toLowerCase();
 
@@ -169,12 +168,17 @@ export async function gradeQuestionAssignment(args: {
     totalCount: results.length,
   }).catch(() => { /* swallow */ });
 
-  // Push notification (fire-and-forget; deep-links to the assignment).
-  try {
-    const devices = await prisma.device.findMany({ where: { userId: args.assignment.userId, isActive: true }, select: { pushToken: true } });
-    const tokens = devices.map((d) => d.pushToken).filter(Boolean);
-    if (tokens.length) {
-      void sendToDevices(tokens, 'Learnrithm AI', `Your ${args.topic} assignment is graded — you scored ${score}%.`, { destination: `assignments/${args.assignmentId}` }).catch(() => {});
-    }
-  } catch { /* push never blocks grading */ }
+  // Graded push with the real result ("8/10") and how many tips were left.
+  const totalQs = results.length;
+  void import('@/services/notifications/studyPushes.js')
+    .then((m) =>
+      m.notifyAssignmentGraded({
+        assignmentId: args.assignmentId,
+        scoreText: totalQs > 0 ? `${correctCount}/${totalQs}` : `${score}%`,
+        tips: whereWentWrong.length,
+        perfect: totalQs > 0 && correctCount === totalQs,
+        target: totalQs > 0 ? `${totalQs}/${totalQs}` : undefined,
+      })
+    )
+    .catch(() => { /* push never blocks grading */ });
 }

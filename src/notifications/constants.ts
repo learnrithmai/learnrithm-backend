@@ -39,7 +39,14 @@ export enum NotificationType {
   ABANDONED_LESSON = 'abandoned_lesson',
   ABANDONED_QUIZ = 'abandoned_quiz',
   QUIZ_PERFORMANCE = 'quiz_performance',
-  REENGAGEMENT = 'reengagement'
+  REENGAGEMENT = 'reengagement',
+
+  // study pushes (services/notifications/studyPushes.ts) — values double as the
+  // app's tap-routing `data.type`
+  ASSIGNMENT = 'assignment',
+  QUIZ_REVIEW = 'review',
+  QUIZ_RESULT = 'quiz_result',
+  QUIZ_UNFINISHED = 'quiz'
 }
 
 /** Internal reason a notification exists (analytics + debugging). Spec Phase 51. */
@@ -77,7 +84,14 @@ export enum NotificationReason {
   SUBSCRIPTION_EXPIRING = 'SUBSCRIPTION_EXPIRING',
   SUBSCRIPTION_EXPIRED = 'SUBSCRIPTION_EXPIRED',
   SUBSCRIPTION_BILLING = 'SUBSCRIPTION_BILLING',
-  SUBSCRIPTION_CANCELLED = 'SUBSCRIPTION_CANCELLED'
+  SUBSCRIPTION_CANCELLED = 'SUBSCRIPTION_CANCELLED',
+  // Study pushes (services/notifications/studyPushes.ts)
+  ASSIGNMENT_NEW = 'ASSIGNMENT_NEW',
+  ASSIGNMENT_DUE = 'ASSIGNMENT_DUE',
+  ASSIGNMENT_GRADED = 'ASSIGNMENT_GRADED',
+  QUIZ_REVIEW_DUE = 'QUIZ_REVIEW_DUE',
+  QUIZ_UNFINISHED = 'QUIZ_UNFINISHED',
+  LIVE_QUIZ_RESULT = 'LIVE_QUIZ_RESULT'
 }
 
 /** Full notification lifecycle. Spec Phase 23/24. */
@@ -270,7 +284,9 @@ export const REENGAGEMENT_GROUP_REASONS: ReadonlySet<string> = new Set<string>([
   NotificationReason.COMEBACK_WEEKLY_RECAP,
   NotificationReason.COMEBACK_FRESH_WEEK,
   NotificationReason.COMEBACK_LEADERBOARD_PASSED,
-  NotificationReason.COMEBACK_WE_MISS_YOU
+  NotificationReason.COMEBACK_WE_MISS_YOU,
+  NotificationReason.QUIZ_REVIEW_DUE,
+  NotificationReason.QUIZ_UNFINISHED
 ]);
 
 /**

@@ -1,0 +1,330 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('@/config/db/prisma', () => {
+  const m = {
+    user: { findUnique: vi.fn() },
+    notificationPreference: { findUnique: vi.fn() },
+    notificationLog: { findFirst: vi.fn(), count: vi.fn(), create: vi.fn(), update: vi.fn() },
+    assignment: { findUnique: vi.fn(), findMany: vi.fn() },
+    assignmentSubmission: { findUnique: vi.fn() },
+    quizResult: { findFirst: vi.fn(), findMany: vi.fn() }
+  };
+  return { default: m };
+});
+vi.mock('@/services/deviceService', () => ({ getActiveDevices: vi.fn() }));
+vi.mock('@/services/expoNotificationService', () => ({ sendToDevices: vi.fn() }));
+vi.mock('node-cron', () => ({ default: { schedule: vi.fn() } }));
+
+import prisma from '@/config/db/prisma';
+import { getActiveDevices } from '@/services/deviceService';
+import { sendToDevices } from '@/services/expoNotificationService';
+import {
+  clip,
+  formatDue,
+  shortAssignmentTitle,
+  quizProgress,
+  rankParticipants,
+  newAssignmentCopy,
+  dueReminderCopy,
+  gradedCopy,
+  reviewCopy,
+  notifyNewAssignment,
+  notifyAssignmentGraded,
+  notifyLiveQuizResults,
+  runStudyPushTick
+} from '@/services/notifications/studyPushes';
+import { NotificationReason } from '@/notifications/constants';
+
+const mp = prisma as any;
+const mSend = sendToDevices as unknown as ReturnType<typeof vi.fn>;
+
+// Friday 2026-12-18 10:00 UTC
+const NOW = new Date('2026-12-18T10:00:00Z');
+const H = 3_600_000;
+const D = 86_400_000;
+
+const ASSIGNMENT = {
+  id: 'a1',
+  userId: 'u1',
+  title: 'How enzymes speed up reactions in the body',
+  description: 'Explain enzymes.',
+  learningObjective: null,
+  courseSubject: 'Biology',
+  courseName: 'Biology',
+  dueDate: new Date(NOW.getTime() + 3 * D),
+  estimatedMinutes: 25,
+  status: 'assigned'
+};
+
+function allText(): string {
+  return mSend.mock.calls.map((c) => `${c[1]} ${c[2]}`).join(' | ');
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mp.user.findUnique.mockResolvedValue({ notificationsEnabled: true, timezone: 'UTC' });
+  mp.notificationPreference.findUnique.mockResolvedValue(null);
+  mp.notificationLog.findFirst.mockResolvedValue(null);
+  mp.notificationLog.count.mockResolvedValue(0);
+  mp.notificationLog.create.mockResolvedValue({ id: 'log1' });
+  mp.notificationLog.update.mockResolvedValue({});
+  mp.assignment.findUnique.mockResolvedValue(ASSIGNMENT);
+  mp.assignment.findMany.mockResolvedValue([]);
+  mp.assignmentSubmission.findUnique.mockResolvedValue(null);
+  mp.quizResult.findFirst.mockResolvedValue(null);
+  mp.quizResult.findMany.mockResolvedValue([]);
+  (getActiveDevices as any).mockResolvedValue([{ id: 'd1', pushToken: 'ExpoPushToken[x]' }]);
+  mSend.mockResolvedValue({ results: [{ success: true, providerTicketId: 't1' }] });
+});
+
+describe('helpers', () => {
+  it('clips titles to 60 chars on a word boundary', () => {
+    const t = clip('a'.repeat(10) + ' ' + 'word '.repeat(20));
+    expect(t.length).toBeLessThanOrEqual(60);
+    expect(t.endsWith('…')).toBe(true);
+  });
+  it('short title falls back to the learning objective then description', () => {
+    expect(shortAssignmentTitle({ title: '', learningObjective: 'Balance redox equations', description: 'x' })).toBe('Balance redox equations');
+    expect(shortAssignmentTitle({ title: '', description: 'Write about photosynthesis. Then more.' })).toBe('Write about photosynthesis');
+    expect(shortAssignmentTitle({})).toBe('');
+  });
+  it('formats due day in the user timezone', () => {
+    expect(formatDue(new Date(NOW.getTime() + 3 * D), NOW, 'UTC')).toBe('Monday');
+    expect(formatDue(new Date(NOW.getTime() + D), NOW, 'UTC')).toBe('tomorrow');
+    expect(formatDue(new Date(NOW.getTime() + 10 * D), NOW, 'UTC')).toBe('Dec 28');
+    // 23:30 UTC on the 18th is already the 19th in Lagos → "tomorrow" relative to 10:00 UTC is still today there
+    expect(formatDue(new Date('2026-12-18T23:30:00Z'), NOW, 'Africa/Lagos')).toBe('tomorrow');
+  });
+  it('quiz progress uses answered count, total and pace', () => {
+    expect(quizProgress({ id: 'q', userId: 'u', topic: 't', createdAt: NOW, questions: [1, 2, 3, 4, 5, 6], totalQuestions: 10, timeSpent: 180 }))
+      .toEqual({ at: 7, of: 10, remainingMin: 2 });
+    expect(quizProgress({ id: 'q', userId: 'u', topic: 't', createdAt: NOW, questions: [], totalQuestions: 10 })).toBeNull();
+  });
+  it('ranks by score, accuracy, then finish time', () => {
+    const r = rankParticipants([
+      { userId: 'a', score: 5, completedAt: '2026-01-01T00:02:00Z' },
+      { userId: 'b', score: 7 },
+      { userId: 'c', score: 5, completedAt: '2026-01-01T00:01:00Z' }
+    ]);
+    expect(r.map((p) => [p.userId, p.rank])).toEqual([['b', 1], ['c', 2], ['a', 3]]);
+  });
+});
+
+describe('copy is real-data only and rotates per user+day', () => {
+  const vars = { subject: 'Biology', short: 'Enzymes essay', due: 'Monday', minutes: 25 };
+  it('new assignment: every variant names subject, title and due day; null without data', () => {
+    const seen = new Set<string>();
+    for (let d = 10; d < 16; d++) {
+      const c = newAssignmentCopy(vars, { userId: 'u1', localDate: `2026-12-${d}` })!;
+      expect(`${c.title} ${c.body}`).toMatch(/Biology/);
+      expect(`${c.title} ${c.body}`).toMatch(/Enzymes essay/);
+      expect(`${c.title} ${c.body}`).toMatch(/Monday/);
+      expect(`${c.title} ${c.body}`).toMatch(/25 min/);
+      seen.add(c.title);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(2);
+    expect(newAssignmentCopy({ ...vars, short: '' }, { userId: 'u1', localDate: '2026-12-18' })).toBeNull();
+  });
+  it('due reminder includes time left and minutes of work', () => {
+    for (let d = 10; d < 13; d++) {
+      const c = dueReminderCopy({ subject: 'Biology', short: 'Enzymes essay', daysLeft: 1, minutes: 25 }, { userId: 'u1', localDate: `2026-12-${d}` })!;
+      const t = `${c.title} ${c.body}`;
+      expect(t).toMatch(/tomorrow/i);
+      expect(t).toMatch(/about 25 min of work/);
+      expect(t).toMatch(/Enzymes essay/);
+    }
+  });
+  it('graded copy carries the score and tip count', () => {
+    const c = gradedCopy({ short: 'enzymes essay', scoreText: '8/10', tips: 2, perfect: false, target: '10/10' }, { userId: 'u1', localDate: '2026-12-18' })!;
+    expect(`${c.title} ${c.body}`).toMatch(/8\/10/);
+    expect(c.body).toMatch(/Kito left 2 tips to reach 10\/10/);
+  });
+  it('review copy names count, topic and minutes', () => {
+    for (let d = 10; d < 13; d++) {
+      const c = reviewCopy({ topic: 'Photosynthesis', missed: 4, dayOffset: 3 }, { userId: 'u1', localDate: `2026-12-${d}` })!;
+      const t = `${c.title} ${c.body}`;
+      expect(t).toMatch(/4/);
+      expect(t).toMatch(/Photosynthesis|questions/);
+      expect(t).toMatch(/4 min/);
+    }
+    expect(reviewCopy({ topic: 'X', missed: 0, dayOffset: 1 }, { userId: 'u', localDate: '2026-12-18' })).toBeNull();
+  });
+  it('never more than one emoji in any variant', () => {
+    const emoji = /\p{Extended_Pictographic}/gu;
+    const c = newAssignmentCopy(vars, { userId: 'u1', localDate: '2026-12-18' })!;
+    expect((`${c.title}${c.body}`.match(emoji) ?? []).length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('rule 1 — new assignment', () => {
+  it('sends with the assignment payload and an idempotency key', async () => {
+    const r = await notifyNewAssignment('a1', NOW);
+    expect(r.sent).toBe(true);
+    expect(mSend).toHaveBeenCalledWith(['ExpoPushToken[x]'], expect.any(String), expect.any(String), {
+      type: 'assignment',
+      assignmentId: 'a1',
+      notificationId: 'log1'
+    });
+    expect(allText()).toMatch(/Biology/);
+    expect(allText()).toMatch(/Monday/);
+    expect(mp.notificationLog.create.mock.calls[0][0].data).toMatchObject({
+      reason: NotificationReason.ASSIGNMENT_NEW,
+      idempotencyKey: 'assignment_new:a1'
+    });
+    expect(mp.notificationLog.count).not.toHaveBeenCalled(); // transactional — no re-engagement cap
+  });
+  it('defers during quiet hours (default 22–08 local)', async () => {
+    const r = await notifyNewAssignment('a1', new Date('2026-12-18T23:00:00Z'));
+    expect(r).toMatchObject({ sent: false, skipped: 'quiet_hours' });
+    expect(mSend).not.toHaveBeenCalled();
+  });
+  it('is idempotent', async () => {
+    mp.notificationLog.findFirst.mockResolvedValue({ id: 'old' });
+    expect((await notifyNewAssignment('a1', NOW)).skipped).toBe('duplicate');
+  });
+  it('respects the global kill-switch', async () => {
+    mp.user.findUnique.mockResolvedValue({ notificationsEnabled: false, timezone: 'UTC' });
+    expect((await notifyNewAssignment('a1', NOW)).skipped).toBe('disabled');
+  });
+  it('tick picks up an assignment deferred overnight', async () => {
+    mp.assignment.findMany.mockResolvedValueOnce([ASSIGNMENT]).mockResolvedValueOnce([]);
+    const stats = await runStudyPushTick(NOW);
+    expect(stats.newAssignment).toBe(1);
+  });
+});
+
+describe('rule 2 — due reminders', () => {
+  const tickWith = (a: object, now = NOW) => {
+    mp.assignment.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([a]);
+    return runStudyPushTick(now);
+  };
+  it('sends at the 3-day stage with title, time left and minutes; keyed per stage', async () => {
+    const s = await tickWith(ASSIGNMENT);
+    expect(s.due).toBe(1);
+    expect(allText()).toMatch(/3 days|in 3 days/);
+    expect(mp.notificationLog.create.mock.calls[0][0].data.idempotencyKey).toBe('assignment_due:a1:3d');
+    expect(mSend.mock.calls[0][3]).toEqual({ type: 'assignment', assignmentId: 'a1', notificationId: 'log1' });
+  });
+  it('skips when a submission exists', async () => {
+    mp.assignmentSubmission.findUnique.mockResolvedValue({ id: 's1' });
+    expect((await tickWith(ASSIGNMENT)).due).toBe(0);
+  });
+  it('skips days that are not a stage (2 days left)', async () => {
+    expect((await tickWith({ ...ASSIGNMENT, dueDate: new Date(NOW.getTime() + 2 * D) })).due).toBe(0);
+  });
+  it('waits for the local morning window', async () => {
+    expect((await tickWith(ASSIGNMENT, new Date('2026-12-18T06:00:00Z'))).due).toBe(0);
+  });
+});
+
+describe('rule 3 — graded', () => {
+  it('pushes the real score, tip count and results view', async () => {
+    const r = await notifyAssignmentGraded({ assignmentId: 'a1', scoreText: '8/10', tips: 2, perfect: false, target: '10/10', now: NOW });
+    expect(r.sent).toBe(true);
+    expect(allText()).toMatch(/8\/10/);
+    expect(allText()).toMatch(/2 tips/);
+    expect(mSend.mock.calls[0][3]).toEqual({ type: 'assignment', assignmentId: 'a1', view: 'results', notificationId: 'log1' });
+  });
+  it('is not held by quiet hours (the learner is waiting for it)', async () => {
+    const r = await notifyAssignmentGraded({ assignmentId: 'a1', scoreText: '82%', tips: 1, perfect: false, now: new Date('2026-12-18T23:00:00Z') });
+    expect(r.sent).toBe(true);
+  });
+});
+
+describe('rule 4 — spaced review', () => {
+  const result = (daysAgo: number) => ({
+    id: 'r1',
+    userId: 'u1',
+    topic: 'Photosynthesis',
+    createdAt: new Date(NOW.getTime() - daysAgo * D),
+    failedQuestionIds: ['q1', 'q2', 'q3']
+  });
+  const tick = (row: object, now = NOW) => {
+    mp.quizResult.findMany.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+    return runStudyPushTick(now);
+  };
+  it.each([1, 3, 7])('sends on day +%i with the review payload', async (d) => {
+    const s = await tick(result(d));
+    expect(s.review).toBe(1);
+    expect(allText()).toMatch(/3/);
+    expect(allText()).toMatch(/3 min/);
+    expect(mSend.mock.calls[0][3]).toEqual({ type: 'review', quizResultId: 'r1', topic: 'Photosynthesis', notificationId: 'log1' });
+    expect(mp.notificationLog.create.mock.calls[0][0].data.idempotencyKey).toBe(`quiz_review:r1:d${d}`);
+  });
+  it('skips other days', async () => {
+    expect((await tick(result(2))).review).toBe(0);
+  });
+  it('stops once the topic was reviewed (later quiz result)', async () => {
+    mp.quizResult.findFirst.mockResolvedValue({ id: 'later' });
+    expect((await tick(result(3))).review).toBe(0);
+  });
+  it('counts toward the one-per-day re-engagement cap', async () => {
+    mp.notificationLog.count.mockResolvedValue(1);
+    expect((await tick(result(1))).review).toBe(0);
+  });
+  it('waits for the learned usual hour', async () => {
+    mp.notificationPreference.findUnique.mockResolvedValue({ preferredLocalHour: 18 });
+    expect((await tick(result(1))).review).toBe(0);
+  });
+});
+
+describe('rule 5 — live quiz results', () => {
+  it('pushes each participant their rank of n with the result payload', async () => {
+    const s = await notifyLiveQuizResults(
+      {
+        sessionCode: 'ABC',
+        title: 'Cell Biology Check',
+        numberOfQuestions: 10,
+        participants: [
+          { userId: 'u1', score: 7, resultId: 'res1' },
+          { userId: 'u2', score: 10, resultId: 'res2' },
+          { email: 'guest@x.com', score: 3 } // no account → skipped
+        ]
+      },
+      NOW
+    );
+    expect(s).toEqual({ sent: 2, skipped: 1 });
+    const u1 = mSend.mock.calls.find((c) => c[3].resultId === 'res1')!;
+    expect(`${u1[1]} ${u1[2]}`).toMatch(/2 of 3/);
+    expect(`${u1[1]} ${u1[2]}`).toMatch(/See what you missed/);
+    expect(u1[3]).toEqual({ type: 'quiz_result', resultId: 'res1', notificationId: 'log1' });
+    const u2 = mSend.mock.calls.find((c) => c[3].resultId === 'res2')!;
+    expect(`${u2[1]} ${u2[2]}`).not.toMatch(/missed/);
+  });
+});
+
+describe('rule 6 — unfinished quiz', () => {
+  const open = (hoursAgo: number) => ({
+    id: 'q9',
+    userId: 'u1',
+    topic: 'Quadratic equations',
+    createdAt: new Date(NOW.getTime() - hoursAgo * H),
+    questions: new Array(6).fill({}),
+    totalQuestions: 10,
+    timeSpent: 240
+  });
+  const tick = (row: object) => {
+    mp.quizResult.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([row]);
+    return runStudyPushTick(NOW);
+  };
+  it('sends once with question k of n and minutes left', async () => {
+    const s = await tick(open(3));
+    expect(s.unfinished).toBe(1);
+    expect(allText()).toMatch(/question 7/);
+    expect(allText()).toMatch(/of 10|4 questions left/);
+    expect(allText()).toMatch(/3 min/);
+    expect(mSend.mock.calls[0][3]).toEqual({ type: 'quiz', quizId: 'q9', notificationId: 'log1' });
+    expect(mp.notificationLog.create.mock.calls[0][0].data.idempotencyKey).toBe('quiz_unfinished:q9');
+  });
+  it('skips when the quiz was finished/retaken since', async () => {
+    mp.quizResult.findFirst.mockResolvedValue({ id: 'done' });
+    expect((await tick(open(3))).unfinished).toBe(0);
+  });
+  it('skips outside the 2–24h window', async () => {
+    expect((await tick(open(1))).unfinished).toBe(0);
+  });
+  it('respects the re-engagement cap', async () => {
+    mp.notificationLog.count.mockResolvedValue(1);
+    expect((await tick(open(3))).unfinished).toBe(0);
+  });
+});

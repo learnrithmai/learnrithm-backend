@@ -256,7 +256,8 @@ export async function generateCandidates(
     // comebackCandidate supersedes courseContinuationCandidate (it carries the
     // per-course 3-day cap and "lesson N is next" copy).
     comebackCandidate,
-    abandonedQuizCandidate,
+    // abandonedQuizCandidate retired: studyPushes.ts sends the unfinished-quiz
+    // push with real progress ("question 7 of 10 · 4 min left").
     reengagementCandidate
   ];
 
@@ -273,8 +274,10 @@ export async function generateCandidates(
     })
   );
 
+  // A template returns an empty title when it has no real data to say
+  // anything specific — that candidate is dropped rather than sent generic.
   return results.filter(
-    (c): c is NotificationCandidate => c !== undefined
+    (c): c is NotificationCandidate => c !== undefined && Boolean(c.title)
   );
 }
 

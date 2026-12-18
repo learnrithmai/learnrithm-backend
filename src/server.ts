@@ -63,6 +63,7 @@ import { initDailyAssignmentScheduler } from "./services/scheduler/dailyAssignme
 import { initAssignmentReminderJerryScheduler } from "./services/scheduler/assignmentReminderJerry";
 import { initAgentPathScheduler } from "./services/agentPath/scheduler";
 import { initNotificationEngineScheduler } from "./services/notifications/scheduler";
+import { initStudyPushScheduler } from "./services/notifications/studyPushes";
 import { initializeSchedulers } from "./utils/schedulerUtils";
 import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
 
@@ -214,6 +215,10 @@ async function initializeSchedulersAsync(): Promise<void> {
       {
         name: "Notification Engine",
         initFunction: initNotificationEngineScheduler
+      },
+      {
+        name: "Study Pushes (assignments + quizzes)",
+        initFunction: initStudyPushScheduler
       },
       {
         name: "Analytics System",

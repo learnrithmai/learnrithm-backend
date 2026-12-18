@@ -3,7 +3,8 @@
  * supplied. We exercise every entry × variant across a matrix of
  * representative vars scenarios (including the empty set, which checks the
  * graceful-fallback path) and assert the push-message invariants:
- * non-empty title, non-empty body, body under 160 chars, no leftover `{{`.
+ * non-empty title, non-empty body (except the empty set, which must render
+ * nothing rather than a generic nudge), body under 160 chars, no leftover `{{`.
  */
 import { describe, it, expect } from 'vitest';
 import { DAILY_TEMPLATES } from '@/notifications/templates/daily';
@@ -37,6 +38,11 @@ describe('DAILY_TEMPLATES', () => {
         scenarios.forEach((scenario) => {
           it(`variant[${vIdx}] renders for scenario "${scenario.name}"`, () => {
             const out = variant(scenario.vars);
+            if (scenario.name === 'empty') {
+              // No real data → no copy (the engine drops empty-title candidates).
+              expect(out).toEqual({ title: '', body: '' });
+              return;
+            }
             expect(out.title.length).toBeGreaterThan(0);
             expect(out.body.length).toBeGreaterThan(0);
             expect(out.body.length).toBeLessThan(160);

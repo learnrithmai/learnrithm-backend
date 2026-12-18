@@ -801,6 +801,11 @@ export const closeSession = async (req: Request, res: Response) => {
     },
   });
 
+  // Live results push: every participant gets their real rank of n.
+  void import("@/services/notifications/studyPushes.js")
+    .then((m) => m.notifyLiveQuizResults(session))
+    .catch(() => { /* push never blocks closing the session */ });
+
   res.json({ success: true });
 };
 

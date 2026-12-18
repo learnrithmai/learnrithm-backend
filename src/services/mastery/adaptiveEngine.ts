@@ -11,7 +11,6 @@ import openAIService from '@/services/openai/openaiService';
 import { ADAPTIVE_CONFIG as C } from '@/services/mastery/adaptiveConfig';
 import { localDayString } from '@/utils/streakEngine';
 import { sendJerryNewAssignmentEmail } from '@/services/mastery/professorJerryComms';
-import { sendToDevices } from '@/services/expoNotificationService';
 import type { AdaptivePlan, GeneratedAdaptiveAssignment } from '@/services/mastery/adaptiveTypes';
 
 export interface AdaptiveAssignmentResult {
@@ -115,14 +114,11 @@ export async function generateAdaptiveAssignment(userId: string): Promise<Adapti
     estimatedMinutes: generated.estimatedMinutes,
   }).catch(() => { /* swallow */ });
 
-  // Push notification (fire-and-forget; deep-links to the assignment).
-  try {
-    const devices = await prisma.device.findMany({ where: { userId, isActive: true }, select: { pushToken: true } });
-    const tokens = devices.map((d) => d.pushToken).filter(Boolean);
-    if (tokens.length) {
-      void sendToDevices(tokens, 'Professor Jerry just gave you an assignment', `It targets ${plan.topic} — tap to start it. Professor Jerry will be watching for your score.`, { destination: `assignments/${assignment.id}` }).catch(() => {});
-    }
-  } catch { /* push never blocks creation */ }
+  // Real-data "new assignment" push: subject, short title, due day, minutes.
+  // Quiet hours defer it to the study-push tick (08:00 local).
+  void import('@/services/notifications/studyPushes.js')
+    .then((m) => m.notifyNewAssignment(assignment.id))
+    .catch(() => { /* push never blocks creation */ });
 
   return { assignmentId: assignment.id, created: true, plan, generated };
 }

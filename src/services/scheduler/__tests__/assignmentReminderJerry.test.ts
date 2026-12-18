@@ -63,18 +63,9 @@ beforeEach(() => {
 });
 
 describe('runJerryReminders — push payload routing (BUG-024)', () => {
-  it('sends the push with destination, type and assignmentId', async () => {
+  it('sends no push — due pushes moved to studyPushes (real title + time left)', async () => {
     await runJerryReminders();
-
-    expect(mSend).toHaveBeenCalledTimes(1);
-    const [, title, body, data] = mSend.mock.calls[0];
-    expect(title).toBe('Professor Jerry');
-    expect(typeof body).toBe('string');
-    expect(data).toMatchObject({
-      destination: 'assignments/assign-1',
-      type: 'assignment',
-      assignmentId: 'assign-1',
-    });
+    expect(mSend).not.toHaveBeenCalled();
   });
 
   it('marks the assignment reminded so the same push never repeats', async () => {

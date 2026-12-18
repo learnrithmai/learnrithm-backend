@@ -230,15 +230,13 @@ describe('deliverBrief — push', () => {
   it('pushes the path_updated notification to active devices with a deep link', async () => {
     const out = await deliverBrief('u1', OUTCOME());
     expect(out.push).toBe(true);
-    // The push title carries the SAME random teacher who sent the email
-    // ("Professor <name> …"), so the notification matches the email.
-    // Copy is deliberately SHORT (Peter 2026-10-18): notifications truncate and
-    // the diagnosis belongs in the email, never in the push.
+    // Real-data copy: the course's actual topic + the quiz score behind it.
+    // No teacher persona, no generic "based on your recent quizzes".
     expect(mPush).toHaveBeenCalledWith(
       ['ExpoPushToken[abc]'],
-      'Professor Rita assigned you a new course',
-      'Based on your recent quizzes — tap to start it.',
-      { destination: 'course/detail/507f1f77bcf86cd799439011' }
+      'New course for you: Word problems',
+      expect.stringMatching(/^You scored 6\/\d+ on Fractions — this course targets what you missed\.$/),
+      { destination: 'course/detail/507f1f77bcf86cd799439011', courseId: '507f1f77bcf86cd799439011' }
     );
     expect(mp.notificationLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'path_updated', reason: 'AGENT_PATH_UPDATED', entityId: '507f1f77bcf86cd799439011' }),
@@ -258,6 +256,15 @@ describe('deliverBrief — push', () => {
     const out = await deliverBrief('u1', OUTCOME());
     expect(out.push).toBe(false);
     expect(out.email).toBe(true);
+  });
+
+  it('no push when there is no real course title to name', async () => {
+    const o = OUTCOME();
+    o.execution!.lessonsAdded = [];
+    (mp as any).course = { findUnique: vi.fn().mockResolvedValue(null) } as any;
+    const out = await deliverBrief('u1', o);
+    expect(out.push).toBe(false);
+    expect(mPush).not.toHaveBeenCalled();
   });
 
   it('push=false when Expo reports every token failed', async () => {

@@ -1,7 +1,8 @@
 /**
  * Professor Jerry — pending-assignment reminders (sub-project 7). Hourly node-cron
  * tick that finds adaptive assignments approaching/past their due date that the
- * student hasn't started, and sends a personalised Jerry email + Expo push.
+ * student hasn't started, and sends a personalised Jerry email (pushes live in
+ * services/notifications/studyPushes.ts).
  * Idempotent: marks `reminder1DayAt` when reminded so the same assignment is
  * never reminded twice. (No BullMQ — matches the codebase; idempotency at the
  * data layer makes repeat fires safe.)
@@ -9,7 +10,6 @@
 import prisma from '@/config/db/prisma';
 import cron from 'node-cron';
 import { sendJerryReminderEmail } from '@/services/mastery/professorJerryComms';
-import { sendToDevices } from '@/services/expoNotificationService';
 import logger from '@/utils/chalkLogger';
 
 const REMINDER_WINDOW_DAYS = 2; // remind when due within 2 days (or overdue)
@@ -59,29 +59,9 @@ export async function runJerryReminders(): Promise<{ reminded: number; skipped: 
       // providers flag burst sending far more than steady, spread-out volume.
       await new Promise((r) => setTimeout(r, 1500 + Math.random() * 3500));
 
-      // Personalised push (best-effort, with days-remaining).
-      const devices = await prisma.device.findMany({ where: { userId: a.userId, isActive: true }, select: { pushToken: true } });
-      const tokens = devices.map((d) => d.pushToken).filter(Boolean);
-      if (tokens.length) {
-        const pushBody = daysUntilDue < 0
-          ? `⏰ Your ${topic} assignment is overdue! Tap to finish it.`
-          : daysUntilDue === 0
-            ? `🔥 Your ${topic} assignment is due today!`
-            : daysUntilDue === 1
-              ? `⏰ Your ${topic} assignment is due tomorrow!`
-              : `📚 Your ${topic} assignment is due in ${daysUntilDue} days.`;
-        // Payload carries BOTH the bare-path destination (the routing contract
-        // — the client's tap handler re-prefixes the scheme) AND the typed
-        // id (`type` + `assignmentId`) so the tap still lands on the assignment
-        // if the destination field is ever dropped by a client build
-        // (BUG-024: the "solve your task" tap used to dead-end on /dashboard).
-        await sendToDevices(tokens, 'Professor Jerry', pushBody, {
-          destination: `assignments/${a.id}`,
-          type: 'assignment',
-          assignmentId: a.id,
-        })
-          .catch(() => { /* push failure never blocks the reminder */ });
-      }
+      // Push leg retired: due pushes (3 days / 1 day / due day, with the real
+      // title, time left and minutes of work) now come from
+      // services/notifications/studyPushes.ts. This job keeps the email only.
 
       // Mark reminded (timestamp used for the 2-day cadence check).
       await prisma.assignment.update({ where: { id: a.id }, data: { reminder1DayAt: new Date() } as any });

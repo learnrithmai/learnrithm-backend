@@ -8,7 +8,6 @@ import prisma from "@/config/db/prisma";
 import openAIService from "@/services/openai/openaiService";
 import costTracker from "@/services/openai/costTracker";
 import { sendJerryGradedEmail } from "@/services/mastery/professorJerryComms";
-import { sendToDevices } from "@/services/expoNotificationService";
 import { recordAggregateEvidence } from "@/services/mastery/learningEvidenceService";
 import { applyEvidence } from "@/services/mastery/conceptMasteryService";
 import { resolveOrCreateConcept } from "@/services/concept/conceptService";
@@ -221,21 +220,16 @@ Return ONLY valid JSON with no additional text:
         logger.error(`Failed to send Jerry graded email for ${assignmentId}:`, emailErr);
       }
 
-      // Push notification with deep link
+      // Graded push with the real score and the number of improvement tips.
       try {
-        const devices = await prisma.device.findMany({
-          where: { userId: assignment.userId, isActive: true },
-          select: { pushToken: true }
+        const { notifyAssignmentGraded } = await import('@/services/notifications/studyPushes.js');
+        await notifyAssignmentGraded({
+          assignmentId,
+          scoreText: `${gradingResult.score}%`,
+          tips: (gradingResult.improvements ?? []).filter((t) => typeof t === 'string' && t.trim()).length,
+          perfect: gradingResult.score >= 100,
+          target: '100%',
         });
-        const tokens = devices.map((d: any) => d.pushToken).filter(Boolean);
-        if (tokens.length) {
-          await sendToDevices(
-            tokens,
-            'Professor Jerry',
-            `Your ${assignment.courseName || 'assignment'} is graded — you scored ${gradingResult.score}%.`,
-            { destination: `assignments/${assignmentId}` }
-          );
-        }
       } catch (pushErr) {
         logger.error(`Failed to send graded push for ${assignmentId}:`, pushErr);
       }

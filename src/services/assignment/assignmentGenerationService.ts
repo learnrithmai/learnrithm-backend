@@ -155,6 +155,10 @@ export const createAssignment = async (
     } as any
   });
 
+  // Real-data "new assignment" push (quiet hours defer it to the study-push tick).
+  void import('@/services/notifications/studyPushes.js')
+    .then((m) => m.notifyNewAssignment(assignment.id))
+    .catch(() => { /* push never blocks creation */ });
   logger.info(`Assignment created: ${assignment.id} for course: ${courseName}`);
   return assignment;
 };
