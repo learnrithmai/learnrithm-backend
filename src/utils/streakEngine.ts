@@ -111,7 +111,7 @@ export interface AdvanceStreakResult {
 
 /**
  * Advance the day-streak. Idempotent per local day:
- *   - same local day → no change
+ *   - same local day → no change (a streak of 0 starts at 1)
  *   - yesterday → +1 (extended)
  *   - ≥2 days ago → missed; freeze covers if enough, else breaks to 1
  */
@@ -151,6 +151,24 @@ export function advanceDayStreak(input: AdvanceStreakInput): AdvanceStreakResult
   // streak count but correct newLastActive to `now` so the corrupt state heals
   // on the next legitimate activity. Idempotent for the rest of today.
   // diff === 0: already active today → idempotent, no change.
+  if (diff <= 0 && prevStreak === 0) {
+    // Active today but the streak was never started. The quiz-save paths
+    // create the progress row with streak 0 and lastActive = today, so every
+    // later activity that day used to be read as "same day, nothing to do"
+    // and the streak stayed at 0. Activity today always means a streak of 1.
+    return {
+      newStreak: 1,
+      newMaxStreak: Math.max(prevMaxStreak, 1),
+      newLastActive: now,
+      previousStreak: 0,
+      extended: true,
+      broke: false,
+      freezesConsumed: 0,
+      freezePreserved: false,
+      isMilestone: isStreakMilestone(1),
+    };
+  }
+
   if (diff <= 0) {
     return {
       newStreak: prevStreak,

@@ -3,13 +3,18 @@
  * /api/v2/study (see services/study/*).
  *
  *  POST   /study/sessions/plan          { minutes: 10|25|45, goal: { type: 'exam'|'course'|'topic', examId?, courseId?, topic? } }
- *         → { sessionId, title, topic, minutes, goal, passMark, xp, learn, practise: { questions }, prove: { questions } }
- *  POST   /study/sessions/:id/complete  { learnDone, practiseScore, proveAnswers, minutesFocused, gaveUp }
- *         → { learnt[], proveScore, passed, xp, streakDays, readiness?, nextSession, review[] }
- *  POST   /study/exams                  { subject, examDate: 'yyyy-MM-dd', courseId? } → exam (plan + readiness)
+ *         → { sessionId, title, topic, minutes, goal, passMark, startedAt,
+ *             xp: { pass, perCorrect, minimumMinutes, dailyCap, sessionsPerDay },
+ *             learn: { kind, summary, sections?: [{ title, body, keyPoints[] }], keyPoints? … },
+ *             practise: { questions: [{ …, optionNotes?, source? }] }, prove: { questions } }
+ *  POST   /study/sessions/:id/complete  { learnDone, practiseScore, proveAnswers, minutesFocused?, gaveUp }
+ *         → { learnt[], proveScore, passed, xp, streakDays, minutesFocused (measured by the server),
+ *             fullCompletion, timing, xpDetail, streakCounted, readiness?, nextSession,
+ *             review: [{ …, explanation, correctExplanation, whyYoursIsWrong }] }
+ *  POST   /study/exams                  { subject, examDate: 'yyyy-MM-dd', courseId? } → exam (plan, topics, readiness, readinessStatus, evidence)
  *  GET    /study/exams                  → { exams: [...] } upcoming, nearest first
  *  DELETE /study/exams/:id
- *  GET    /study/today                  → { exam: { subject, daysLeft, readiness } | null, session: { minutes, title, done } | null }
+ *  GET    /study/today                  → { exam: { subject, daysLeft, readiness, readinessStatus } | null, session: { minutes, title, done } | null }
  */
 import { Router, Request, Response } from "express";
 import { z } from "zod";
@@ -124,7 +129,7 @@ router.delete(
 router.get(
   "/today",
   handle(async (_req, res, userId) => {
-    res.json(await getStudyToday(userId));
+    res.json(await getStudyToday(userId, new Date(), { generate: true }));
   })
 );
 
