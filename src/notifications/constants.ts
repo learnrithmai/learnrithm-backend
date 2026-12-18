@@ -47,7 +47,8 @@ export enum NotificationType {
   QUIZ_REVIEW = 'review',
   QUIZ_RESULT = 'quiz_result',
   QUIZ_UNFINISHED = 'quiz',
-  QUESTION_OF_THE_DAY = 'qotd'
+  QUESTION_OF_THE_DAY = 'qotd',
+  STUDY_SESSION = 'study_session'
 }
 
 /** Internal reason a notification exists (analytics + debugging). Spec Phase 51. */
@@ -93,7 +94,8 @@ export enum NotificationReason {
   QUIZ_REVIEW_DUE = 'QUIZ_REVIEW_DUE',
   QUIZ_UNFINISHED = 'QUIZ_UNFINISHED',
   LIVE_QUIZ_RESULT = 'LIVE_QUIZ_RESULT',
-  QUESTION_OF_THE_DAY = 'QUESTION_OF_THE_DAY'
+  QUESTION_OF_THE_DAY = 'QUESTION_OF_THE_DAY',
+  EXAM_COUNTDOWN = 'EXAM_COUNTDOWN'
 }
 
 /** Full notification lifecycle. Spec Phase 23/24. */
@@ -289,7 +291,8 @@ export const REENGAGEMENT_GROUP_REASONS: ReadonlySet<string> = new Set<string>([
   NotificationReason.COMEBACK_WE_MISS_YOU,
   NotificationReason.QUIZ_REVIEW_DUE,
   NotificationReason.QUIZ_UNFINISHED,
-  NotificationReason.QUESTION_OF_THE_DAY
+  NotificationReason.QUESTION_OF_THE_DAY,
+  NotificationReason.EXAM_COUNTDOWN
 ]);
 
 /**

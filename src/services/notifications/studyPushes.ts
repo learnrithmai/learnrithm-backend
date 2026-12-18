@@ -15,6 +15,10 @@
  *   6. Unfinished quiz     — once, 2–24h after the learner stopped mid-quiz
  *   7. Question of the day — one real question with A–D answer buttons, skipped
  *                            once the learner has been active that day
+ *   8. Exam countdown      — days left + what today's planned session covers,
+ *                            at the learner's usual hour, skipped once today's
+ *                            session is done (daily in the last two weeks,
+ *                            every third day before that)
  *
  * Bookkeeping uses the existing NotificationLog (idempotency key per
  * entity + stage), so no schema change. Rules 4 and 6 are re-engagement and
@@ -27,6 +31,7 @@
  *   live result { type: 'quiz_result', resultId }
  *   unfinished  { type: 'quiz', quizId }
  *   qotd        { type: 'qotd', id, options, categoryIdentifier: 'qotd' }
+ *   exam        { type: 'study_session', goalType: 'exam', examId, minutes }
  */
 import cron from 'node-cron';
 import prisma from '@/config/db/prisma';
@@ -44,6 +49,8 @@ import { getActiveDevices } from '@/services/deviceService';
 import { sendToDevices } from '@/services/expoNotificationService';
 import { lastLearningAt } from '@/services/activityService';
 import { getQuestionOfTheDay } from '@/services/quiz/questionOfTheDay';
+import { getStudyToday } from '@/services/study/studyExams';
+import { findUpcomingExams } from '@/services/study/studyStore';
 
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
@@ -774,6 +781,56 @@ async function sendQuestionOfTheDay(userId: string, now: Date, cache?: Map<strin
   });
 }
 
+// ─── 8. exam countdown ───────────────────────────────────────────────────────
+
+/** Daily in the last two weeks; every third day before that. */
+export function isExamNudgeDay(daysLeft: number): boolean {
+  if (!Number.isInteger(daysLeft) || daysLeft < 0) return false;
+  return daysLeft <= 14 || daysLeft % 3 === 0;
+}
+
+/** "Chemistry exam in 12 days" · "Today's 25-min session covers Electrolysis." */
+export function examCountdownCopy(v: { subject: string; daysLeft: number; minutes: number; topic: string }): Copy | null {
+  const subject = clip(v.subject, 40);
+  const topic = clip(v.topic, 60);
+  if (!subject || !topic || !(v.minutes > 0) || !Number.isInteger(v.daysLeft) || v.daysLeft < 0) return null;
+  const when = v.daysLeft === 0 ? 'is today' : v.daysLeft === 1 ? 'is tomorrow' : `in ${v.daysLeft} days`;
+  const covers = topic.toLowerCase() === subject.toLowerCase() ? 'is ready' : `covers ${topic}`;
+  return { title: `${subject} exam ${when}`, body: `Today's ${v.minutes}-min session ${covers}.` };
+}
+
+async function sendExamCountdown(userId: string, now: Date, cache?: Map<string, Recipient | null>): Promise<DeliverResult> {
+  const r = await loadRecipient(userId, cache);
+  if (!r) return { sent: false, skipped: 'no_user' };
+  if (!r.notificationsEnabled || r.prefs?.enabled === false) return { sent: false, skipped: 'disabled' };
+  const hour = localHour(now, r.tz);
+  if (hour < reviewHour(r) || hour >= STUDY_PUSH_CONFIG.windowEndHour) return { sent: false, skipped: 'outside_window' };
+  const today = await getStudyToday(userId, now);
+  if (!today.exam || !today.session) return { sent: false, skipped: 'no_exam' };
+  if (today.session.done) return { sent: false, skipped: 'session_done' };
+  if (!isExamNudgeDay(today.exam.daysLeft)) return { sent: false, skipped: 'not_a_stage' };
+  const copy = examCountdownCopy({
+    subject: today.exam.subject,
+    daysLeft: today.exam.daysLeft,
+    minutes: today.session.minutes,
+    topic: today.session.topic
+  });
+  if (!copy) return { sent: false, skipped: 'no_real_data' };
+  return deliver({
+    recipient: r,
+    type: NotificationType.STUDY_SESSION,
+    reason: NotificationReason.EXAM_COUNTDOWN,
+    copy,
+    data: { type: 'study_session', goalType: 'exam', examId: today.exam.id, minutes: today.session.minutes },
+    idempotencyKey: `exam_countdown:${today.exam.id}:${localDayString(now, r.tz)}`,
+    entityId: today.exam.id,
+    entityType: 'exam',
+    now,
+    respectQuietHours: true,
+    reengagement: true
+  });
+}
+
 // ─── tick ────────────────────────────────────────────────────────────────────
 
 export interface StudyTickStats {
@@ -782,11 +839,12 @@ export interface StudyTickStats {
   review: number;
   unfinished: number;
   qotd: number;
+  exam: number;
   errors: number;
 }
 
 export async function runStudyPushTick(now: Date = new Date()): Promise<StudyTickStats> {
-  const stats: StudyTickStats = { newAssignment: 0, due: 0, review: 0, unfinished: 0, qotd: 0, errors: 0 };
+  const stats: StudyTickStats = { newAssignment: 0, due: 0, review: 0, unfinished: 0, qotd: 0, exam: 0, errors: 0 };
   const cache = new Map<string, Recipient | null>();
   const run = async <T>(rows: T[], fn: (row: T) => Promise<DeliverResult>, key: keyof StudyTickStats) => {
     for (const row of rows) {
@@ -851,6 +909,18 @@ export async function runStudyPushTick(now: Date = new Date()): Promise<StudyTic
   })) as unknown as QuizRow[];
   await run(open, (q) => sendUnfinished(q, now, cache), 'unfinished');
 
+  // 8. Exam countdown — before question of the day: with an exam coming, today's
+  //    planned session is the more useful thing to put in the day's one slot.
+  try {
+    // UTC yesterday: no local "today" anywhere is earlier than that.
+    const from = new Date(now.getTime() - MS_PER_DAY).toISOString().slice(0, 10);
+    const examUsers = [...new Set((await findUpcomingExams(from)).map((e) => e.userId).filter(Boolean))];
+    await run(examUsers, (userId) => sendExamCountdown(userId, now, cache), 'exam');
+  } catch (err) {
+    stats.errors++;
+    console.warn('[studyPushes] exam countdown step failed', err);
+  }
+
   // 7. Question of the day — after the rules above, so a specific review /
   //    unfinished-quiz push wins the day's single re-engagement slot.
   try {
@@ -884,4 +954,4 @@ export function initStudyPushScheduler(): void {
   });
 }
 
-export const __test = { sendNewAssignment, sendDueReminder, sendReview, sendUnfinished, sendQuestionOfTheDay, loadRecipient };
+export const __test = { sendNewAssignment, sendDueReminder, sendReview, sendUnfinished, sendQuestionOfTheDay, sendExamCountdown, loadRecipient };
