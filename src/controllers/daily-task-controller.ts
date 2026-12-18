@@ -44,7 +44,7 @@ import { sendStreakExtendedNotification } from "@/services/expoNotificationServi
  * local day, not the server's UTC day, or a UTC-vs-local mismatch can skip
  * or phantom-break streaks.
  */
-function startOfTodayLocal(timezone?: string | null): Date {
+export function startOfTodayLocal(timezone?: string | null): Date {
   return localDayStartUtc(new Date(), timezone);
 }
 

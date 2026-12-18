@@ -36,6 +36,7 @@ import {
   updatePasswordSchema,
 } from "@/validations/userSchema";
 import { getUserUsageStats } from "@/utils/usageUtils";
+import { getWidgetSummary } from "@/services/user/widgetSummary";
 
 const router = Router({ mergeParams: true });
 
@@ -120,6 +121,12 @@ import {
 router.post("/update-level", frontendSessionAuth, asyncWrapper(updateLevel));
 router.get("/recent-quizzes", frontendSessionAuth, asyncWrapper(getRecentQuizzes));
 router.get("/progress", frontendSessionAuth, asyncWrapper(getProgress));
+// Home-screen widget data (iOS WidgetKit / Android). Must stay above /:email.
+router.get("/widget-summary", frontendSessionAuth, asyncWrapper(async (req: any, res: any) => {
+  const data = await getWidgetSummary(req.user as { id: string; email: string });
+  res.set("Cache-Control", "private, max-age=60");
+  res.json({ success: true, data });
+}));
 router.get("/power-ups", frontendSessionAuth, asyncWrapper(getPowerUps));
 router.post("/power-ups", frontendSessionAuth, asyncWrapper(activatePowerUp));
 router.put("/power-ups", frontendSessionAuth, asyncWrapper(usePowerUp));

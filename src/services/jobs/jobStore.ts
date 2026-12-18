@@ -15,6 +15,7 @@
 import prisma from "@/config/db/prisma";
 import jobManager, { type Job } from "@/services/jobs/jobManager";
 import logger from "@/utils/chalkLogger";
+import { onJobChanged } from "@/services/notifications/liveActivityUpdater";
 
 export const JOB_COLLECTION = "generation_jobs";
 /** A persisted in-flight job with no progress for this long is treated as lost. */
@@ -167,6 +168,8 @@ export function installJobPersistence(): void {
   installed = true;
   jobManager.setPersistListener((job) => {
     void persistJob(job);
+    // iOS Live Activity remote updates (no-op without APNs config / tokens).
+    void onJobChanged(job);
   });
   if (process.env.NODE_ENV !== "test") {
     const t = setInterval(() => void pruneOldJobs(), 60 * 60 * 1000);
