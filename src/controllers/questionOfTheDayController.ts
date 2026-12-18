@@ -6,6 +6,8 @@
  *       → 404 { code: "NO_QUESTION" } when there is nothing real to ask yet
  *  POST /api/v2/quiz/question-of-the-day/answer  { id, answerIndex }
  *       → { correct, correctIndex, explanation, streakDays, xpAwarded, alreadyAnswered }
+ *  POST /api/v2/quiz/question-of-the-day/widget-token   (session auth only)
+ *       → { token, expiresAt }  scoped token for the home-screen widget
  */
 import { Request, Response } from "express";
 import { z } from "zod";
@@ -16,6 +18,8 @@ import {
   toPublic,
   QotdError,
 } from "@/services/quiz/questionOfTheDay";
+
+import { issueQotdWidgetToken } from "@/middleware/auth/qotdWidgetAuth";
 
 const answerSchema = z.object({
   id: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -49,4 +53,10 @@ export const answerQuestionOfTheDayHandler = async (req: Request, res: Response)
     }
     throw err;
   }
+};
+
+export const issueWidgetTokenHandler = async (req: Request, res: Response): Promise<void> => {
+  const { id: userId } = getUserInfo(req);
+  res.set("Cache-Control", "private, no-store");
+  res.json(issueQotdWidgetToken(userId));
 };
