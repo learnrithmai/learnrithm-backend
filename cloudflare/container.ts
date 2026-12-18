@@ -16,6 +16,8 @@ export const FORWARD_ENV: readonly string[] = [
   // Guards /api/v2/internal/cron/* (Worker scheduled() → container). Optional:
   // without it the routes accept only the Worker's direct DO call.
   "BACKEND_INTERNAL_SECRET",
+  // APNs (Live Activity remote updates): key from developer.apple.com → Keys.
+  "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_PRIVATE_KEY", "APNS_BUNDLE_ID", "APNS_ENV",
   // Polar one-off credit-pack product map {"10":id,"30":id,"60":id}
   "POLAR_CREDIT_PACK_PRODUCTS",
   // OpenAI / AI
