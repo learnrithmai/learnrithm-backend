@@ -7,6 +7,7 @@
  */
 
 import { Request, Response, NextFunction } from 'express';
+import { holdsActiveXpProPass } from '@/utils/paymentUtils';
 import { Router } from 'express';
 import * as Sentry from '@sentry/node';
 import prisma from '@/config/db/prisma';
@@ -863,7 +864,12 @@ async function handleRevenueCatEvent(
         select: { subscriptionExpiresAt: true }
       });
 
-      await prisma.user.update({
+      // A cancellation / refund of an old subscription leaves a running XP Pro
+      // pass (coins) alone: the pass is not what was cancelled.
+      const xpPassRunning = await holdsActiveXpProPass(user.id);
+      if (xpPassRunning) {
+        log.info(`[RevenueCat Webhook] cancellation for ${user.id} while an XP Pro pass runs — entitlement columns left as they are`);
+      } else await prisma.user.update({
         where: { id: user.id },
         data: {
           subscriptionStatus: isRefund ? 'refunded' : 'cancelled',
@@ -903,15 +909,20 @@ async function handleRevenueCatEvent(
 
     case 'EXPIRATION': {
       // Subscription has fully expired — revoke pro access
+      // A late EXPIRATION for an old subscription must not end a running XP
+      // Pro pass (coins): only the RevenueCat entitlement list is cleared then.
+      const xpPassRunning = await holdsActiveXpProPass(user.id);
       await prisma.user.update({
         where: { id: user.id },
-        data: {
-          isPro: false,
-          subscriptionStatus: 'expired',
-          revenuecatEntitlements: [],
-          subscriptionExpiresAt: expiration_at_ms ? new Date(expiration_at_ms) : null,
-          plan: 'free' as any, // Revert to free plan
-        },
+        data: xpPassRunning
+          ? { revenuecatEntitlements: [] }
+          : {
+              isPro: false,
+              subscriptionStatus: 'expired',
+              revenuecatEntitlements: [],
+              subscriptionExpiresAt: expiration_at_ms ? new Date(expiration_at_ms) : null,
+              plan: 'free' as any, // Revert to free plan
+            },
       });
       log.info(`[RevenueCat Webhook] ❌ Subscription expired for user: ${user.id}`);
 

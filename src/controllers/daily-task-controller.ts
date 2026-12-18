@@ -27,15 +27,14 @@ import {
   AdvanceStreakResult,
   localDayStartUtc,
   STREAK_FREEZE_CAP,
-  STREAK_FREEZE_COST_COINS,
-  STREAK_RESTORE_COST_COINS,
-  STREAK_RESTORE_WINDOW_HOURS,
 } from "@/utils/streakEngine";
 import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 import { sendStreakExtendedNotification } from "@/services/expoNotificationService";
 import { awardXp, XpAwardResult } from "@/services/xp/awardXp";
 import { onStreakAdvanced } from "@/services/xp/streakRewards";
-import { NON_XP_LEDGER_SOURCES } from "@/config/xpEconomy";
+import { COIN_SPEND_SOURCE, NON_XP_LEDGER_SOURCES } from "@/config/xpEconomy";
+import { randomUUID } from "crypto";
+import { debitCoins, purchaseItem, PurchaseResult, ShopError } from "@/services/xp/shop";
 
 // ─── Date helpers ────────────────────────────────────────────────────────────
 
@@ -467,44 +466,36 @@ export const spendCoins = async (req: Request, res: Response) => {
     });
   }
 
-  const progress = await prisma.userProgress.findUnique({
-    where: { userId: user.id },
-    select: { coins: true, currentXp: true },
-  });
-  if (!progress) {
-    return res
-      .status(404)
-      .json({ success: false, message: "UserProgress not found" });
-  }
-
-  const coinsBefore = Number(progress.coins);
-  if (coinsBefore < amount) {
+  // Conditional debit: the balance can't go below zero even when two spends race.
+  const coinsAfter = await debitCoins(user.id, amount);
+  if (coinsAfter === null) {
+    const progress = await prisma.userProgress.findUnique({
+      where: { userId: user.id },
+      select: { coins: true },
+    });
+    if (!progress) {
+      return res
+        .status(404)
+        .json({ success: false, message: "UserProgress not found" });
+    }
     return res
       .status(400)
-      .json({ success: false, message: "Insufficient coins", balance: coinsBefore });
+      .json({ success: false, message: "Insufficient coins", balance: Number(progress.coins) });
   }
 
-  const coinsAfter = coinsBefore - amount;
-
-  await prisma.$transaction([
-    prisma.userProgress.update({
-      where: { userId: user.id },
-      data: { coins: { decrement: BigInt(amount) } },
-    }),
-    prisma.xpEvent.create({
-      data: {
-        userId: user.id,
-        source: "spend",
-        amount: BigInt(-amount),
-        balanceAfter: BigInt(coinsAfter),
-        metadata: {
-          reason: reason || "unspecified",
-          unit: "coins",
-          cost: amount,
-        } as any,
-      },
-    }),
-  ]);
+  await prisma.xpEvent.create({
+    data: {
+      userId: user.id,
+      source: COIN_SPEND_SOURCE,
+      amount: BigInt(-amount),
+      balanceAfter: BigInt(coinsAfter),
+      metadata: {
+        reason: typeof reason === "string" && reason ? reason.slice(0, 80) : "unspecified",
+        unit: "coins",
+        cost: amount,
+      } as any,
+    },
+  });
 
   res.json({
     success: true,
@@ -524,179 +515,50 @@ export const spendCoins = async (req: Request, res: Response) => {
  */
 export const purchaseStreakFreeze = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
-
-  try {
-    const progress = await prisma.userProgress.findUnique({
-      where: { userId: user.id },
-      select: { coins: true, streakFreezeCount: true },
-    });
-    if (!progress) {
-      return res
-        .status(404)
-        .json({ success: false, message: "UserProgress not found" });
-    }
-
-    const freezeCount = progress.streakFreezeCount ?? 0;
-    if (freezeCount >= STREAK_FREEZE_CAP) {
-      return res.status(400).json({
-        success: false,
-        message: `Streak-freeze cap reached (${STREAK_FREEZE_CAP})`,
-        streakFreezeCount: freezeCount,
-        cap: STREAK_FREEZE_CAP,
-      });
-    }
-
-    const coinsBefore = Number(progress.coins);
-    if (coinsBefore < STREAK_FREEZE_COST_COINS) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Insufficient coins",
-          balance: coinsBefore,
-          cost: STREAK_FREEZE_COST_COINS,
-        });
-    }
-
-    const coinsAfter = coinsBefore - STREAK_FREEZE_COST_COINS;
-
-    await prisma.$transaction([
-      prisma.userProgress.update({
-        where: { userId: user.id },
-        data: {
-          coins: { decrement: BigInt(STREAK_FREEZE_COST_COINS) },
-          streakFreezeCount: { increment: 1 },
-        },
-      }),
-      prisma.xpEvent.create({
-        data: {
-          userId: user.id,
-          source: "spend",
-          amount: BigInt(-STREAK_FREEZE_COST_COINS),
-          balanceAfter: BigInt(coinsAfter),
-          metadata: {
-            reason: "streak_freeze_purchase",
-            unit: "coins",
-            cost: STREAK_FREEZE_COST_COINS,
-          } as any,
-        },
-      }),
-    ]);
-
-    return res.json({
-      success: true,
-      data: {
-        streakFreezeCount: freezeCount + 1,
-        remainingCoins: coinsAfter,
-        cap: STREAK_FREEZE_CAP,
-      },
-    });
-  } catch (err) {
-    console.error("[purchaseStreakFreeze] failed", err);
-    return res.status(500).json({ success: false, message: "Internal error" });
-  }
+  return legacyShopPurchase(res, user.id, "streak_freeze", (p) => ({
+    streakFreezeCount: p.effect.streakFreezeCount,
+    remainingCoins: p.coins,
+    cap: STREAK_FREEZE_CAP,
+  }));
 };
 
 /**
  * POST /api/v2/user/streak/restore
  *
  * Restore the most recently broken streak for `STREAK_RESTORE_COST_COINS`
- * coins, but only within `STREAK_RESTORE_WINDOW_HOURS` of the break. Sets
- * `currentStreak = lastBrokenStreak` and clears the break markers. Coin spend
- * is recorded as a negative XpEvent for the audit ledger.
+ * coins, but only within `STREAK_RESTORE_WINDOW_HOURS` of the break. Same
+ * purchase as POST /shop/purchase { itemId: "streak_restore" }.
  */
 export const restoreStreak = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
+  return legacyShopPurchase(res, user.id, "streak_restore", (p) => ({
+    currentStreak: p.effect.currentStreak,
+    remainingCoins: p.coins,
+  }));
+};
 
+/** The two pre-shop endpoints keep their response shapes and run the shop's atomic purchase. */
+async function legacyShopPurchase(
+  res: Response,
+  userId: string,
+  itemId: "streak_freeze" | "streak_restore",
+  shape: (p: PurchaseResult) => Record<string, unknown>,
+) {
   try {
-    const progress = await prisma.userProgress.findUnique({
-      where: { userId: user.id },
-      select: {
-        coins: true,
-        streakBrokenAt: true,
-        lastBrokenStreak: true,
-        maxStreak: true,
-      },
-    });
-    if (!progress) {
-      return res
-        .status(404)
-        .json({ success: false, message: "UserProgress not found" });
-    }
-
-    if (!progress.streakBrokenAt || progress.lastBrokenStreak == null) {
-      return res
-        .status(400)
-        .json({ success: false, message: "No broken streak to restore" });
-    }
-
-    const brokenAt =
-      progress.streakBrokenAt instanceof Date
-        ? progress.streakBrokenAt
-        : new Date(progress.streakBrokenAt);
-    const hoursSinceBreak =
-      (Date.now() - brokenAt.getTime()) / 3_600_000;
-    if (hoursSinceBreak > STREAK_RESTORE_WINDOW_HOURS) {
-      return res.status(400).json({
-        success: false,
-        message: `Streak-restore window (${STREAK_RESTORE_WINDOW_HOURS}h) has expired`,
-        brokeAt: brokenAt.toISOString(),
-        hoursSinceBreak: Math.round(hoursSinceBreak),
-      });
-    }
-
-    const coinsBefore = Number(progress.coins);
-    if (coinsBefore < STREAK_RESTORE_COST_COINS) {
-      return res.status(400).json({
-        success: false,
-        message: "Insufficient coins",
-        balance: coinsBefore,
-        cost: STREAK_RESTORE_COST_COINS,
-      });
-    }
-
-    const restoredStreak = Number(progress.lastBrokenStreak);
-    const coinsAfter = coinsBefore - STREAK_RESTORE_COST_COINS;
-
-    await prisma.$transaction([
-      prisma.userProgress.update({
-        where: { userId: user.id },
-        data: {
-          coins: { decrement: BigInt(STREAK_RESTORE_COST_COINS) },
-          currentStreak: BigInt(restoredStreak),
-          maxStreak: BigInt(Math.max(Number(progress.maxStreak || 0), restoredStreak)),
-          streakBrokenAt: null,
-          lastBrokenStreak: null,
-        },
-      }),
-      prisma.xpEvent.create({
-        data: {
-          userId: user.id,
-          source: "spend",
-          amount: BigInt(-STREAK_RESTORE_COST_COINS),
-          balanceAfter: BigInt(coinsAfter),
-          metadata: {
-            reason: "streak_restore",
-            unit: "coins",
-            cost: STREAK_RESTORE_COST_COINS,
-            restoredStreak,
-          } as any,
-        },
-      }),
-    ]);
-
-    return res.json({
-      success: true,
-      data: {
-        currentStreak: restoredStreak,
-        remainingCoins: coinsAfter,
-      },
-    });
+    const purchase = await purchaseItem(userId, itemId, `legacy-${randomUUID()}`);
+    return res.json({ success: true, data: shape(purchase) });
   } catch (err) {
-    console.error("[restoreStreak] failed", err);
+    if (err instanceof ShopError) {
+      const message =
+        err.code === "INSUFFICIENT_COINS" ? "Insufficient coins"
+        : err.code === "FREEZE_CAP" ? `Streak-freeze cap reached (${STREAK_FREEZE_CAP})`
+        : err.message;
+      return res.status(err.status >= 500 ? 500 : 400).json({ success: false, code: err.code, message, ...err.extra });
+    }
+    console.error(`[${itemId}] failed`, err);
     return res.status(500).json({ success: false, message: "Internal error" });
   }
-};
+}
 
 // ─── Leaderboard ────────────────────────────────────────────────────────────
 

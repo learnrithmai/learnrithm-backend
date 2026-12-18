@@ -5,6 +5,7 @@
  */
 
 import prisma from "@/config/db/prisma";
+import { assignmentGradeAward } from '@/services/xp/sourceAwards';
 import openAIService from "@/services/openai/openaiService";
 import costTracker from "@/services/openai/costTracker";
 import { sendJerryGradedEmail } from "@/services/mastery/professorJerryComms";
@@ -156,6 +157,9 @@ Return ONLY valid JSON with no additional text:
       where: { id: assignmentId },
       data: { status: 'graded' }
     }).catch(() => {/* non-critical */});
+
+    // XP for the grade, scaled by the score — once per assignment.
+    void assignmentGradeAward(assignment.userId, assignmentId, Number(gradingResult.score));
 
     // ── Close the learner loop: essay grade → LearningEvidence (Phase 44/46).
     // Adaptive question assignments already emit per-question evidence; this

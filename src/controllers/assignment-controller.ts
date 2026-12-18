@@ -5,6 +5,7 @@
  */
 
 import { Request, Response } from "express";
+import { assignmentSubmitAward } from "@/services/xp/sourceAwards";
 import { z } from "zod";
 import prisma from "@/config/db/prisma";
 import { gradeAssignment } from "@/services/assignment/assignmentGradingService";
@@ -289,10 +290,14 @@ export const submitAssignment = async (req: Request, res: Response) => {
       });
     }
 
+    // XP for handing it in — once per assignment (grading pays separately).
+    const award = await assignmentSubmitAward(user.id, id, isLate);
+
     res.json({
       success: true,
       message: "Assignment submitted successfully! You'll receive an email with your grade soon.",
-      submissionId: submission.id
+      submissionId: submission.id,
+      award: award?.awarded ? award : null
     });
   } catch (error) {
     console.log("DEBUG: Error caught:", error);

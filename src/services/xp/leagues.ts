@@ -339,6 +339,7 @@ export interface PassedMember {
 }
 
 export interface LeagueXpEffect {
+  userId: string;
   weekKey: string;
   tier: number;
   cohortId: string;
@@ -388,6 +389,7 @@ export async function recordLeagueXp(userId: string, xp: number, now: Date = new
   const meBefore = before.find((s) => s.userId === userId) ?? null;
   const meAfter = after.find((s) => s.userId === userId)!;
   return {
+    userId,
     weekKey: member.weekKey,
     tier: member.tier,
     cohortId: member.cohortId,

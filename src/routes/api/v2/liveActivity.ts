@@ -1,7 +1,8 @@
 /**
  * POST /api/v2/notifications/live-activity-token
  * Registers an iOS ActivityKit push token so the server can update the Live
- * Activity (course / quiz / topics generation) directly through APNs.
+ * Activity (course / quiz / topics generation, and the XP economy ones:
+ * league final hours, double XP running, Pro pass ending) directly through APNs.
  * Mounted behind frontendSessionAuth in routes/api/v2/index.ts.
  */
 import { Router, Request, Response } from "express";
@@ -12,7 +13,7 @@ import { saveLiveActivityToken } from "@/services/notifications/liveActivityToke
 export const LiveActivityTokenSchema = z.object({
   activityId: z.string().trim().min(1).max(128),
   pushToken: z.string().trim().regex(/^[0-9a-fA-F]{16,512}$/, "pushToken must be hex"),
-  kind: z.enum(["course", "quiz", "topics"]),
+  kind: z.enum(["course", "quiz", "topics", "league", "double_xp", "pro_pass"]),
   jobId: z.string().trim().min(1).max(128).optional(),
   title: z.string().trim().min(1).max(120).optional(),
 });

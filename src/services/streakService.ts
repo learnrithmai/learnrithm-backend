@@ -32,6 +32,7 @@ import { NotificationReason } from '@/notifications/constants';
 import { sendImmediateNotification } from '@/services/notifications/sender';
 import { isStreakMilestone as isPushMilestone } from '@/notifications/constants';
 import { wasStreakNudgedToday } from '@/services/scheduler/streakReminderService';
+import { onStreakAdvanced, streakMilestoneCoins } from '@/services/xp/streakRewards';
 
 // ─── Public API ──────────────────────────────────────────────────────────────
 
@@ -177,7 +178,10 @@ function emitSideEffects(userId: string, result: AdvanceStreakResult, now: Date)
   // Push milestones follow the notification ladder (3/7/14/30/50/100/365…).
   // A plain extension ("streak saved") is pushed only when an at-risk nudge
   // went out today, so it closes that loop instead of pinging every day.
-  if (result.extended && isPushMilestone(result.newStreak)) {
+  if (result.extended && streakMilestoneCoins(result.newStreak) > 0) {
+    // Coin milestone: pays the coins and sends the one milestone push.
+    onStreakAdvanced(userId, result);
+  } else if (result.extended && isPushMilestone(result.newStreak)) {
     tasks.push(
       sendImmediateNotification(NotificationReason.STREAK_MILESTONE, userId, {
         streak: result.newStreak

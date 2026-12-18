@@ -6,6 +6,7 @@
  * the fallback for non-question assignments.
  */
 import prisma from '@/config/db/prisma';
+import { assignmentGradeAward } from '@/services/xp/sourceAwards';
 import { recordEvidence } from '@/services/mastery/learningEvidenceService';
 import { applyEvidence } from '@/services/mastery/conceptMasteryService';
 import { sendJerryGradedEmail } from '@/services/mastery/professorJerryComms';
@@ -133,6 +134,9 @@ export async function gradeQuestionAssignment(args: {
     where: { id: args.assignmentId },
     data: { status: 'graded' }
   }).catch(() => {/* non-critical */});
+
+  // XP for the grade, scaled by the score — once per assignment.
+  void assignmentGradeAward(args.assignment.userId, args.assignmentId, score);
 
   // Close the loop: each graded question feeds the learner profile.
   for (const r of results) {

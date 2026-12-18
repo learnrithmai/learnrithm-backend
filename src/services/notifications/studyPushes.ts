@@ -262,7 +262,7 @@ export function unfinishedCopy(
 
 // ─── delivery core ───────────────────────────────────────────────────────────
 
-interface Recipient {
+export interface Recipient {
   userId: string;
   tz: string;
   notificationsEnabled: boolean;
@@ -276,7 +276,7 @@ interface Recipient {
   } | null;
 }
 
-async function loadRecipient(userId: string, cache?: Map<string, Recipient | null>): Promise<Recipient | null> {
+export async function loadRecipient(userId: string, cache?: Map<string, Recipient | null>): Promise<Recipient | null> {
   if (cache?.has(userId)) return cache.get(userId)!;
   const [user, prefs] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { notificationsEnabled: true, timezone: true } }),
@@ -899,11 +899,25 @@ export interface StudyTickStats {
   qotd: number;
   exam: number;
   errors: number;
+  /** Pushes sent by tick extensions (e.g. the XP economy), by extension name. */
+  extensions?: Record<string, number>;
+}
+
+/**
+ * Other modules join this 15-minute tick instead of running their own cron.
+ * An extension gets the tick's recipient cache and the users with an active
+ * device, and returns how many pushes it sent.
+ */
+export type TickExtension = (now: Date, ctx: { cache: Map<string, Recipient | null>; userIds: string[] }) => Promise<number>;
+const tickExtensions = new Map<string, TickExtension>();
+export function registerTickExtension(name: string, fn: TickExtension): void {
+  tickExtensions.set(name, fn);
 }
 
 export async function runStudyPushTick(now: Date = new Date()): Promise<StudyTickStats> {
   const stats: StudyTickStats = { newAssignment: 0, due: 0, review: 0, unfinished: 0, qotd: 0, exam: 0, errors: 0 };
   const cache = new Map<string, Recipient | null>();
+  let deviceUserIds: string[] = [];
   const run = async <T>(rows: T[], fn: (row: T) => Promise<DeliverResult>, key: keyof StudyTickStats) => {
     for (const row of rows) {
       try {
@@ -988,10 +1002,21 @@ export async function runStudyPushTick(now: Date = new Date()): Promise<StudyTic
       select: { userId: true }
     })) as Array<{ userId: string }>;
     const qotdUsers = (deviceRows ?? []).map((d) => d.userId).filter(Boolean);
+    deviceUserIds = qotdUsers;
     await run(qotdUsers, (userId) => sendQuestionOfTheDay(userId, now, cache), 'qotd');
   } catch (err) {
     stats.errors++;
     console.warn('[studyPushes] question-of-the-day step failed', err);
+  }
+
+  // Extensions (XP economy: league rollover + pushes, Pro pass expiry, nudges).
+  for (const [name, fn] of tickExtensions) {
+    try {
+      (stats.extensions ??= {})[name] = await fn(now, { cache, userIds: deviceUserIds });
+    } catch (err) {
+      stats.errors++;
+      console.warn('[studyPushes] tick extension failed', name, err);
+    }
   }
 
   return stats;

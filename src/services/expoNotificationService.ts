@@ -24,6 +24,7 @@ import axios from 'axios';
 import { NotificationStatus, NOTIFICATION_CONFIG } from '@/notifications/constants';
 import type { DeliveryResult } from '@/notifications/types';
 import { getActiveDevices } from '@/services/deviceService';
+import { XP_ECONOMY } from '@/config/xpEconomy';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -559,6 +560,12 @@ export async function sendStreakExtendedNotification(
     // Idempotent same-day call → no advance → don't spam a notification.
     if (newStreak <= previousStreak) {
       return { success: false, error: 'Streak did not advance' };
+    }
+
+    // Milestones that pay coins are announced by the XP economy push
+    // ("{n}-day streak. {coins} coins added") — one push, not two.
+    if (isMilestone && (XP_ECONOMY.streakMilestoneCoins[newStreak] ?? 0) > 0) {
+      return { success: false, error: 'Announced by the coin milestone push' };
     }
 
     // Full engine pipeline: template copy, preferences, category opt-outs,

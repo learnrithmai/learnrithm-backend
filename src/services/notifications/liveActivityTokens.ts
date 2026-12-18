@@ -10,7 +10,7 @@ import logger from "@/utils/chalkLogger";
 export const LIVE_ACTIVITY_COLLECTION = "live_activity_tokens";
 export const TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
 
-export type LiveActivityKind = "course" | "quiz" | "topics";
+export type LiveActivityKind = "course" | "quiz" | "topics" | "league" | "double_xp" | "pro_pass";
 
 export interface LiveActivityToken {
   _id: string;
@@ -117,5 +117,20 @@ export async function expireLiveActivityToken(id: string): Promise<void> {
     });
   } catch (err) {
     logger.warn("LiveActivity", `Token expire failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** Every live token of one kind for a user (XP economy activities have no job id). */
+export async function findTokensForUserKind(userId: string, kind: LiveActivityKind): Promise<LiveActivityToken[]> {
+  try {
+    const res = (await runCommand({
+      find: LIVE_ACTIVITY_COLLECTION,
+      filter: { userId, kind, expiresAtMs: { $gt: Date.now() } },
+      limit: 10,
+    })) as { cursor?: { firstBatch?: LiveActivityToken[] } };
+    return res?.cursor?.firstBatch ?? [];
+  } catch (err) {
+    logger.warn("LiveActivity", `Token lookup failed: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
   }
 }

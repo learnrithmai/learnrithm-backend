@@ -12,6 +12,11 @@ import prisma from "@/config/db/prisma";
 import { getUnifiedSubscriptionStatus, getSubscriptionDetails } from "@/utils/paymentUtils";
 import { levelFromXp } from "@/utils/xpLeveling";
 import { grantDailyLoginBonus } from "@/controllers/daily-task-controller";
+import { randomUUID } from "crypto";
+import { DOUBLE_XP_POWER_UP_ID, SHOP_CONFIG } from "@/config/xpEconomy";
+import { buildEconomySummary, EconomySummary } from "@/services/xp/progressSummary";
+import { purchaseItem, ShopError } from "@/services/xp/shop";
+import { getUserUsageStats } from "@/utils/usageUtils";
 
 /** GET /user/me — subscription/plan info for the authenticated user */
 export const getMe = async (req: Request, res: Response) => {
@@ -231,11 +236,11 @@ export const getQuizDashboard = async (req: Request, res: Response) => {
   res.json({ success: true, data: dashboardData });
 };
 
-// ─── Constants ──────────────────────────────────────────────
-
-const FREE_PLAN_LIMITS = { COURSE: 3, QUIZ: 3 } as const;
-
 // ─── Power-Up Definitions ───────────────────────────────────
+// The only power-up is the one that has a real effect: Double XP for 30
+// minutes, applied inside services/xp/awardXp. The old time-extension /
+// hint-boost / mistake-shield entries took coins and did nothing, so they are
+// no longer offered. Buying goes through the coin shop (POST /shop/purchase).
 
 interface PowerUpDef {
   id: string;
@@ -247,11 +252,17 @@ interface PowerUpDef {
   cost: number;
 }
 
+const DOUBLE_XP_ITEM = SHOP_CONFIG.items.double_xp_30;
 const AVAILABLE_POWER_UPS: Record<string, PowerUpDef> = {
-  "double-xp": { id: "double-xp", name: "Double XP", description: "Earn twice as much XP for 3 quizzes", effect: "xp_multiplier", duration: 3, cooldown: 24 * 60 * 60 * 1000, cost: 50 },
-  "time-extension": { id: "time-extension", name: "Time Extension", description: "Add 15 seconds to timed quizzes", effect: "time_extension", duration: 1, cooldown: 1 * 60 * 60 * 1000, cost: 25 },
-  "hint-boost": { id: "hint-boost", name: "Hint Boost", description: "Get one free hint per question", effect: "free_hint", duration: 1, cooldown: 3 * 60 * 60 * 1000, cost: 40 },
-  "mistake-shield": { id: "mistake-shield", name: "Mistake Shield", description: "Protects from one wrong answer", effect: "mistake_shield", duration: 1, cooldown: 12 * 60 * 60 * 1000, cost: 75 },
+  "double-xp": {
+    id: "double-xp",
+    name: DOUBLE_XP_ITEM.name,
+    description: DOUBLE_XP_ITEM.description,
+    effect: "xp_multiplier",
+    duration: SHOP_CONFIG.doubleXpMinutes,
+    cooldown: 0,
+    cost: DOUBLE_XP_ITEM.price,
+  },
 };
 
 // ─── Update Level ───────────────────────────────────────────
@@ -377,6 +388,27 @@ export const getProgress = async (req: Request, res: Response) => {
     where: { userId: user.id },
   });
 
+  // XP economy fields (additive): level window, streak bonus, today's double
+  // XP, coins, power-ups / Pro pass, weekly XP, league, level unlocks.
+  let economy: EconomySummary | null = null;
+  try {
+    economy = await buildEconomySummary(user.id, userProgress);
+  } catch (err) {
+    console.error("[getProgress] economy summary failed", err);
+  }
+  const flat = economy
+    ? {
+        levelStartXp: economy.levelStartXp,
+        nextLevelThreshold: economy.nextLevelThreshold,
+        xpIntoLevel: economy.xpIntoLevel,
+        xpToNextLevel: economy.xpToNextLevel,
+        streakBonusPct: economy.streakBonusPct,
+        doubleXpAvailableToday: economy.doubleXpToday.available,
+        weeklyXp: economy.weeklyXp,
+        economy,
+      }
+    : {};
+
   if (!userProgress) {
     return res.json({
       success: true,
@@ -387,11 +419,12 @@ export const getProgress = async (req: Request, res: Response) => {
         topicProgress: {}, lastActive: new Date().toISOString(),
         currentStreak: 0, maxStreak: 0,
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        ...flat,
       },
     });
   }
 
-  res.json({ success: true, data: userProgress });
+  res.json({ success: true, data: { ...userProgress, ...flat } });
 };
 
 // ─── Power-Ups ──────────────────────────────────────────────
@@ -399,13 +432,11 @@ export const getProgress = async (req: Request, res: Response) => {
 /** GET /user/power-ups — list active + available power-ups */
 export const getPowerUps = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
+  const now = new Date();
 
   const [userPowerUps, userProgress] = await Promise.all([
     prisma.userPowerUp.findMany({
-      where: {
-        userId: user.id,
-        OR: [{ expiresAt: { gt: new Date() } }, { usesRemaining: { gt: 0 } }],
-      },
+      where: { userId: user.id, powerUpId: DOUBLE_XP_POWER_UP_ID, expiresAt: { gt: now } },
     }),
     prisma.userProgress.findUnique({
       where: { userId: user.id },
@@ -413,15 +444,14 @@ export const getPowerUps = async (req: Request, res: Response) => {
     }),
   ]);
 
-  const activePowerUps = userPowerUps.map((pu) => {
-    const details = AVAILABLE_POWER_UPS[pu.powerUpId];
-    return {
-      ...pu,
-      name: details?.name || "Unknown Power-up",
-      description: details?.description || "",
-      effect: details?.effect || "",
-    };
-  });
+  const details = AVAILABLE_POWER_UPS["double-xp"];
+  const activePowerUps = userPowerUps.map((pu) => ({
+    ...pu,
+    name: details.name,
+    description: details.description,
+    effect: details.effect,
+    secondsLeft: Math.max(0, Math.floor((pu.expiresAt.getTime() - now.getTime()) / 1000)),
+  }));
 
   res.json({
     success: true,
@@ -433,68 +463,35 @@ export const getPowerUps = async (req: Request, res: Response) => {
   });
 };
 
-/** POST /user/power-ups — activate a power-up */
+/** POST /user/power-ups — buy + start Double XP (same purchase as POST /shop/purchase). */
 export const activatePowerUp = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
   const { powerUpId } = req.body;
 
-  if (!powerUpId || !AVAILABLE_POWER_UPS[powerUpId]) {
+  if (!powerUpId || !["double-xp", DOUBLE_XP_POWER_UP_ID, "double_xp_30"].includes(powerUpId)) {
     return res.status(400).json({ success: false, message: "Invalid power-up ID" });
   }
 
-  const powerUp = AVAILABLE_POWER_UPS[powerUpId];
-
-  // Check if already active
-  const existingPowerUp = await prisma.userPowerUp.findFirst({
-    where: {
-      userId: user.id,
-      powerUpId,
-      OR: [{ expiresAt: { gt: new Date() } }, { usesRemaining: { gt: 0 } }],
-    },
-  });
-  if (existingPowerUp) {
-    return res.status(400).json({ success: false, message: "This power-up is already active" });
-  }
-
-  // Check coins
-  const userProgress = await prisma.userProgress.findUnique({
-    where: { userId: user.id },
-    select: { coins: true },
-  });
-  if (!userProgress || userProgress.coins < powerUp.cost) {
-    return res.status(400).json({ success: false, message: "Not enough coins" });
-  }
-
-  const now = new Date();
-  const [activatedPowerUp, updatedProgress] = await prisma.$transaction([
-    prisma.userPowerUp.create({
+  try {
+    const purchase = await purchaseItem(user.id, "double_xp_30", `powerup-${randomUUID()}`);
+    const powerUp = AVAILABLE_POWER_UPS["double-xp"];
+    return res.json({
+      success: true,
       data: {
-        userId: user.id,
-        powerUpId,
-        activatedAt: now,
-        ...(powerUp.duration > 0 && {
-          usesRemaining: powerUp.duration,
-          expiresAt: new Date(now.getTime() + powerUp.cooldown),
-        }),
-      } as any,
-    }),
-    prisma.userProgress.update({
-      where: { userId: user.id },
-      data: { coins: { decrement: powerUp.cost } },
-    }),
-  ]);
-
-  res.json({
-    success: true,
-    data: {
-      activatedPowerUp: { ...activatedPowerUp, name: powerUp.name, description: powerUp.description, effect: powerUp.effect },
-      remainingCoins: updatedProgress.coins,
-    },
-    message: `${powerUp.name} activated successfully!`,
-  });
+        activatedPowerUp: { powerUpId: DOUBLE_XP_POWER_UP_ID, name: powerUp.name, description: powerUp.description, effect: powerUp.effect, ...purchase.effect },
+        remainingCoins: purchase.coins,
+      },
+      message: `${powerUp.name} activated successfully!`,
+    });
+  } catch (err) {
+    if (err instanceof ShopError) {
+      return res.status(err.status).json({ success: false, code: err.code, message: err.code === "INSUFFICIENT_COINS" ? "Not enough coins" : err.message });
+    }
+    throw err;
+  }
 };
 
-/** PUT /user/power-ups — use a power-up (decrement usesRemaining) */
+/** PUT /user/power-ups — kept for old clients. Double XP is time-based: nothing to decrement. */
 export const usePowerUp = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
   const { powerUpId } = req.body;
@@ -504,27 +501,11 @@ export const usePowerUp = async (req: Request, res: Response) => {
   }
 
   const powerUpRecord = await prisma.userPowerUp.findFirst({
-    where: {
-      userId: user.id,
-      powerUpId,
-      OR: [{ expiresAt: { gt: new Date() } }, { usesRemaining: { gt: 0 } }],
-    },
+    where: { userId: user.id, powerUpId: DOUBLE_XP_POWER_UP_ID, expiresAt: { gt: new Date() } },
   });
 
   if (!powerUpRecord) {
     return res.status(404).json({ success: false, message: "Power-up not found or not active" });
-  }
-
-  if (powerUpRecord.usesRemaining !== null && powerUpRecord.usesRemaining > 0) {
-    const updatedPowerUp = await prisma.userPowerUp.update({
-      where: { id: powerUpRecord.id },
-      data: { usesRemaining: { decrement: 1 } },
-    });
-    return res.json({
-      success: true,
-      data: { updatedPowerUp, usesRemaining: updatedPowerUp.usesRemaining },
-      message: `Power-up used. ${updatedPowerUp.usesRemaining} uses remaining.`,
-    });
   }
 
   res.json({
@@ -545,19 +526,19 @@ export const getContentLimits = async (req: Request, res: Response) => {
     return res.status(400).json({ success: false, message: "Invalid content type. Must be COURSE or QUIZ" });
   }
 
-  let count = 0;
-  if (contentType === "COURSE") {
-    count = await prisma.course.count({ where: { userEmail: user.email } });
-  } else if (contentType === "QUIZ") {
-    count = await prisma.quizResult.count({ where: { userEmail: user.email, completed: true } });
-  }
-
-  const limit = FREE_PLAN_LIMITS[contentType as keyof typeof FREE_PLAN_LIMITS];
-  const remaining = Math.max(0, limit - count);
+  // One set of limits everywhere: config/freeTierLimits.ts (5 courses, 100
+  // quiz QUESTIONS, lifetime) plus any allowance bought in the coin shop —
+  // the same numbers utils/usageUtils.ts enforces.
+  const stats = await getUserUsageStats(user.id);
+  const count = contentType === "COURSE" ? stats.coursesGenerated : stats.quizQuestionsGenerated;
+  const remainingRaw = contentType === "COURSE" ? stats.remainingCourses : stats.remainingQuizQuestions;
+  const limit = stats.isPro ? null : (contentType === "COURSE" ? stats.maxCourses : stats.maxQuizQuestions) ?? null;
+  const remaining = Number.isFinite(remainingRaw) ? remainingRaw : null;
 
   res.json({
     success: true,
     contentType,
-    usage: { count, limit, remaining },
+    // limit / remaining are null for Pro (unlimited). QUIZ counts questions.
+    usage: { count, limit, remaining, unlimited: stats.isPro, unit: contentType === "COURSE" ? "courses" : "questions" },
   });
 };

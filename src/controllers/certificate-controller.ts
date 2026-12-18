@@ -11,6 +11,7 @@
  * between HTTP and those services.
  */
 import { Request, Response } from "express";
+import { certificateAward } from "@/services/xp/sourceAwards";
 import { z } from "zod";
 import prisma from "@/config/db/prisma";
 import { sendEmail } from "@/utils/emailUtils";
@@ -194,8 +195,11 @@ export const claimCertificate = async (req: Request, res: Response) => {
       .then(() => prisma.certificate.update({ where: { id: certificate.id }, data: { emailSent: true } }))
       .catch((err) => logger.warn(`[Certificate] email failed: ${err instanceof Error ? err.message : String(err)}`));
 
+    // XP for earning the certificate — once per certificate (a resend pays nothing).
+    const award = await certificateAward(owned.learner.id, certificate.certificateUUID, parsed.data.courseId);
     res.json({
       success: true,
+      award: award?.awarded ? award : null,
       message: created ? "Certificate issued and sent" : "Certificate resent successfully",
       verifyUrl: `/certificates/verify?id=${encodeURIComponent(certificate.certificateUUID)}`,
       certificateId: certificate.certificateUUID,

@@ -42,6 +42,8 @@ import quizFlowRouter from "./quizFlow";
 import studyRouter from "./study";
 import topicRouter from "./topic";
 import leaderboardRouter from "./leaderboard";
+import shopRouter from "./shop";
+import leagueRouter from "./league";
 import adsRouter from "./ads";
 import onboardingChatRouter from "./onboardingChat";
 import internalCronRouter from "./internalCron";
@@ -76,6 +78,8 @@ router.use("/email", emailUnsubscribeRouter); // one-click unsubscribe (auth via
 //* ---------- Protected routes ------------
 router.use("/user", user);
 router.use("/leaderboard", leaderboardRouter);
+router.use("/shop", shopRouter);
+router.use("/league", leagueRouter);
 router.use("/streak", streakRouter);
 router.use("/progress", progressRouter);
 router.use("/onesignal", frontendSessionAuth, onesignalRouter);

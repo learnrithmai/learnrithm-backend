@@ -11,16 +11,28 @@
  */
 
 import prisma from '@/config/db/prisma';
-import {
-  getFreeTierLimits,
-  getRemainingCourseQuota,
-  getRemainingQuizQuestionQuota,
-} from '@/config/freeTierLimits';
+import { getFreeTierLimits } from '@/config/freeTierLimits';
 import { notifyLimitApproaching, notifyLimitReached } from '@/services/oneSignalService';
 import { sendExpoNotificationToUsers } from '@/services/expoNotificationService';
 import logger from '@/utils/chalkLogger';
 import { getUnifiedSubscriptionStatus } from '@/utils/paymentUtils';
 import type { User } from '@prisma/client';
+import { getBonusAllowance } from '@/services/xp/shop';
+
+/**
+ * Free-tier limits for ONE user: the configured caps (config/freeTierLimits.ts)
+ * plus any allowance bought in the coin shop (+1 course, +25 quiz questions).
+ */
+export async function getEffectiveFreeTierLimits(userId: string): Promise<{ maxCourses: number; maxQuizQuestions: number; bonusCourses: number; bonusQuizQuestions: number }> {
+  const base = getFreeTierLimits();
+  const bonus = await getBonusAllowance(userId);
+  return {
+    maxCourses: base.maxCourses + bonus.bonusCourses,
+    maxQuizQuestions: base.maxQuizQuestions + bonus.bonusQuizQuestions,
+    bonusCourses: bonus.bonusCourses,
+    bonusQuizQuestions: bonus.bonusQuizQuestions,
+  };
+}
 
 export interface UsageStats {
   coursesGenerated: number;
@@ -28,6 +40,9 @@ export interface UsageStats {
   isPro: boolean;
   remainingCourses: number;
   remainingQuizQuestions: number;
+  /** Free users: the cap in force, shop allowance included. */
+  maxCourses?: number;
+  maxQuizQuestions?: number;
 }
 
 /**
@@ -88,7 +103,7 @@ async function resolveEntitlement(userId: string): Promise<{
  * @returns Updated user object (current state after the attempt)
  */
 export async function incrementCourseCount(userId: string) {
-  const limits = getFreeTierLimits();
+  const limits = await getEffectiveFreeTierLimits(userId);
   const { user, isPro } = await resolveEntitlement(userId);
   const currentCount = Number(user.coursesGeneratedCount ?? 0);
 
@@ -179,7 +194,7 @@ export async function incrementQuizQuestionCount(
   userId: string,
   questionCount: number = 1
 ) {
-  const limits = getFreeTierLimits();
+  const limits = await getEffectiveFreeTierLimits(userId);
   const { user, isPro } = await resolveEntitlement(userId);
   const currentCount = Number(user.quizQuestionsGeneratedCount ?? 0);
 
@@ -266,17 +281,15 @@ export async function getUserUsageStats(userId: string): Promise<UsageStats> {
 
   const coursesGenerated = Number(user.coursesGeneratedCount ?? 0);
   const quizQuestionsGenerated = Number(user.quizQuestionsGeneratedCount ?? 0);
+  const limits = isPro ? null : await getEffectiveFreeTierLimits(userId);
 
   return {
     coursesGenerated,
     quizQuestionsGenerated,
     isPro,
-    remainingCourses: isPro
-      ? Infinity
-      : getRemainingCourseQuota(coursesGenerated),
-    remainingQuizQuestions: isPro
-      ? Infinity
-      : getRemainingQuizQuestionQuota(quizQuestionsGenerated),
+    remainingCourses: limits ? Math.max(0, limits.maxCourses - coursesGenerated) : Infinity,
+    remainingQuizQuestions: limits ? Math.max(0, limits.maxQuizQuestions - quizQuestionsGenerated) : Infinity,
+    ...(limits ? { maxCourses: limits.maxCourses, maxQuizQuestions: limits.maxQuizQuestions } : {}),
   };
 }
 
@@ -301,7 +314,7 @@ export async function canGenerateCourse(userId: string): Promise<{
   if (stats.remainingCourses <= 0) {
     return {
       canGenerate: false,
-      reason: 'Free tier limit reached: 5 courses maximum. Upgrade to Pro for unlimited course generation.',
+      reason: `Free tier limit reached: ${stats.maxCourses ?? getFreeTierLimits().maxCourses} courses maximum. Upgrade to Pro for unlimited course generation.`,
       remainingQuota: 0,
     };
   }
@@ -338,7 +351,7 @@ export async function canGenerateQuizQuestions(
   if (stats.remainingQuizQuestions <= 0) {
     return {
       canGenerate: false,
-      reason: 'Free tier limit reached: 100 quiz questions maximum. Upgrade to Pro for unlimited quiz generation.',
+      reason: `Free tier limit reached: ${stats.maxQuizQuestions ?? getFreeTierLimits().maxQuizQuestions} quiz questions maximum. Upgrade to Pro for unlimited quiz generation.`,
       remainingQuota: 0,
     };
   }

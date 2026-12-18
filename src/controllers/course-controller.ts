@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { courseCompleteAward } from "@/services/xp/sourceAwards";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
 import { sendEmail } from "@/utils/emailUtils";
@@ -635,10 +636,13 @@ export const completeCourse = async (req: Request, res: Response) => {
     await prisma.course.update({ where: { id }, data: { completed: true, progress: 100 } });
   }
   await ensureCourseCompletionEvents(id, user, course);
+  // XP for finishing the course — once per course, however often this is called.
+  const award = await courseCompleteAward(user.id, id);
 
   const certificate = await findCertificate(id, user.id);
   res.json({
     success: true,
+    award: award?.awarded ? award : null,
     message: "Course completed successfully",
     certificateId: certificate?.certificateUUID ?? null,
     verifyUrl: certificate ? `/certificates/verify?id=${encodeURIComponent(certificate.certificateUUID)}` : null,

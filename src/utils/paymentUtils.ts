@@ -1,3 +1,4 @@
+import { XP_PRO_PASS_PLAN } from "@/config/xpEconomy";
 import logger from "./chalkLogger";
 import prisma from "@/config/db/prisma";
 import type { Prisma, User, Subscription } from "@prisma/client";
@@ -290,7 +291,8 @@ export async function getUnifiedSubscriptionStatus(
           expiresAt: rcExpiresAt,
           status: user.subscriptionStatus || "active",
           details: {
-            provider: "RevenueCat",
+            provider: user.subscriptionPlan === XP_PRO_PASS_PLAN ? "XP Pro pass" : "RevenueCat",
+            ...(user.subscriptionPlan === XP_PRO_PASS_PLAN ? { xpProPass: true } : {}),
             entitlements: user.revenuecatEntitlements || [],
             purchasedAt: user.subscriptionPurchasedAt,
           },
@@ -481,9 +483,40 @@ export type EntitlementUpdate = {
   purchasedAt?: Date | null;
 };
 
+/**
+ * Is the user's Pro right now a running 24-hour XP pass (bought with coins)?
+ * Downgrade writers check this so a stale provider event (an old subscription
+ * expiring / being cancelled) cannot end a pass early. A pass is only ever
+ * granted to a user with no paid entitlement, so there is nothing paid to
+ * revoke while one runs. Never throws.
+ */
+export async function holdsActiveXpProPass(userId: string, now: Date = new Date()): Promise<boolean> {
+  try {
+    const u = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { isPro: true, subscriptionPlan: true, subscriptionExpiresAt: true },
+    });
+    return Boolean(
+      u &&
+        u.isPro === true &&
+        u.subscriptionPlan === XP_PRO_PASS_PLAN &&
+        u.subscriptionExpiresAt &&
+        new Date(u.subscriptionExpiresAt).getTime() > now.getTime()
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Single source of truth for writing a user's subscription/entitlement columns.
  *  Mirrors the shape used by the RevenueCat webhook (routes/webhooks/revenuecat.ts:333-346). */
 export async function applyUserEntitlement(userId: string, upd: EntitlementUpdate): Promise<void> {
+  // A downgrade must not end a running XP Pro pass (see holdsActiveXpProPass).
+  // Upgrades always write: a real purchase replaces the pass.
+  if (upd.isPro === false && (await holdsActiveXpProPass(userId))) {
+    logger.info(`[Entitlement] downgrade skipped for ${userId}: an XP Pro pass is running`);
+    return;
+  }
   await prisma.user.update({
     where: { id: userId },
     data: {

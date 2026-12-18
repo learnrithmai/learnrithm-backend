@@ -64,6 +64,7 @@ import { initAssignmentReminderJerryScheduler } from "./services/scheduler/assig
 import { initAgentPathScheduler } from "./services/agentPath/scheduler";
 import { initNotificationEngineScheduler } from "./services/notifications/scheduler";
 import { initStudyPushScheduler } from "./services/notifications/studyPushes";
+import { initXpEconomy } from "./services/xp/xpPushes";
 import { initializeSchedulers } from "./utils/schedulerUtils";
 import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
 
@@ -219,6 +220,12 @@ async function initializeSchedulersAsync(): Promise<void> {
       {
         name: "Study Pushes (assignments + quizzes)",
         initFunction: initStudyPushScheduler
+      },
+      {
+        // No cron of its own: joins the study-push tick (league rollover,
+        // league / coin / Pro-pass pushes, Pro-pass expiry) and hooks awards.
+        name: "XP Economy (leagues + shop pushes)",
+        initFunction: initXpEconomy
       },
       {
         name: "Analytics System",
