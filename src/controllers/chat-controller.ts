@@ -30,6 +30,23 @@ export function clientGone(req: Request, res: Response): boolean {
   return Boolean(req.socket?.destroyed || res.destroyed || res.writableEnded);
 }
 
+/** Request made by the Learnrithm mobile app (iOS: "LearnrithmAi/…", Android: okhttp). */
+export function fromMobileApp(req: Request): boolean {
+  const ua = String(req.headers["user-agent"] || "");
+  return /LearnrithmAi|okhttp|Expo/i.test(ua);
+}
+
+/**
+ * Whether to send "Kito replied" for this reply. App chats: always — iOS
+ * keeps a backgrounded app's connection open, so "client gone" never showed
+ * and no push arrived (the app hides the push itself while it's open, like
+ * ChatGPT/Claude). Web chats: only when the browser actually left, so a
+ * student chatting on the website isn't buzzed on their phone.
+ */
+export function shouldPushChatReply(req: Request, res: Response): boolean {
+  return fromMobileApp(req) || clientGone(req, res);
+}
+
 export async function notifyChatReplyInBackground(
   userId: string,
   conversationId: string,
@@ -177,7 +194,7 @@ export const chatCompletion = async (
 
     // The reply is already saved (history runnable). If the app went away
     // while Kito was thinking (backgrounded / closed), tell them by push.
-    if (clientGone(req, res)) {
+    if (shouldPushChatReply(req, res)) {
       void notifyChatReplyInBackground(userId, conversationId, fullText);
     }
 
@@ -324,6 +341,9 @@ export const streamChat = async (
 
       res.write(`data: ${JSON.stringify(doneData)}\n\n`);
       res.end();
+      // App chats get the push even when the stream finished (the app may be
+      // backgrounded with the connection still open; it hides it if open).
+      if (fromMobileApp(req)) void notifyChatReplyInBackground(userId, conversationId, fullText);
     } else {
       logger.debug("ChatStream", "Client left mid-stream; reply saved, sending push");
       void notifyChatReplyInBackground(userId, conversationId, fullText);
