@@ -27,7 +27,7 @@ import {
   xpForLevel,
 } from "@/utils/xpLeveling";
 import { advanceDayStreak } from "@/utils/streakEngine";
-import { guestParticipants } from "@/services/quiz/clipGrowth";
+import { guestParticipants, writeGuestsAllowed } from "@/services/quiz/clipGrowth";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -44,6 +44,8 @@ const CreateSessionSchema = z.object({
   allowMultipleAttempts: z.boolean().optional().default(false),
   showAnswersAfter: z.boolean().optional().default(true),
   expiresAt: z.string().datetime().optional(),
+  // "Allow guests" (default) vs "Accounts only" for the no-account join link.
+  allowGuests: z.boolean().optional(),
 });
 
 const SubmitSchema = z.object({
@@ -190,6 +192,13 @@ export const createSession = async (req: Request, res: Response) => {
     } as any,
   });
 
+  // Only "Accounts only" needs a row; guests are allowed by default.
+  if (data.allowGuests === false) {
+    await writeGuestsAllowed(created.sessionCode, false).catch((e) =>
+      console.warn("[quiz] could not store the guest setting:", e)
+    );
+  }
+
   const baseUrl =
     process.env.NEXT_PUBLIC_APP_URL || "https://app.learnrithm.com";
   const joinLink = `${baseUrl}/quiz/join/${created.sessionCode}`;
@@ -227,6 +236,9 @@ export const createSession = async (req: Request, res: Response) => {
     success: true,
     sessionCode: created.sessionCode,
     joinLink,
+    // No-account link: App Clip on iOS, web page elsewhere, the app if installed.
+    liveLink: `https://app.learnrithm.com/live/${created.sessionCode}`,
+    allowGuests: data.allowGuests !== false,
     sessionId: created.id,
   });
 };

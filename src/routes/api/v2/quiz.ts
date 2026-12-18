@@ -40,6 +40,7 @@
  *  GET    /quiz/live/:code/questions          — questions without the answer key
  *  POST   /quiz/live/:code/answer             — { guestToken, questionIndex, selectedIndex } → graded
  *  GET    /quiz/live/:code/leaderboard        — first names + scores (?guestToken= marks "you")
+ *  POST   /quiz/session/:sessionCode/guests   — (auth, host) { allowGuests } "Allow guests" vs "Accounts only"
  *  POST   /quiz/challenges                    — (auth) { quizResultId } → { challengeId, url }
  *  GET    /quiz/challenges/:id                — challenge + questions without the answer key
  *  POST   /quiz/challenges/:id/attempt        — { nickname, answers[] } → score vs the challenger
@@ -90,6 +91,7 @@ import {
   createChallengeHandler,
   getChallengeHandler,
   attemptChallengeHandler,
+  setGuestsAllowedHandler,
 } from "@/controllers/clipGrowthController";
 import { clipPublicRateLimiter, clipPublicWriteRateLimiter } from "@/middleware/rateLimiter/clipPublicRateLimiter";
 
@@ -101,6 +103,7 @@ router.post("/live/:code/join", clipPublicWriteRateLimiter, asyncWrapper(liveJoi
 router.get("/live/:code/questions", clipPublicRateLimiter, asyncWrapper(liveQuestionsHandler));
 router.post("/live/:code/answer", clipPublicRateLimiter, asyncWrapper(liveAnswerHandler));
 router.get("/live/:code/leaderboard", clipPublicRateLimiter, asyncWrapper(liveLeaderboardHandler));
+router.post("/session/:sessionCode/guests", frontendSessionAuth, asyncWrapper(setGuestsAllowedHandler));
 router.post("/challenges", frontendSessionAuth, asyncWrapper(createChallengeHandler));
 router.get("/challenges/:id", clipPublicRateLimiter, asyncWrapper(getChallengeHandler));
 router.post("/challenges/:id/attempt", clipPublicWriteRateLimiter, asyncWrapper(attemptChallengeHandler));

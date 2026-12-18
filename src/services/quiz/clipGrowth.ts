@@ -22,6 +22,10 @@ import { ENV } from "@/validations/envSchema";
 import { resolveCorrectIndex } from "@/services/quiz/questionOfTheDay";
 
 export const LIVE_GUEST_COLLECTION = "clip_live_guests";
+/** Per-session host setting: `{ _id: <session code>, allowGuests }`. No row = guests allowed. */
+export const LIVE_SETTINGS_COLLECTION = "clip_live_settings";
+export const GUESTS_OFF_MESSAGE =
+  "This quiz is for Learnrithm accounts only. Create a free account or open the app to join.";
 export const CHALLENGE_COLLECTION = "quiz_challenges";
 export const CHALLENGE_ATTEMPT_COLLECTION = "quiz_challenge_attempts";
 
@@ -230,6 +234,41 @@ function requireOpen(session: SessionRow, now: Date): void {
   if (state !== "open") throw new ClipError(410, state === "closed" ? "CLOSED" : "EXPIRED", "This quiz has ended");
 }
 
+/** Whether the host lets people without an account play. Default (and on any lookup failure): yes. */
+export async function guestsAllowed(rawCode: unknown): Promise<boolean> {
+  try {
+    const [row] = await find<{ allowGuests?: boolean }>(LIVE_SETTINGS_COLLECTION, { _id: normalizeCode(rawCode) }, 1);
+    return row?.allowGuests !== false;
+  } catch (err) {
+    logger.warn("ClipGrowth", `Guest setting lookup failed: ${err instanceof Error ? err.message : String(err)}`);
+    return true;
+  }
+}
+
+/** Store the host's choice. Callers check ownership first. */
+export async function writeGuestsAllowed(rawCode: unknown, allow: boolean, now: Date = new Date()): Promise<void> {
+  await runCommand({
+    update: LIVE_SETTINGS_COLLECTION,
+    updates: [{ q: { _id: normalizeCode(rawCode) }, u: { $set: { allowGuests: allow, updatedAtMs: now.getTime() } }, upsert: true }],
+  });
+}
+
+/** Host only: "Allow guests" (default) vs "Accounts only" for one live session. */
+export async function setGuestsAllowed(user: { id: string; email?: string }, rawCode: unknown, allow: unknown) {
+  if (typeof allow !== "boolean") throw new ClipError(400, "INVALID_SETTING", "allowGuests must be true or false");
+  const code = normalizeCode(rawCode);
+  const session = await prisma.sharedQuizSession.findUnique({
+    where: { sessionCode: code },
+    select: { sessionCode: true, creatorId: true, creatorEmail: true },
+  });
+  if (!session) throw new ClipError(404, "NOT_FOUND", "Quiz not found");
+  if (session.creatorId !== user.id && session.creatorEmail !== user.email) {
+    throw new ClipError(403, "FORBIDDEN", "Only the host can change this");
+  }
+  await writeGuestsAllowed(session.sessionCode, allow);
+  return { code: session.sessionCode, allowGuests: allow };
+}
+
 export async function getLiveInfo(rawCode: unknown, now: Date = new Date()) {
   const session = await loadSession(rawCode);
   return {
@@ -240,6 +279,7 @@ export async function getLiveInfo(rawCode: unknown, now: Date = new Date()) {
     questionCount: toPlayable(session.questions).length,
     timeLimit: session.timeLimit == null ? null : Number(session.timeLimit),
     state: sessionState(session, now),
+    guestsAllowed: await guestsAllowed(session.sessionCode),
   };
 }
 
@@ -248,6 +288,7 @@ export async function joinLive(rawCode: unknown, rawNickname: unknown, now: Date
   if (!nickname) throw new ClipError(400, "INVALID_NICKNAME", "Enter a nickname");
   const session = await loadSession(rawCode);
   requireOpen(session, now);
+  if (!(await guestsAllowed(session.sessionCode))) throw new ClipError(403, "GUESTS_OFF", GUESTS_OFF_MESSAGE);
   const questionCount = toPlayable(session.questions).length;
   if (questionCount === 0) throw new ClipError(409, "NO_QUESTIONS", "This quiz has no questions to play");
 
@@ -290,6 +331,7 @@ export async function answerLive(
   const guestId = verifyGuestToken(body?.guestToken, session.sessionCode);
   if (!guestId) throw new ClipError(401, "INVALID_GUEST", "Join the quiz again");
   requireOpen(session, now);
+  if (!(await guestsAllowed(session.sessionCode))) throw new ClipError(403, "GUESTS_OFF", GUESTS_OFF_MESSAGE);
 
   const questions = toPlayable(session.questions);
   const qi = Number(body?.questionIndex);

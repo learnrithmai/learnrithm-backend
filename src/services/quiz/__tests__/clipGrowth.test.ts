@@ -34,6 +34,9 @@ import {
   guestParticipants,
   issueGuestToken,
   joinLive,
+  guestsAllowed,
+  setGuestsAllowed,
+  GUESTS_OFF_MESSAGE,
   toPlayable,
   verifyGuestToken
 } from '@/services/quiz/clipGrowth';
@@ -79,7 +82,11 @@ function fakeMongo() {
       return { value: structuredClone(cur) };
     }
     if (cmd.update) {
-      for (const u of cmd.updates) for (const d of col(cmd.update).values()) if (matches(d, u.q)) apply(d, u.u);
+      for (const u of cmd.updates) {
+        const hit = [...col(cmd.update).values()].filter((d) => matches(d, u.q));
+        if (!hit.length && u.upsert) col(cmd.update).set(u.q._id, { ...u.q });
+        for (const d of col(cmd.update).values()) if (matches(d, u.q)) apply(d, u.u);
+      }
       return { ok: 1 };
     }
     throw new Error('unexpected command ' + JSON.stringify(cmd));
@@ -146,7 +153,7 @@ describe('pure helpers', () => {
 describe('live quiz guests', () => {
   it('describes a session without questions or emails', async () => {
     const info = await getLiveInfo('abc234', NOW);
-    expect(info).toEqual({ code: 'ABC234', title: 'Cells', topic: 'Biology', hostFirstName: 'Ada', questionCount: 2, timeLimit: null, state: 'open' });
+    expect(info).toEqual({ code: 'ABC234', title: 'Cells', topic: 'Biology', hostFirstName: 'Ada', questionCount: 2, timeLimit: null, state: 'open', guestsAllowed: true });
     expect(mp.sharedQuizSession.findUnique).toHaveBeenCalledWith({ where: { sessionCode: 'ABC234' } });
   });
 
@@ -221,6 +228,42 @@ describe('live quiz guests', () => {
       throw new Error('mongo down');
     });
     expect(await guestParticipants('ABC234', 2)).toEqual([]);
+  });
+});
+
+describe('host setting: allow guests vs accounts only', () => {
+  const HOST = { sessionCode: 'ABC234', creatorId: 'host1', creatorEmail: 'host@x.com' };
+
+  it('guests are allowed by default and when the lookup fails', async () => {
+    expect(await guestsAllowed('ABC234')).toBe(true);
+    __setRunCommandForTests(async () => {
+      throw new Error('mongo down');
+    });
+    expect(await guestsAllowed('ABC234')).toBe(true);
+  });
+
+  it('only the host can switch it, and it must be a boolean', async () => {
+    mp.sharedQuizSession.findUnique.mockResolvedValue(HOST);
+    await expect(setGuestsAllowed({ id: 'someone' }, 'ABC234', false)).rejects.toMatchObject({ status: 403 });
+    await expect(setGuestsAllowed({ id: 'host1' }, 'ABC234', 'no')).rejects.toMatchObject({ status: 400 });
+    expect(await setGuestsAllowed({ id: 'host1' }, 'abc234', false)).toEqual({ code: 'ABC234', allowGuests: false });
+    expect(await guestsAllowed('ABC234')).toBe(false);
+    mp.sharedQuizSession.findUnique.mockResolvedValue(null);
+    await expect(setGuestsAllowed({ id: 'host1' }, 'ABC234', true)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('accounts only: info says so, joining and answering are refused with a clear message; back on works', async () => {
+    const early = await joinLive('ABC234', 'Early', NOW);
+    mp.sharedQuizSession.findUnique.mockResolvedValueOnce(HOST);
+    await setGuestsAllowed({ id: 'host1' }, 'ABC234', false);
+    expect((await getLiveInfo('ABC234', NOW)).guestsAllowed).toBe(false);
+    await expect(joinLive('ABC234', 'Bo', NOW)).rejects.toMatchObject({ status: 403, code: 'GUESTS_OFF', message: GUESTS_OFF_MESSAGE });
+    await expect(
+      answerLive('ABC234', { guestToken: early.guestToken, questionIndex: 0, selectedIndex: 1 }, NOW)
+    ).rejects.toMatchObject({ status: 403, code: 'GUESTS_OFF' });
+    mp.sharedQuizSession.findUnique.mockResolvedValueOnce(HOST);
+    await setGuestsAllowed({ id: 'host1' }, 'ABC234', true);
+    await expect(joinLive('ABC234', 'Bo', NOW)).resolves.toMatchObject({ nickname: 'Bo' });
   });
 });
 

@@ -13,6 +13,7 @@ import {
   getLiveLeaderboard,
   getLiveQuestions,
   joinLive,
+  setGuestsAllowed,
 } from "@/services/quiz/clipGrowth";
 
 const handle = (fn: (req: Request) => Promise<unknown>) => async (req: Request, res: Response) => {
@@ -40,3 +41,8 @@ export const createChallengeHandler = handle((req) =>
 );
 export const getChallengeHandler = handle((req) => getChallenge(req.params.id));
 export const attemptChallengeHandler = handle((req) => attemptChallenge(req.params.id, req.body ?? {}));
+
+/** POST /quiz/session/:sessionCode/guests { allowGuests } — host only. */
+export const setGuestsAllowedHandler = handle((req) =>
+  setGuestsAllowed(req.user as { id: string; email?: string }, req.params.sessionCode, req.body?.allowGuests)
+);
