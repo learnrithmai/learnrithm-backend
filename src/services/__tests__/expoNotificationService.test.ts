@@ -434,3 +434,15 @@ describe('fetchReceipts', () => {
     expect(mockPost.mock.calls[0][1]).toEqual({ ids: ['t1', 't2'] });
   });
 });
+
+describe('interactive categories', () => {
+  it('lifts data.categoryIdentifier to the Expo categoryId field (and omits it otherwise)', async () => {
+    const axiosMod = (await import('axios')).default as any;
+    axiosMod.post.mockResolvedValue({ data: { data: [{ status: 'ok', id: 't' }] } });
+    const token = 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]';
+    await sendToDevices([token], 'T', 'B', { type: 'qotd', categoryIdentifier: 'qotd' });
+    expect(axiosMod.post.mock.calls.at(-1)[1]).toMatchObject({ categoryId: 'qotd', data: { type: 'qotd' } });
+    await sendToDevices([token], 'T', 'B', { type: 'chat' });
+    expect(axiosMod.post.mock.calls.at(-1)[1]).not.toHaveProperty('categoryId');
+  });
+});

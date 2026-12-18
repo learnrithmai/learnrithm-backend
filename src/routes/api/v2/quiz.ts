@@ -28,6 +28,10 @@
  *
  * Onboarding (Phase 1, RC-1):
  *  GET    /quiz/onboarding-sample             — PUBLIC curated sample question
+ *
+ * Question of the day (answerable from the app, a push action or a widget):
+ *  GET    /quiz/question-of-the-day           — today's question (no answer key)
+ *  POST   /quiz/question-of-the-day/answer    — grade it; streak + XP once per day
  */
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
@@ -59,6 +63,7 @@ import { withAsyncJob } from "@/services/jobs/backgroundJobs";
 import { generateFromBank } from "@/controllers/examBankController";
 import { getOnboardingSample } from "@/controllers/onboardingSampleController";
 import { onboardingSampleRateLimiter } from "@/middleware/rateLimiter/onboardingRateLimiter";
+import { getQuestionOfTheDayHandler, answerQuestionOfTheDayHandler } from "@/controllers/questionOfTheDayController";
 
 const router = Router();
 
@@ -72,6 +77,8 @@ router.get(
 );
 
 // ─── Protected routes (require auth) ───────────────────────────
+router.get("/question-of-the-day", frontendSessionAuth, asyncWrapper(getQuestionOfTheDayHandler));
+router.post("/question-of-the-day/answer", frontendSessionAuth, asyncWrapper(answerQuestionOfTheDayHandler));
 router.get("/sessions", frontendSessionAuth, asyncWrapper(listSessions));
 router.post("/sessions", frontendSessionAuth, asyncWrapper(createSession));
 

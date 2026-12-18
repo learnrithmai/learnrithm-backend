@@ -13,6 +13,8 @@
  *   4. Spaced review       — +1 / +3 / +7 days after a quiz with wrong answers
  *   5. Live quiz results   — rank of n when a teacher ends a live session
  *   6. Unfinished quiz     — once, 2–24h after the learner stopped mid-quiz
+ *   7. Question of the day — one real question with A–D answer buttons, skipped
+ *                            once the learner has been active that day
  *
  * Bookkeeping uses the existing NotificationLog (idempotency key per
  * entity + stage), so no schema change. Rules 4 and 6 are re-engagement and
@@ -24,6 +26,7 @@
  *   review      { type: 'review', quizResultId, topic }
  *   live result { type: 'quiz_result', resultId }
  *   unfinished  { type: 'quiz', quizId }
+ *   qotd        { type: 'qotd', id, options, categoryIdentifier: 'qotd' }
  */
 import cron from 'node-cron';
 import prisma from '@/config/db/prisma';
@@ -39,6 +42,8 @@ import { localDayString, localDayStartUtc, localHour } from '@/utils/streakEngin
 import { isInQuietHours } from '@/services/notifications/eligibility';
 import { getActiveDevices } from '@/services/deviceService';
 import { sendToDevices } from '@/services/expoNotificationService';
+import { lastLearningAt } from '@/services/activityService';
+import { getQuestionOfTheDay } from '@/services/quiz/questionOfTheDay';
 
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
@@ -708,6 +713,67 @@ async function sendUnfinished(q: QuizRow, now: Date, cache?: Map<string, Recipie
   });
 }
 
+// ─── 7. question of the day ──────────────────────────────────────────────────
+
+export const QOTD_CATEGORY = 'qotd';
+const QOTD_ACTIVE_WITHIN_DAYS = 30;
+
+/**
+ * Title "{topic}: question of the day"; body = the question followed by the
+ * lettered options (iOS action buttons are fixed per category — "A".."D" —
+ * so the options themselves have to be readable in the body).
+ */
+export function qotdCopy(v: { topic: string; question: string; options: string[] }): Copy | null {
+  const question = clip(v.question, 220);
+  const options = (v.options ?? []).map((o) => clip(o, 70));
+  if (!question || options.length !== 4 || options.some((o) => !o)) return null;
+  const topic = clip(v.topic, 40);
+  return {
+    title: topic ? `${topic}: question of the day` : 'Question of the day',
+    body: [question, ...options.map((o, i) => `${'ABCD'[i]}. ${o}`)].join('\n')
+  };
+}
+
+async function sendQuestionOfTheDay(userId: string, now: Date, cache?: Map<string, Recipient | null>): Promise<DeliverResult> {
+  const r = await loadRecipient(userId, cache);
+  if (!r) return { sent: false, skipped: 'no_user' };
+  if (!r.notificationsEnabled || r.prefs?.enabled === false) return { sent: false, skipped: 'disabled' };
+  if (r.prefs?.quizReminders === false) return { sent: false, skipped: 'category_disabled' };
+  const hour = localHour(now, r.tz);
+  if (hour < reviewHour(r) || hour >= STUDY_PUSH_CONFIG.windowEndHour) return { sent: false, skipped: 'outside_window' };
+  const localDate = localDayString(now, r.tz);
+  const idempotencyKey = `qotd:${userId}:${localDate}`;
+  // Cheap gates before touching the question store / generator.
+  const dup = await prisma.notificationLog.findFirst({
+    where: { idempotencyKey, status: { in: SENT_STATUSES } },
+    select: { id: true }
+  });
+  if (dup) return { sent: false, skipped: 'duplicate' };
+  const last = await lastLearningAt(userId);
+  if (!last || now.getTime() - last.getTime() > QOTD_ACTIVE_WITHIN_DAYS * MS_PER_DAY) return { sent: false, skipped: 'dormant' };
+  if (last.getTime() >= localDayStartUtc(now, r.tz).getTime()) return { sent: false, skipped: 'active_today' };
+
+  const q = await getQuestionOfTheDay(userId, { now });
+  if (!q) return { sent: false, skipped: 'no_real_data' };
+  if (q.answeredAtMs != null) return { sent: false, skipped: 'answered' };
+  const copy = qotdCopy(q);
+  if (!copy) return { sent: false, skipped: 'no_real_data' };
+  return deliver({
+    recipient: r,
+    type: NotificationType.QUESTION_OF_THE_DAY,
+    reason: NotificationReason.QUESTION_OF_THE_DAY,
+    copy,
+    data: { type: 'qotd', id: q.date, options: q.options, categoryIdentifier: QOTD_CATEGORY },
+    idempotencyKey,
+    entityId: q._id,
+    entityType: 'qotd',
+    now,
+    respectQuietHours: true,
+    reengagement: true,
+    quizCategory: true
+  });
+}
+
 // ─── tick ────────────────────────────────────────────────────────────────────
 
 export interface StudyTickStats {
@@ -715,11 +781,12 @@ export interface StudyTickStats {
   due: number;
   review: number;
   unfinished: number;
+  qotd: number;
   errors: number;
 }
 
 export async function runStudyPushTick(now: Date = new Date()): Promise<StudyTickStats> {
-  const stats: StudyTickStats = { newAssignment: 0, due: 0, review: 0, unfinished: 0, errors: 0 };
+  const stats: StudyTickStats = { newAssignment: 0, due: 0, review: 0, unfinished: 0, qotd: 0, errors: 0 };
   const cache = new Map<string, Recipient | null>();
   const run = async <T>(rows: T[], fn: (row: T) => Promise<DeliverResult>, key: keyof StudyTickStats) => {
     for (const row of rows) {
@@ -784,6 +851,21 @@ export async function runStudyPushTick(now: Date = new Date()): Promise<StudyTic
   })) as unknown as QuizRow[];
   await run(open, (q) => sendUnfinished(q, now, cache), 'unfinished');
 
+  // 7. Question of the day — after the rules above, so a specific review /
+  //    unfinished-quiz push wins the day's single re-engagement slot.
+  try {
+    const deviceRows = (await prisma.device.findMany({
+      where: { isActive: true },
+      distinct: ['userId'],
+      select: { userId: true }
+    })) as Array<{ userId: string }>;
+    const qotdUsers = (deviceRows ?? []).map((d) => d.userId).filter(Boolean);
+    await run(qotdUsers, (userId) => sendQuestionOfTheDay(userId, now, cache), 'qotd');
+  } catch (err) {
+    stats.errors++;
+    console.warn('[studyPushes] question-of-the-day step failed', err);
+  }
+
   return stats;
 }
 
@@ -802,4 +884,4 @@ export function initStudyPushScheduler(): void {
   });
 }
 
-export const __test = { sendNewAssignment, sendDueReminder, sendReview, sendUnfinished, loadRecipient };
+export const __test = { sendNewAssignment, sendDueReminder, sendReview, sendUnfinished, sendQuestionOfTheDay, loadRecipient };

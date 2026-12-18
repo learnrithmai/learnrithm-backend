@@ -135,7 +135,12 @@ async function sendBatchWithRetry(
           sound: 'default',
           data: data ?? {},
           priority: 'high',
-          channelId: 'default'
+          channelId: 'default',
+          // Interactive pushes (answer buttons / inline reply): the app
+          // registers the category; Expo's field for it is `categoryId`.
+          ...(typeof data?.categoryIdentifier === 'string' && data.categoryIdentifier
+            ? { categoryId: data.categoryIdentifier }
+            : {})
         },
         { timeout: REQUEST_TIMEOUT_MS }
       );

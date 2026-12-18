@@ -7,13 +7,16 @@ vi.mock('@/config/db/prisma', () => {
     notificationLog: { findFirst: vi.fn(), count: vi.fn(), create: vi.fn(), update: vi.fn() },
     assignment: { findUnique: vi.fn(), findMany: vi.fn() },
     assignmentSubmission: { findUnique: vi.fn() },
-    quizResult: { findFirst: vi.fn(), findMany: vi.fn() }
+    quizResult: { findFirst: vi.fn(), findMany: vi.fn() },
+    device: { findMany: vi.fn() }
   };
   return { default: m };
 });
 vi.mock('@/services/deviceService', () => ({ getActiveDevices: vi.fn() }));
 vi.mock('@/services/expoNotificationService', () => ({ sendToDevices: vi.fn() }));
 vi.mock('node-cron', () => ({ default: { schedule: vi.fn() } }));
+vi.mock('@/services/activityService', () => ({ lastLearningAt: vi.fn() }));
+vi.mock('@/services/quiz/questionOfTheDay', () => ({ getQuestionOfTheDay: vi.fn() }));
 
 import prisma from '@/config/db/prisma';
 import { getActiveDevices } from '@/services/deviceService';
@@ -34,6 +37,9 @@ import {
   runStudyPushTick
 } from '@/services/notifications/studyPushes';
 import { NotificationReason } from '@/notifications/constants';
+import { lastLearningAt } from '@/services/activityService';
+import { getQuestionOfTheDay } from '@/services/quiz/questionOfTheDay';
+import { qotdCopy } from '@/services/notifications/studyPushes';
 
 const mp = prisma as any;
 const mSend = sendToDevices as unknown as ReturnType<typeof vi.fn>;
@@ -73,6 +79,7 @@ beforeEach(() => {
   mp.assignmentSubmission.findUnique.mockResolvedValue(null);
   mp.quizResult.findFirst.mockResolvedValue(null);
   mp.quizResult.findMany.mockResolvedValue([]);
+  mp.device.findMany.mockResolvedValue([]);
   (getActiveDevices as any).mockResolvedValue([{ id: 'd1', pushToken: 'ExpoPushToken[x]' }]);
   mSend.mockResolvedValue({ results: [{ success: true, providerTicketId: 't1' }] });
 });
@@ -326,5 +333,90 @@ describe('rule 6 — unfinished quiz', () => {
   it('respects the re-engagement cap', async () => {
     mp.notificationLog.count.mockResolvedValue(1);
     expect((await tick(open(3))).unfinished).toBe(0);
+  });
+});
+
+// ─── 7. question of the day ──────────────────────────────────────────────────
+
+describe('question of the day push', () => {
+  const mLast = lastLearningAt as unknown as ReturnType<typeof vi.fn>;
+  const mQ = getQuestionOfTheDay as unknown as ReturnType<typeof vi.fn>;
+  const Q = {
+    _id: 'u1:2026-12-18',
+    date: '2026-12-18',
+    topic: 'Photosynthesis',
+    question: 'Which pigment absorbs most of the light used in photosynthesis?',
+    options: ['Chlorophyll a', 'Carotene', 'Xanthophyll', 'Melanin'],
+    correctIndex: 0,
+    answeredAtMs: null
+  };
+  const tick = (now = NOW) => {
+    mp.device.findMany.mockResolvedValue([{ userId: 'u1' }]);
+    return runStudyPushTick(now);
+  };
+  beforeEach(() => {
+    (getActiveDevices as any).mockResolvedValue([{ id: 'd1', pushToken: 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]' }]);
+    mSend.mockResolvedValue({ results: [{ success: true, providerTicketId: 't1' }] });
+    mLast.mockResolvedValue(new Date(NOW.getTime() - 2 * D));
+    mQ.mockResolvedValue(Q);
+  });
+
+  it('puts the question and lettered options in the body, with the qotd category and payload', async () => {
+    const s = await tick();
+    expect(s.qotd).toBe(1);
+    const [, title, body, data] = mSend.mock.calls[0];
+    expect(title).toBe('Photosynthesis: question of the day');
+    expect(body).toBe(
+      'Which pigment absorbs most of the light used in photosynthesis?\nA. Chlorophyll a\nB. Carotene\nC. Xanthophyll\nD. Melanin'
+    );
+    expect(data).toMatchObject({ type: 'qotd', id: '2026-12-18', options: Q.options, categoryIdentifier: 'qotd' });
+    expect(JSON.stringify(data)).not.toContain('correctIndex');
+    const created = mp.notificationLog.create.mock.calls[0][0].data;
+    expect(created.reason).toBe(NotificationReason.QUESTION_OF_THE_DAY);
+    expect(created.idempotencyKey).toBe('qotd:u1:2026-12-18');
+  });
+
+  it('is skipped when the learner was already active today', async () => {
+    mLast.mockResolvedValue(new Date(NOW.getTime() - H));
+    expect((await tick()).qotd).toBe(0);
+    expect(mQ).not.toHaveBeenCalled();
+  });
+
+  it('is skipped for dormant accounts, answered questions, and users with nothing real to ask', async () => {
+    mLast.mockResolvedValue(new Date(NOW.getTime() - 45 * D));
+    expect((await tick()).qotd).toBe(0);
+    mLast.mockResolvedValue(new Date(NOW.getTime() - 2 * D));
+    mQ.mockResolvedValue({ ...Q, answeredAtMs: 1 });
+    expect((await tick()).qotd).toBe(0);
+    mQ.mockResolvedValue(null);
+    expect((await tick()).qotd).toBe(0);
+    expect(mSend).not.toHaveBeenCalled();
+  });
+
+  it('respects the local send window, quiet hours and the quiz-reminder opt-out', async () => {
+    expect((await tick(new Date('2026-12-18T06:00:00Z'))).qotd).toBe(0); // before the usual hour
+    expect((await tick(new Date('2026-12-18T22:30:00Z'))).qotd).toBe(0); // night
+    mp.notificationPreference.findUnique.mockResolvedValue({ quizReminders: false });
+    expect((await tick()).qotd).toBe(0);
+    expect(mSend).not.toHaveBeenCalled();
+  });
+
+  it('uses the user timezone for the window (10:00 UTC is 05:00 in New York)', async () => {
+    mp.user.findUnique.mockResolvedValue({ notificationsEnabled: true, timezone: 'America/New_York' });
+    expect((await tick()).qotd).toBe(0);
+  });
+
+  it('shares the one-per-day re-engagement cap and never repeats on the same day', async () => {
+    mp.notificationLog.count.mockResolvedValue(1);
+    expect((await tick()).qotd).toBe(0);
+    mp.notificationLog.count.mockResolvedValue(0);
+    mp.notificationLog.findFirst.mockResolvedValue({ id: 'sent-already' });
+    expect((await tick()).qotd).toBe(0);
+    expect(mSend).not.toHaveBeenCalled();
+  });
+
+  it('copy needs four real options', () => {
+    expect(qotdCopy({ topic: 'T', question: 'Q?', options: ['a', 'b', 'c'] })).toBeNull();
+    expect(qotdCopy({ topic: '', question: 'Q?', options: ['a', 'b', 'c', 'd'] })!.title).toBe('Question of the day');
   });
 });
