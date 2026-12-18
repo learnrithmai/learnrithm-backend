@@ -28,6 +28,11 @@
  *
  * Onboarding (Phase 1, RC-1):
  *  GET    /quiz/onboarding-sample             — PUBLIC curated sample question
+ *
+ * Question of the day (answerable from the app, a push action or a widget):
+ *  GET    /quiz/question-of-the-day           — today's question (no answer key)
+ *  POST   /quiz/question-of-the-day/answer    — grade it; streak + XP once per day
+ *  POST   /quiz/question-of-the-day/widget-token — 30-day token valid ONLY on the two above
  */
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
@@ -59,6 +64,12 @@ import { withAsyncJob } from "@/services/jobs/backgroundJobs";
 import { generateFromBank } from "@/controllers/examBankController";
 import { getOnboardingSample } from "@/controllers/onboardingSampleController";
 import { onboardingSampleRateLimiter } from "@/middleware/rateLimiter/onboardingRateLimiter";
+import {
+  getQuestionOfTheDayHandler,
+  answerQuestionOfTheDayHandler,
+  issueWidgetTokenHandler,
+} from "@/controllers/questionOfTheDayController";
+import { qotdAuth } from "@/middleware/auth/qotdWidgetAuth";
 
 const router = Router();
 
@@ -72,6 +83,10 @@ router.get(
 );
 
 // ─── Protected routes (require auth) ───────────────────────────
+// qotdAuth = the app session OR a widget token that is only valid on these two.
+router.get("/question-of-the-day", asyncWrapper(qotdAuth), asyncWrapper(getQuestionOfTheDayHandler));
+router.post("/question-of-the-day/answer", asyncWrapper(qotdAuth), asyncWrapper(answerQuestionOfTheDayHandler));
+router.post("/question-of-the-day/widget-token", frontendSessionAuth, asyncWrapper(issueWidgetTokenHandler));
 router.get("/sessions", frontendSessionAuth, asyncWrapper(listSessions));
 router.post("/sessions", frontendSessionAuth, asyncWrapper(createSession));
 

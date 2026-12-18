@@ -58,6 +58,8 @@ export async function notifyChatReplyInBackground(
     await sendNotification(NotificationType.CHAT_REPLY, userId, "Kito replied", preview, {
       type: "chat",
       conversationId,
+      // "Reply to Kito" inline action (category registered by the app).
+      categoryIdentifier: "chat_reply",
     });
   } catch (e) {
     logger.warn("ChatStream", `Chat reply push failed: ${e instanceof Error ? e.message : String(e)}`);
