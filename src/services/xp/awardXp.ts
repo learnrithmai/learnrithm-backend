@@ -16,6 +16,17 @@
  *
  * Idempotent per (userId, ledger source, sourceId). Inside a caller's
  * transaction pass `tx` so the progress update and ledger rows commit with it.
+ *
+ * Concurrency: the ledger lookup alone is not a guard (there is no unique
+ * index on XpEvent), so two identical calls racing each other both paid.
+ * Outside a transaction the key is now claimed first with an atomic insert
+ * into `xp_award_claims` (_id = userId:ledgerSource:sourceId): only the
+ * caller that inserts it pays. The claim is removed again when the award
+ * pays nothing or fails, and a claim stuck "pending" (process died mid-award)
+ * can be taken over after AWARD_CLAIM_STALE_MS. Inside a caller's transaction
+ * the claim is skipped: two transactions paying the same key both update the
+ * UserProgress row, so MongoDB aborts one with a write conflict and its retry
+ * then finds the ledger row.
  */
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
@@ -30,7 +41,7 @@ import {
 import { localDayString } from "@/utils/streakEngine";
 import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 import { CoinBreakdown, computeAward, LevelChange, XpBreakdown } from "@/services/xp/xpMath";
-import { XP_COLLECTIONS, xpDate, xpFindAndModify, xpFindOne, xpUpdate } from "@/services/xp/xpStore";
+import { XP_COLLECTIONS, xpDate, xpDelete, xpFindAndModify, xpFindOne, xpInsert, xpUpdate } from "@/services/xp/xpStore";
 import { recordLeagueXp, LeagueXpEffect } from "@/services/xp/leagues";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -68,6 +79,8 @@ export interface AwardXpOptions {
   streakDays?: number;
   /** Extra UserProgress fields to write in the same update (counters, streak). */
   extraProgressData?: Record<string, unknown>;
+  /** With `tx`: collects the work to run after the commit (see runAwardTransaction). */
+  effects?: AwardEffects;
 }
 
 export interface XpAwardResult {
@@ -155,6 +168,37 @@ export async function activeDoubleXpUntil(userId: string, now: Date = new Date()
   }
 }
 
+// ─── award claims ────────────────────────────────────────────────────────────
+
+const AWARD_CLAIM_STALE_MS = 10 * 60_000;
+const claimId = (userId: string, ledgerSource: string, sourceId: string) => `${userId}:${ledgerSource}:${sourceId}`;
+
+/**
+ * Atomic: "claimed" for exactly one caller per key (or one taking over a stale
+ * pending claim), "taken" for the rest. "unavailable" when the raw store
+ * errors: the award then falls back to the ledger check alone, as before
+ * claims existed, rather than failing.
+ */
+async function claimAward(id: string, userId: string): Promise<"claimed" | "taken" | "unavailable"> {
+  const nowMs = Date.now();
+  try {
+    if (await xpInsert(XP_COLLECTIONS.awardClaims, { _id: id, userId, status: "pending", claimedAtMs: nowMs })) return "claimed";
+    const taken = await xpFindAndModify(
+      XP_COLLECTIONS.awardClaims,
+      { _id: id, status: "pending", claimedAtMs: { $lt: nowMs - AWARD_CLAIM_STALE_MS } },
+      { $set: { claimedAtMs: nowMs } }
+    );
+    return taken ? "claimed" : "taken";
+  } catch (err) {
+    logger.warn("XP", `award claim store unavailable for ${id}: ${err instanceof Error ? err.message : String(err)}`);
+    return "unavailable";
+  }
+}
+
+const settleClaim = (id: string) =>
+  xpUpdate(XP_COLLECTIONS.awardClaims, { _id: id }, { $set: { status: "paid", paidAtMs: Date.now() } }).catch(() => 0);
+const releaseClaim = (id: string) => xpDelete(XP_COLLECTIONS.awardClaims, { _id: id, status: "pending" }).catch(() => 0);
+
 // ─── hooks (set by xpPushes to avoid an import cycle) ────────────────────────
 
 type AfterAward = (args: { userId: string; result: XpAwardResult; effect: LeagueXpEffect | null; now: Date }) => void;
@@ -212,16 +256,55 @@ export async function awardXp(input: AwardXpInput, opts: AwardXpOptions = {}): P
   const coinsBefore = num(progress!.coins);
 
   // ── idempotency ──
+  // Claim first (outside a transaction), then look at the ledger: a key paid
+  // before claims existed, or by a caller that died after writing, is found there.
+  let claim = !opts.tx && !opts.skipIdempotencyCheck ? claimId(userId, rule.ledgerSource, sourceId) : null;
+  const alreadyPaid = async () => {
+    if (opts.extraProgressData) await db.userProgress.update({ where: { userId }, data: opts.extraProgressData });
+    return emptyResult(input, totalXpBefore, coinsBefore, true);
+  };
+  if (claim) {
+    const got = await claimAward(claim, userId);
+    if (got === "taken") return alreadyPaid();
+    if (got === "unavailable") claim = null;
+  }
   if (!opts.skipIdempotencyCheck) {
     const prior = await db.xpEvent.findFirst({
       where: { userId, OR: [{ source: rule.ledgerSource, sourceId }, { source: COIN_EARN_SOURCE, sourceId: coinSourceId }] },
       select: { id: true },
     });
     if (prior) {
-      if (opts.extraProgressData) await db.userProgress.update({ where: { userId }, data: opts.extraProgressData });
-      return emptyResult(input, totalXpBefore, coinsBefore, true);
+      if (claim) await settleClaim(claim);
+      return alreadyPaid();
     }
   }
+  try {
+    const result = await payAward(input, opts, db, rule, { now, nowMs, coinSourceId, timezone: timezone ?? null, progress: progress!, totalXpBefore, coinsBefore });
+    if (claim) await (result.awarded ? settleClaim(claim) : releaseClaim(claim));
+    return result;
+  } catch (err) {
+    if (claim) await releaseClaim(claim);
+    throw err;
+  }
+}
+
+async function payAward(
+  input: AwardXpInput,
+  opts: AwardXpOptions,
+  db: Db,
+  rule: (typeof XP_SOURCES)[XpSource],
+  st: {
+    now: Date;
+    nowMs: number;
+    coinSourceId: string;
+    timezone: string | null;
+    progress: { currentXp: unknown; coins?: unknown; currentStreak?: unknown };
+    totalXpBefore: number;
+    coinsBefore: number;
+  }
+): Promise<XpAwardResult> {
+  const { now, nowMs, coinSourceId, timezone, progress, totalXpBefore, coinsBefore } = st;
+  const { userId, sourceId } = input;
 
   const baseXp = input.baseXp ?? rule.baseXp;
   const date = localDayString(now, timezone);
@@ -305,25 +388,6 @@ export async function awardXp(input: AwardXpInput, opts: AwardXpOptions = {}): P
     throw err;
   }
 
-  // ── counters + league (never fail the award) ──
-  let effect: LeagueXpEffect | null = null;
-  if (xp > 0) {
-    try {
-      await xpUpdate(
-        XP_COLLECTIONS.daily,
-        { _id: dailyId(userId, date) },
-        {
-          $inc: { rawXp: computed.rawForCap, xp, awards: 1 },
-          $setOnInsert: { userId, date, firstSessionAtMs: null, expiresAt: xpDate(nowMs + XP_ECONOMY.dailyDocRetentionDays * 86_400_000) },
-        },
-        true
-      );
-      effect = await recordLeagueXp(userId, xp, now);
-    } catch (err) {
-      logger.warn("XP", `post-award bookkeeping failed for ${userId}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
   const result: XpAwardResult = {
     awarded: true,
     skipped: false,
@@ -337,16 +401,89 @@ export async function awardXp(input: AwardXpInput, opts: AwardXpOptions = {}): P
     unlocks: computed.unlocks,
     coinBalance: coinsBefore + coins,
     firstSessionUsed: firstSession,
-    league: effect ? { tier: effect.tier, rank: effect.rankAfter, rankBefore: effect.rankBefore, size: effect.size, weekXp: effect.weekXp } : null,
+    league: null,
   };
-  if (afterAward) {
-    try {
-      afterAward({ userId, result, effect, now });
-    } catch {
-      /* side effects never fail the award */
+
+  // ── counters + league + hook (never fail the award) ──
+  // These live outside the database transaction. Inside a caller's
+  // transaction they wait for its commit (opts.effects): run before it, an
+  // aborted-then-retried transaction counted the same XP twice in the league
+  // and the day's soft-cap counter, and an aborted one counted XP never paid.
+  const bookkeeping = async () => {
+    let effect: LeagueXpEffect | null = null;
+    if (xp > 0) {
+      try {
+        await xpUpdate(
+          XP_COLLECTIONS.daily,
+          { _id: dailyId(userId, date) },
+          {
+            $inc: { rawXp: computed.rawForCap, xp, awards: 1 },
+            $setOnInsert: { userId, date, firstSessionAtMs: null, expiresAt: xpDate(nowMs + XP_ECONOMY.dailyDocRetentionDays * 86_400_000) },
+          },
+          true
+        );
+        effect = await recordLeagueXp(userId, xp, now);
+      } catch (err) {
+        logger.warn("XP", `post-award bookkeeping failed for ${userId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
+    if (effect) result.league = { tier: effect.tier, rank: effect.rankAfter, rankBefore: effect.rankBefore, size: effect.size, weekXp: effect.weekXp };
+    if (afterAward) {
+      try {
+        afterAward({ userId, result, effect, now });
+      } catch {
+        /* side effects never fail the award */
+      }
+    }
+  };
+  if (opts.tx && opts.effects) {
+    opts.effects.afterCommit.push(bookkeeping);
+    if (firstSession) opts.effects.onAbort.push(() => releaseFirstSession(userId, date, nowMs));
+  } else {
+    await bookkeeping();
   }
   return result;
+}
+
+// ─── transactions ────────────────────────────────────────────────────────────
+
+/** Work an award inside a caller's transaction leaves for after the commit. */
+export interface AwardEffects {
+  afterCommit: Array<() => Promise<void>>;
+  onAbort: Array<() => Promise<void>>;
+}
+
+const isWriteConflict = (err: unknown) => (err as { code?: string })?.code === "P2034";
+
+/**
+ * prisma.$transaction for code that awards XP inside it: pass `effects` to
+ * awardXp. A write conflict (another award / progress write on the same
+ * UserProgress row at the same moment) is retried, as MongoDB asks, instead of
+ * failing the request; the league / day counters and the award hook run once,
+ * after the commit, and a first-session 2× claimed by an aborted attempt is
+ * given back.
+ */
+export async function runAwardTransaction<T>(
+  fn: (tx: Db, effects: AwardEffects) => Promise<T>,
+  txOptions: { timeout?: number; maxWait?: number } = {},
+  maxAttempts = 4
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const effects: AwardEffects = { afterCommit: [], onAbort: [] };
+    let value: T;
+    try {
+      value = await prisma.$transaction((tx: Db) => fn(tx, effects), txOptions);
+    } catch (err) {
+      for (const undo of effects.onAbort) await undo().catch(() => undefined);
+      if (isWriteConflict(err) && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 25 * attempt + Math.floor(Math.random() * 25)));
+        continue;
+      }
+      throw err;
+    }
+    for (const run of effects.afterCommit) await run().catch(() => undefined);
+    return value;
+  }
 }
 
 /** awardXp that never throws — for fire-and-forget call sites. */

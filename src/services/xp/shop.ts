@@ -9,6 +9,7 @@
  * Coin spends are XpEvent rows with source "coin_spend", a negative amount in
  * COINS, balanceAfter = the coin balance, metadata.unit = "coins".
  */
+import { createHash } from "crypto";
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
 import {
@@ -21,7 +22,7 @@ import {
 import { STREAK_FREEZE_CAP, STREAK_RESTORE_WINDOW_HOURS } from "@/utils/streakEngine";
 import { getUnifiedSubscriptionStatus } from "@/utils/paymentUtils";
 import { leagueWeekKey } from "@/services/xp/xpMath";
-import { XP_COLLECTIONS, xpFindAndModify, xpFindOne, xpInsert, xpUpdate } from "@/services/xp/xpStore";
+import { isDuplicateKeyError, XP_COLLECTIONS, xpFindAndModify, xpFindOne, xpInsert, xpUpdate } from "@/services/xp/xpStore";
 import { activeProPass, grantProPass, lastProPassStart, ProPassDoc } from "@/services/xp/proPass";
 
 export class ShopError extends Error {
@@ -240,22 +241,62 @@ export async function getShop(userId: string, now: Date = new Date()): Promise<{
 
 // ─── effects ─────────────────────────────────────────────────────────────────
 
-/** Start (or extend) the double-XP window. Returns when it ends. */
+/**
+ * Start (or extend) the double-XP window. Returns when it ends.
+ *
+ * Atomic: the window's end lives in `xp_double_xp` (_id = userId) and every
+ * purchase extends it with one findAndModify (end = max(end, now) + 30 min),
+ * so purchases that land together add up instead of each one reading the
+ * same running row and writing the same "old end + 30 min" (three racing
+ * purchases used to give 30 minutes, not 90). The UserPowerUp row the rest of
+ * the app reads is then moved forward to that end, never back: one row per
+ * window, with an id derived from the window start so racing creators insert
+ * the same row once.
+ */
 export async function activateDoubleXp(userId: string, now: Date): Promise<Date> {
   const addMs = SHOP_CONFIG.doubleXpMinutes * 60_000;
+  const nowMs = now.getTime();
   const running = await prisma.userPowerUp.findFirst({
     where: { userId, powerUpId: DOUBLE_XP_POWER_UP_ID, expiresAt: { gt: now } },
     orderBy: { expiresAt: "desc" },
   });
+  // A row written before this store existed still counts as the running window.
+  const floorMs = Math.max(nowMs, running?.expiresAt.getTime() ?? 0);
+  const old = { $max: [{ $ifNull: ["$untilMs", 0] }, floorMs] };
+  const doc = await xpFindAndModify<{ untilMs: number; windowStartMs: number }>(
+    XP_COLLECTIONS.doubleXp,
+    { _id: userId },
+    [
+      {
+        $set: {
+          windowStartMs: {
+            $cond: [{ $gt: [{ $ifNull: ["$untilMs", 0] }, nowMs] }, "$windowStartMs", running ? running.activatedAt.getTime() : nowMs],
+          },
+          untilMs: { $add: [old, addMs] },
+          updatedAtMs: nowMs,
+        },
+      },
+    ],
+    { upsert: true }
+  );
+  if (!doc) throw new Error("double XP window not stored");
+  const until = new Date(Number(doc.untilMs));
+
   if (running) {
-    const until = new Date(running.expiresAt.getTime() + addMs);
-    await prisma.userPowerUp.update({ where: { id: running.id }, data: { expiresAt: until } });
+    await prisma.userPowerUp.updateMany({ where: { id: running.id, expiresAt: { lt: until } }, data: { expiresAt: until } });
     return until;
   }
-  const until = new Date(now.getTime() + addMs);
-  await prisma.userPowerUp.create({
-    data: { userId, powerUpId: DOUBLE_XP_POWER_UP_ID, activatedAt: now, expiresAt: until, consumed: false, usesRemaining: BigInt(0) },
-  });
+  const rowId = createHash("sha1").update(`${userId}:${DOUBLE_XP_POWER_UP_ID}:${doc.windowStartMs}`).digest("hex").slice(0, 24);
+  try {
+    await prisma.userPowerUp.create({
+      data: { id: rowId, userId, powerUpId: DOUBLE_XP_POWER_UP_ID, activatedAt: new Date(Number(doc.windowStartMs)), expiresAt: until, consumed: false, usesRemaining: BigInt(0) },
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code !== "P2002" && !isDuplicateKeyError(err)) throw err;
+    // Another purchase in this window created the row first.
+    await prisma.userPowerUp.updateMany({ where: { id: rowId, expiresAt: { lt: until } }, data: { expiresAt: until } });
+  }
   return until;
 }
 

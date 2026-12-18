@@ -22,7 +22,7 @@ import {
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { applyDailyTask } from "@/controllers/daily-task-controller";
-import { awardXp, XpAwardResult } from "@/services/xp/awardXp";
+import { runAwardTransaction, awardXp, XpAwardResult } from "@/services/xp/awardXp";
 import { onStreakAdvanced } from "@/services/xp/streakRewards";
 import { emitTopicCompletionEvidence } from "@/services/mastery/learningEventWiring";
 
@@ -294,7 +294,7 @@ export const completeTopic = async (
     });
     const timezone = userRow?.timezone ?? null;
 
-    const txn = await prisma.$transaction(async (tx) => {
+    const txn = await runAwardTransaction(async (tx, effects) => {
       // ── Idempotency: skip grant if this completion already paid out ──
       const existingEvent = await tx.xpEvent.findFirst({
         // userId is part of the lookup: the key itself has no user in it, so
@@ -442,6 +442,7 @@ export const completeTopic = async (
           },
           {
             tx,
+          effects,
             skipIdempotencyCheck: true,
             progress,
             timezone,

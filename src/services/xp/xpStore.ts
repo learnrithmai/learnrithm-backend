@@ -11,8 +11,11 @@
  *   xp_league_members   _id = <weekKey>:<userId>            a user's week in a cohort
  *   xp_league_cohorts   _id = <weekKey>:<tier>:<n>          a cohort of ~20 same-tier users
  *   xp_league_weeks     _id = <weekKey>                     rollover lock / marker
+ *   xp_award_claims     _id = <userId>:<ledgerSource>:<sourceId>  one award per key (atomic claim)
+ *   xp_double_xp        _id = <userId>                      double-XP window end (atomic extension)
  *
- * Nothing here is ever deleted by code; `xp_daily` carries a long TTL.
+ * Nothing here is ever deleted by code (except an award claim whose award
+ * did not go through); `xp_daily` carries a long TTL.
  */
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
@@ -27,6 +30,8 @@ export const XP_COLLECTIONS = {
   leagueMembers: "xp_league_members",
   leagueCohorts: "xp_league_cohorts",
   leagueWeeks: "xp_league_weeks",
+  awardClaims: "xp_award_claims",
+  doubleXp: "xp_double_xp",
 } as const;
 
 type RunCommand = (cmd: Record<string, unknown>) => Promise<unknown>;
@@ -132,6 +137,13 @@ export async function xpUpdate(
   return Number(res?.n ?? 0);
 }
 
+/** Delete one document by an exact filter. Returns how many were deleted. */
+export async function xpDelete(collection: string, q: Record<string, unknown>): Promise<number> {
+  await ensureIndexes();
+  const res = (await runCommand({ delete: collection, deletes: [{ q, limit: 1 }] })) as { n?: number };
+  return Number(res?.n ?? 0);
+}
+
 /**
  * Atomic find-and-modify. Returns the document (new or old per `returnNew`),
  * or null when nothing matched. With `upsert`, a filter that excludes an
@@ -141,7 +153,8 @@ export async function xpUpdate(
 export async function xpFindAndModify<T>(
   collection: string,
   query: Record<string, unknown>,
-  update: Record<string, unknown>,
+  /** An update document, or an aggregation pipeline (array of stages). */
+  update: Record<string, unknown> | Array<Record<string, unknown>>,
   opts: { upsert?: boolean; returnNew?: boolean; sort?: Record<string, number> } = {}
 ): Promise<T | null> {
   await ensureIndexes();

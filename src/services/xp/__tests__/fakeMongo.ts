@@ -1,6 +1,7 @@
 /**
  * A small in-memory stand-in for the raw Mongo commands services/xp uses
- * (find / insert / update / findAndModify / createIndexes).
+ * (find / insert / update / findAndModify / delete / createIndexes), plus the
+ * few aggregation expressions the pipeline updates use.
  */
 type Doc = Record<string, any>;
 
@@ -32,7 +33,30 @@ function matches(doc: Doc, filter: Doc): boolean {
   });
 }
 
-function apply(doc: Doc, update: Doc, inserting: boolean): void {
+/** Aggregation expressions used by pipeline updates: "$field", $max, $add, $ifNull, $cond, $gt. */
+function evalExpr(doc: Doc, e: any): any {
+  if (typeof e === "string" && e.startsWith("$")) return get(doc, e.slice(1));
+  if (!e || typeof e !== "object" || Array.isArray(e)) return e;
+  const [op, args] = Object.entries(e)[0] as [string, any[]];
+  const a = (args as any[]).map((x) => evalExpr(doc, x));
+  switch (op) {
+    case "$max": return Math.max(...a.map(Number));
+    case "$add": return a.reduce((s, x) => s + Number(x), 0);
+    case "$ifNull": return a[0] ?? a[1];
+    case "$cond": return a[0] ? a[1] : a[2];
+    case "$gt": return a[0] > a[1];
+    default: throw new Error(`fakeMongo: unsupported expression ${op}`);
+  }
+}
+
+function apply(doc: Doc, update: Doc | Doc[], inserting: boolean): void {
+  if (Array.isArray(update)) {
+    for (const stage of update) {
+      const before = structuredClone(doc);
+      for (const [k, v] of Object.entries(stage.$set ?? {})) set(doc, k, evalExpr(before, v));
+    }
+    return;
+  }
   for (const [k, v] of Object.entries(update.$set ?? {})) set(doc, k, v);
   for (const [k, v] of Object.entries(update.$inc ?? {})) set(doc, k, Number(get(doc, k) ?? 0) + Number(v));
   if (inserting) for (const [k, v] of Object.entries(update.$setOnInsert ?? {})) set(doc, k, v);
@@ -105,6 +129,18 @@ export function createFakeMongo() {
           } catch {
             return { n, writeErrors: [{ code: 11000, errmsg: "E11000 duplicate key error" }] };
           }
+        }
+      }
+      return { n };
+    }
+    if (cmd.delete) {
+      const c = col(cmd.delete);
+      let n = 0;
+      for (const { q } of cmd.deletes) {
+        const hit = [...c.values()].find((d) => matches(d, q));
+        if (hit) {
+          c.delete(hit._id);
+          n++;
         }
       }
       return { n };

@@ -26,7 +26,7 @@ import {
   xpForLevel,
 } from "@/utils/xpLeveling";
 import { advanceDayStreak, AdvanceStreakResult } from "@/utils/streakEngine";
-import { awardXp, awardXpSafe, XpAwardResult } from "@/services/xp/awardXp";
+import { runAwardTransaction, awardXp, awardXpSafe, XpAwardResult } from "@/services/xp/awardXp";
 import { correctnessFromQuestions } from "@/services/xp/xpMath";
 import { onStreakAdvanced } from "@/services/xp/streakRewards";
 import { awardLiveQuizPlacements, liveQuizCreateAward } from "@/services/xp/sourceAwards";
@@ -440,7 +440,7 @@ export const submitSession = async (req: Request, res: Response) => {
   let sharedStreakAdvance: AdvanceStreakResult | null = null;
 
   // Create QuizResult in a transaction with participant append
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await runAwardTransaction(async (tx, effects) => {
     const quizResult = await tx.quizResult.create({
       data: {
         userId: user.id,
@@ -563,6 +563,7 @@ export const submitSession = async (req: Request, res: Response) => {
         },
         {
           tx,
+          effects,
           progress,
           timezone: userRow?.timezone ?? null,
           streakDays: streakAdvance.newStreak,

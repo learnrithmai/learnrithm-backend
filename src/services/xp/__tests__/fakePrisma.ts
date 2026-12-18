@@ -58,6 +58,7 @@ function table(key: string) {
     findMany: async ({ where: w, take }: any = {}) => rows.filter((r) => where(r, w)).slice(0, take ?? rows.length),
     count: async ({ where: w }: any = {}) => rows.filter((r) => where(r, w)).length,
     create: async ({ data }: any) => {
+      if (data?.id != null && rows.some((r) => r.id === data.id)) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
       const row: Row = { id: `${key}-${++seq}`, createdAt: new Date() };
       patch(row, data);
       rows.push(row);

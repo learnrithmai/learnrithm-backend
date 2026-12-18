@@ -36,7 +36,7 @@ import {
   sendStreakExtendedNotification,
 } from "@/services/expoNotificationService";
 import { applyDailyTask } from "@/controllers/daily-task-controller";
-import { awardXp } from "@/services/xp/awardXp";
+import { runAwardTransaction, awardXp } from "@/services/xp/awardXp";
 import { correctnessFromQuestions } from "@/services/xp/xpMath";
 import { onStreakAdvanced } from "@/services/xp/streakRewards";
 
@@ -264,7 +264,7 @@ export async function persistSoloQuizResult(
   // rows across several collections; under load it can exceed Mongo's default
   // 5s interactive-transaction window and 500 the whole quiz save. 30s keeps
   // the atomicity guarantee without the spurious failures.
-  const txn = await prisma.$transaction(async (tx) => {
+  const txn = await runAwardTransaction(async (tx, effects) => {
     const result = await tx.quizResult.create({
       data: {
         userId: user.id,
@@ -402,6 +402,7 @@ export async function persistSoloQuizResult(
       },
       {
         tx,
+        effects,
         skipIdempotencyCheck: true,
         progress,
         timezone,

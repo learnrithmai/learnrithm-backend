@@ -30,7 +30,7 @@ import {
 } from "@/utils/streakEngine";
 import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 import { sendStreakExtendedNotification } from "@/services/expoNotificationService";
-import { awardXp, XpAwardResult } from "@/services/xp/awardXp";
+import { runAwardTransaction, awardXp, XpAwardResult } from "@/services/xp/awardXp";
 import { onStreakAdvanced } from "@/services/xp/streakRewards";
 import { COIN_SPEND_SOURCE, NON_XP_LEDGER_SOURCES } from "@/config/xpEconomy";
 import { randomUUID } from "crypto";
@@ -209,7 +209,7 @@ export async function applyDailyTask(
 
   // One award function (services/xp/awardXp). Daily tasks are flat: no
   // multipliers, no soft cap, and they never use up the first-session 2x.
-  const award = await withPrismaTxRetry(() => prisma.$transaction(async (tx) => {
+  const award = await runAwardTransaction(async (tx, effects) => {
     const result = await awardXp(
       {
         userId,
@@ -218,7 +218,7 @@ export async function applyDailyTask(
         baseXp,
         meta: { taskType },
       },
-      { tx, progress, timezone, extraProgressData: streakUpdate }
+      { tx, effects, progress, timezone, extraProgressData: streakUpdate }
     );
     const xpAwarded = result.awarded ? result.xp : baseXp;
     await tx.userDailyTask.upsert({
@@ -238,7 +238,7 @@ export async function applyDailyTask(
       },
     });
     return result;
-  }));
+  });
   const xp = award.xp;
   const applied = {
     leveledUp: award.level.leveledUp,
