@@ -33,6 +33,16 @@
  *  GET    /quiz/question-of-the-day           — today's question (no answer key)
  *  POST   /quiz/question-of-the-day/answer    — grade it; streak + XP once per day
  *  POST   /quiz/question-of-the-day/widget-token — 30-day token valid ONLY on the two above
+ *
+ * No-account play for the iOS App Clip and the web fallback pages (PUBLIC, per-IP limited):
+ *  GET    /quiz/live/:code                    — session title, host first name, question count, state
+ *  POST   /quiz/live/:code/join               — { nickname } → { guestId, guestToken }
+ *  GET    /quiz/live/:code/questions          — questions without the answer key
+ *  POST   /quiz/live/:code/answer             — { guestToken, questionIndex, selectedIndex } → graded
+ *  GET    /quiz/live/:code/leaderboard        — first names + scores (?guestToken= marks "you")
+ *  POST   /quiz/challenges                    — (auth) { quizResultId } → { challengeId, url }
+ *  GET    /quiz/challenges/:id                — challenge + questions without the answer key
+ *  POST   /quiz/challenges/:id/attempt        — { nickname, answers[] } → score vs the challenger
  */
 import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
@@ -71,7 +81,29 @@ import {
 } from "@/controllers/questionOfTheDayController";
 import { qotdAuth } from "@/middleware/auth/qotdWidgetAuth";
 
+import {
+  liveInfoHandler,
+  liveJoinHandler,
+  liveQuestionsHandler,
+  liveAnswerHandler,
+  liveLeaderboardHandler,
+  createChallengeHandler,
+  getChallengeHandler,
+  attemptChallengeHandler,
+} from "@/controllers/clipGrowthController";
+import { clipPublicRateLimiter, clipPublicWriteRateLimiter } from "@/middleware/rateLimiter/clipPublicRateLimiter";
+
 const router = Router();
+
+// ─── Public no-account play: live quiz guests + challenge links ─
+router.get("/live/:code", clipPublicRateLimiter, asyncWrapper(liveInfoHandler));
+router.post("/live/:code/join", clipPublicWriteRateLimiter, asyncWrapper(liveJoinHandler));
+router.get("/live/:code/questions", clipPublicRateLimiter, asyncWrapper(liveQuestionsHandler));
+router.post("/live/:code/answer", clipPublicRateLimiter, asyncWrapper(liveAnswerHandler));
+router.get("/live/:code/leaderboard", clipPublicRateLimiter, asyncWrapper(liveLeaderboardHandler));
+router.post("/challenges", frontendSessionAuth, asyncWrapper(createChallengeHandler));
+router.get("/challenges/:id", clipPublicRateLimiter, asyncWrapper(getChallengeHandler));
+router.post("/challenges/:id/attempt", clipPublicWriteRateLimiter, asyncWrapper(attemptChallengeHandler));
 
 // ─── Public onboarding route (NO auth) ────────────────────────
 // Serves one curated, non-secret sample question for pre-signup onboarding.

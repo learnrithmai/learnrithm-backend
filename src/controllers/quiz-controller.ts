@@ -27,6 +27,7 @@ import {
   xpForLevel,
 } from "@/utils/xpLeveling";
 import { advanceDayStreak } from "@/utils/streakEngine";
+import { guestParticipants } from "@/services/quiz/clipGrowth";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -697,9 +698,10 @@ export const getLeaderboard = async (req: Request, res: Response) => {
     timeSpent?: number | null;
     completedAt?: string | Date;
     resultId?: string;
+    guest?: boolean;
   };
 
-  const participants: Participant[] = Array.isArray(session.participants)
+  const members: Participant[] = Array.isArray(session.participants)
     ? (session.participants as unknown[])
       .map((p) => {
         try {
@@ -710,6 +712,10 @@ export const getLeaderboard = async (req: Request, res: Response) => {
       })
       .filter((p): p is Participant => p && typeof p === "object")
     : [];
+  // No-account players (App Clip / web link) sit in their own collection and
+  // are ranked alongside account participants, marked `guest`.
+  const guests = await guestParticipants(sessionCode, Number(session.numberOfQuestions));
+  const participants: Participant[] = [...members, ...guests];
 
   // Batch-fetch totalQuestions if needed
   const resultIds = participants
@@ -748,6 +754,7 @@ export const getLeaderboard = async (req: Request, res: Response) => {
         accuracy: acc,
         timeSpent: p.timeSpent ?? null,
         completedAt,
+        guest: p.guest === true,
       };
     })
     .sort((a, b) => {
@@ -803,7 +810,12 @@ export const closeSession = async (req: Request, res: Response) => {
 
   // Live results push: every participant gets their real rank of n.
   void import("@/services/notifications/studyPushes.js")
-    .then((m) => m.notifyLiveQuizResults(session))
+    .then(async (m) => {
+      // Guests have no account to push, but they count towards everyone's "rank of n".
+      const guests = await guestParticipants(sessionCode, Number(session.numberOfQuestions));
+      const members = Array.isArray(session.participants) ? (session.participants as unknown[]) : [];
+      return m.notifyLiveQuizResults({ ...session, participants: [...members, ...guests] });
+    })
     .catch(() => { /* push never blocks closing the session */ });
 
   res.json({ success: true });

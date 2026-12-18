@@ -665,6 +665,64 @@ export async function notifyLiveQuizResults(
   return stats;
 }
 
+// ─── 5b. challenge taken ─────────────────────────────────────────────────────
+
+export function challengeTakenCopy(v: {
+  nickname: string;
+  score: number;
+  total: number;
+  challengerScore: number;
+  topic: string;
+}): Copy | null {
+  const nickname = clean(v.nickname);
+  if (!nickname || v.total <= 0) return null;
+  const topic = clean(v.topic) ? `${clip(v.topic, 40)} ` : '';
+  return {
+    title: `${nickname} took your ${topic}challenge`,
+    body: `${nickname} scored ${v.score}/${v.total} on your ${topic}challenge — you got ${v.challengerScore}/${v.total}`
+  };
+}
+
+/**
+ * Tell the challenger that someone took their challenge link. One push per
+ * attempt; opens the challenger's own result. Never throws.
+ */
+export async function notifyChallengeTaken(
+  i: {
+    challengerId: string;
+    attemptId: string;
+    resultId: string;
+    nickname: string;
+    score: number;
+    total: number;
+    challengerScore: number;
+    topic: string;
+  },
+  now: Date = new Date()
+): Promise<DeliverResult> {
+  try {
+    const copy = challengeTakenCopy(i);
+    const r = copy ? await loadRecipient(i.challengerId) : null;
+    if (!r || !copy) return { sent: false, skipped: 'no_real_data' };
+    return await deliver({
+      recipient: r,
+      type: NotificationType.QUIZ_RESULT,
+      reason: NotificationReason.CHALLENGE_TAKEN,
+      copy,
+      data: { type: 'quiz_result', resultId: i.resultId },
+      idempotencyKey: `challenge_attempt:${i.attemptId}`,
+      entityId: i.resultId,
+      entityType: 'quiz',
+      now,
+      respectQuietHours: true,
+      reengagement: false
+    });
+  } catch (err) {
+    console.warn('[studyPushes] notifyChallengeTaken failed', i.attemptId, err);
+    return { sent: false, skipped: 'error' };
+  }
+}
+
 // ─── 6. unfinished quiz ──────────────────────────────────────────────────────
 
 /** Progress of an incomplete QuizResult: question they stopped at, total, minutes left. */

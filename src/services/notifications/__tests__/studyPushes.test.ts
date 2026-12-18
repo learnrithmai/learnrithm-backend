@@ -39,7 +39,7 @@ import {
 import { NotificationReason } from '@/notifications/constants';
 import { lastLearningAt } from '@/services/activityService';
 import { getQuestionOfTheDay } from '@/services/quiz/questionOfTheDay';
-import { qotdCopy } from '@/services/notifications/studyPushes';
+import { qotdCopy, notifyChallengeTaken, challengeTakenCopy } from '@/services/notifications/studyPushes';
 
 const mp = prisma as any;
 const mSend = sendToDevices as unknown as ReturnType<typeof vi.fn>;
@@ -297,6 +297,28 @@ describe('rule 5 — live quiz results', () => {
     expect(u1[3]).toEqual({ type: 'quiz_result', resultId: 'res1', notificationId: 'log1' });
     const u2 = mSend.mock.calls.find((c) => c[3].resultId === 'res2')!;
     expect(`${u2[1]} ${u2[2]}`).not.toMatch(/missed/);
+  });
+});
+
+describe('challenge taken', () => {
+  const input = { challengerId: 'u1', attemptId: 'a_1', resultId: 'res1', nickname: 'Ada', score: 7, total: 10, challengerScore: 8, topic: 'Photosynthesis' };
+  it('tells the challenger who took it and both scores, opening their result', async () => {
+    const r = await notifyChallengeTaken(input, new Date('2026-12-18T14:00:00Z'));
+    expect(r.sent).toBe(true);
+    const call = mSend.mock.calls[0]!;
+    expect(call[1]).toBe('Ada took your Photosynthesis challenge');
+    expect(call[2]).toBe('Ada scored 7/10 on your Photosynthesis challenge — you got 8/10');
+    expect(call[3]).toEqual({ type: 'quiz_result', resultId: 'res1', notificationId: 'log1' });
+    expect(mp.notificationLog.create.mock.calls[0][0].data).toMatchObject({
+      reason: NotificationReason.CHALLENGE_TAKEN,
+      idempotencyKey: 'challenge_attempt:a_1'
+    });
+  });
+  it('sends nothing without a nickname or when the same attempt was already pushed', async () => {
+    expect(challengeTakenCopy({ ...input, nickname: ' ' })).toBeNull();
+    mp.notificationLog.findFirst.mockResolvedValue({ id: 'old' });
+    expect((await notifyChallengeTaken(input, NOW)).sent).toBe(false);
+    expect(mSend).not.toHaveBeenCalled();
   });
 });
 
