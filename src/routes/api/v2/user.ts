@@ -41,6 +41,14 @@ const router = Router({ mergeParams: true });
 
 // â"€â"€â"€ Frontend-session-auth protected routes â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
 // NOTE: /me must come BEFORE /:email to avoid route matching issues
+// Lightweight session check for the web app (which no longer reads the
+// database itself). frontendSessionAuth already answers 401 "Account is
+// disabled" for archived users and 401 "User not found" for unknown ids, so a
+// 200 here means the session user exists and is active.
+router.get("/account-status", frontendSessionAuth, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ archived: false, userId: (req.user as any)?.id ?? null });
+});
 router.get("/me", frontendSessionAuth, asyncWrapper(getMe));
 router.post("/image", frontendSessionAuth, asyncWrapper(updateImage));
 router.post("/image-upload", frontendSessionAuth, uploadProfileImageMiddleware.single('file'), asyncWrapper(uploadProfileImage));
