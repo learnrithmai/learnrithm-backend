@@ -23,8 +23,10 @@
  * pays for the time actually spent:
  *     xp = round((base(10 min → 10, 25 → 30, 45 → 60) × (passed ? 1 : 0.5)
  *                 + 5 per correct exit-quiz answer) × focused ÷ plan minutes)
- * capped at DAILY_XP_CAP study XP and MAX_PAID_SESSIONS_PER_DAY paying
- * sessions per local day. A session counts as a full completion (lesson
+ * for at most MAX_PAID_SESSIONS_PER_DAY paying sessions per local day. That
+ * amount is the BASE handed to services/xp/awardXp, which adds the streak
+ * bonus, the day's first-session 2x and double XP, then applies the app-wide
+ * daily soft cap (the only XP cap). A session counts as a full completion (lesson
  * marked done, exam coverage, "Complete a Lesson") from MIN_FULL_SHARE of the
  * planned time; from MIN_COUNT_SECONDS it counts for the streak and study
  * time. The exit quiz is saved as a QuizResult either way (spaced review).
@@ -37,7 +39,8 @@ import { applyStreakAdvanceOnActivity } from "@/services/streakService";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { localDayString } from "@/utils/streakEngine";
-import { applyXp } from "@/utils/xpLeveling";
+import { awardStudySessionXp, XpAwardResult } from "@/services/xp/awardXp";
+import { XP_ECONOMY } from "@/config/xpEconomy";
 import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 import { toCandidate } from "@/services/quiz/questionOfTheDay";
 import { lessonTeaser } from "@/services/course/courseAccess";
@@ -87,7 +90,8 @@ const EXTRA_MISSED: Record<StudyMinutes, number> = { 10: 1, 25: 2, 45: 3 };
 export const MIN_FULL_SHARE = 0.5;
 /** Shortest session that counts for the streak and study time. */
 export const MIN_COUNT_SECONDS = 60;
-export const DAILY_XP_CAP = 300;
+/** Same number as the app-wide daily soft cap (config/xpEconomy.ts): one rule for every XP source. */
+export const DAILY_XP_CAP = XP_ECONOMY.softCap.fullUntil;
 export const MAX_PAID_SESSIONS_PER_DAY = 6;
 /** An open plan asked for again after this long is a fresh start, not a re-render. */
 const RESTART_AFTER_MS = 30 * 60 * 1000;
@@ -146,13 +150,19 @@ export function measureSession(input: {
   };
 }
 
-/** XP still payable today given what today's sessions already paid. */
+/**
+ * Study's own daily rule is the number of paying sessions. The XP amount is
+ * NOT clamped here any more: the app-wide daily soft cap in services/xp
+ * (full value to DAILY_XP_CAP, then 50%, then 20%) is the one XP rule.
+ * `left` = XP still paid at full value today (0 once the sessions are used up).
+ */
 export function applyDailyXpCap(earned: number, paidToday: number[]): { xp: number; capReached: boolean; left: number } {
-  const paid = paidToday.filter((x) => x > 0);
+  const paid = paidToday.filter((n) => n > 0);
   const spent = paid.reduce((a, b) => a + b, 0);
-  const room = paid.length >= MAX_PAID_SESSIONS_PER_DAY ? 0 : Math.max(0, DAILY_XP_CAP - spent);
-  const xp = Math.max(0, Math.min(earned, room));
-  return { xp, capReached: xp < earned, left: paid.length + (xp > 0 ? 1 : 0) >= MAX_PAID_SESSIONS_PER_DAY ? 0 : Math.max(0, room - xp) };
+  const sessionsUsed = paid.length >= MAX_PAID_SESSIONS_PER_DAY;
+  const xp = sessionsUsed ? 0 : Math.max(0, earned);
+  const lastSession = paid.length + (xp > 0 ? 1 : 0) >= MAX_PAID_SESSIONS_PER_DAY;
+  return { xp, capReached: xp < earned || spent + xp > DAILY_XP_CAP, left: lastSession ? 0 : Math.max(0, DAILY_XP_CAP - spent - xp) };
 }
 
 export interface Grade {
@@ -553,36 +563,16 @@ async function currentStreak(userId: string): Promise<number> {
   return Number(p?.currentStreak ?? 0);
 }
 
-/** XP once per session (XpEvent source `study_session` + sourceId is the guard). */
-async function awardXp(userId: string, sessionId: string, amount: number, meta: Record<string, unknown>): Promise<number> {
-  if (amount <= 0) return 0;
-  const prior = await prisma.xpEvent.findFirst({ where: { userId, source: "study_session", sourceId: sessionId }, select: { id: true } });
-  if (prior) return 0;
-  const progress = await prisma.userProgress.findUnique({ where: { userId }, select: { currentXp: true } });
-  if (!progress) return 0;
-  const applied = applyXp(Number(progress.currentXp), amount);
-  await prisma.$transaction([
-    prisma.userProgress.update({
-      where: { userId },
-      data: {
-        currentXp: BigInt(applied.newTotalXp),
-        currentLevel: BigInt(applied.newLevel),
-        nextLevelThreshold: BigInt(applied.nextLevelThreshold),
-        coins: { increment: BigInt(applied.coinsFromLevelUp) },
-      },
-    }),
-    prisma.xpEvent.create({
-      data: {
-        userId,
-        source: "study_session",
-        sourceId: sessionId,
-        amount: BigInt(amount),
-        balanceAfter: BigInt(applied.newTotalXp),
-        metadata: { ...meta, leveledUp: applied.leveledUp } as any,
-      },
-    }),
-  ]);
-  return amount;
+/**
+ * XP once per session, through the shared award function (ledger source
+ * `study_session` + sourceId = session id is still the guard). `amount` is the
+ * session XP after pass / time-share scaling; streak bonus, the day's first
+ * session 2x, double XP and the daily soft cap are applied there.
+ */
+async function awardXp(userId: string, sessionId: string, amount: number, meta: Record<string, unknown>, answers?: boolean[], now?: Date): Promise<XpAwardResult | null> {
+  if (amount <= 0) return null;
+  const result = await awardStudySessionXp({ userId, sessionId, baseXp: amount, answers, meta, now });
+  return result.awarded ? result : null;
 }
 
 async function saveProveResult(user: StudyUser, doc: StudySessionDoc, grade: Grade, focusedSeconds: number, now: Date): Promise<string | null> {
@@ -707,6 +697,7 @@ export async function completeStudySession(userId: string, sessionId: string, in
   };
 
   let xp = 0;
+  let award: XpAwardResult | null = null;
   let quizResultId: string | null = null;
   let streakCounted = false;
   if (claimed) {
@@ -724,14 +715,15 @@ export async function completeStudySession(userId: string, sessionId: string, in
       }
       quizResultId = await saveProveResult(user, session, grade, timing.focusedSeconds, now);
       if (quizResultId) await updateSession(sessionId, { quizResultId });
-      xp = await awardXp(userId, sessionId, cap.xp, {
+      award = await awardXp(userId, sessionId, cap.xp, {
         taskType: "study_session",
         minutes: doc.minutes,
         focusedSeconds: timing.focusedSeconds,
         passed,
         proveScore: grade.score,
         goal: doc.goal.type,
-      });
+      }, grade.perQuestion.map((g) => g.isCorrect === true), now);
+      xp = award?.xp ?? 0;
       if (xp > 0) await updateSession(sessionId, { xp });
       if (passed && timing.fullCompletion && input.learnDone && doc.learn.kind === "lesson" && doc.courseId && doc.learn.lessonTitle && user.email) {
         await syncSubtopicCompletion({ courseId: doc.courseId, userEmail: user.email, userId, subtopicTitle: doc.learn.lessonTitle, topics: doc.learn.summary ?? "" });
@@ -797,6 +789,7 @@ export async function completeStudySession(userId: string, sessionId: string, in
       elapsedSeconds: timing.elapsedSeconds,
       focusedSeconds: timing.focusedSeconds,
     },
+    ...(award ? { award } : {}),
     xpDetail: { potential: potentialXp, timeShare: Math.round(timing.timeShare * 100) / 100, dailyCapReached: cap.capReached, dailyXpLeft: cap.left },
     streakCounted,
     reviewScheduled: Boolean(quizResultId) && grade.correct < grade.total,

@@ -75,6 +75,8 @@ export interface StudySummary {
   gaveUp: boolean;
   xp: number;
   streakDays: number;
+  /** Full award breakdown (multipliers, coins, level) from services/xp/awardXp. */
+  award?: unknown;
   /** Focused minutes as measured by the server (never more than the plan). */
   minutesFocused: number;
   /** Long enough to count as the whole session (see MIN_FULL_SHARE). */
