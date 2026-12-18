@@ -11,7 +11,6 @@ import prisma from "@/config/db/prisma";
 import { z } from "zod";
 import {
   calculateQuizXPAward,
-  applyXp,
   rollLuckyXp,
   xpForLevel,
 } from "@/utils/xpLeveling";
@@ -23,6 +22,8 @@ import {
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { applyDailyTask } from "@/controllers/daily-task-controller";
+import { awardXp, XpAwardResult } from "@/services/xp/awardXp";
+import { onStreakAdvanced } from "@/services/xp/streakRewards";
 import { emitTopicCompletionEvidence } from "@/services/mastery/learningEventWiring";
 
 // ─── Validation Schemas ────────────────────────────────────────
@@ -70,6 +71,8 @@ interface CompleteTopicResult {
   progress?: unknown;
   xpEarned?: number;
   coinsGained?: number;
+  /** Full award breakdown (multipliers, coins, level before/after). */
+  award?: unknown;
   leveledUp?: boolean;
   newLevel?: number;
   nextLevelThreshold?: number;
@@ -294,7 +297,10 @@ export const completeTopic = async (
     const txn = await prisma.$transaction(async (tx) => {
       // ── Idempotency: skip grant if this completion already paid out ──
       const existingEvent = await tx.xpEvent.findFirst({
-        where: { source: "quiz", sourceId },
+        // userId is part of the lookup: the key itself has no user in it, so
+        // without it the second learner to finish the same subtopic on a day
+        // was treated as already paid.
+        where: { userId: user.id, source: "quiz", sourceId },
       });
       const skipped = !!existingEvent;
 
@@ -366,9 +372,6 @@ export const completeTopic = async (
         { luckyXp: rollLuckyXp() }
       );
 
-      // On idempotent skip, apply 0 so level/coins are unchanged.
-      const applied = applyXp(prevXp, skipped ? 0 : award.total);
-
       // ── Day-based streak via shared streakEngine (timezone-aware) ──
       // Replaces the inline today/yesterday comparison so the streak honors the
       // user's LOCAL midnight (User.timezone), consumes Streak Freezes, and
@@ -390,65 +393,77 @@ export const completeTopic = async (
       const newAccuracy =
         newTotalQ > 0 ? (newTotalCorrect / newTotalQ) * 100 : v.accuracy;
 
-      const updatedProgress = await tx.userProgress.update({
-        where: { userId: user.id },
-        data: {
-          currentXp: BigInt(applied.newTotalXp),
-          currentLevel: BigInt(applied.newLevel),
-          nextLevelThreshold: BigInt(applied.nextLevelThreshold),
-          totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
-          totalQuestionsAnswered: BigInt(newTotalQ),
-          totalCorrectAnswers: BigInt(newTotalCorrect),
-          overallAccuracy: newAccuracy,
-          currentStreak: BigInt(streakAdvance.newStreak),
-          maxStreak: BigInt(streakAdvance.newMaxStreak),
-          coins: skipped ? undefined : { increment: BigInt(applied.coinsFromLevelUp) },
-          lastActive: streakAdvance.newLastActive,
-          ...(streakAdvance.freezesConsumed > 0
-            ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
-            : {}),
-          ...(streakAdvance.broke
-            ? {
-                lastBrokenStreak: BigInt(streakAdvance.previousStreak),
-                streakBrokenAt: new Date(),
-              }
-            : {}),
-          topicProgress: {
-            ...((progress.topicProgress as Record<string, any> | null) || {}),
-            [v.topic]: {
-              completedTopics: updatedCompletedTopics,
-              currentTopic: v.topic,
-              currentSubtopic: nextSubtopic,
-              mastery: newMastery,
-              quizResults: [...currentTopicProgress.quizResults, `quiz-${Date.now()}`],
-              timeSpent:
-                Number(currentTopicProgress.timeSpent || 0) + (v.timeSpent || 0),
-            },
+      const progressData = {
+        totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
+        totalQuestionsAnswered: BigInt(newTotalQ),
+        totalCorrectAnswers: BigInt(newTotalCorrect),
+        overallAccuracy: newAccuracy,
+        currentStreak: BigInt(streakAdvance.newStreak),
+        maxStreak: BigInt(streakAdvance.newMaxStreak),
+        lastActive: streakAdvance.newLastActive,
+        ...(streakAdvance.freezesConsumed > 0
+          ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
+          : {}),
+        ...(streakAdvance.broke
+          ? {
+              lastBrokenStreak: BigInt(streakAdvance.previousStreak),
+              streakBrokenAt: new Date(),
+            }
+          : {}),
+        topicProgress: {
+          ...((progress.topicProgress as Record<string, any> | null) || {}),
+          [v.topic]: {
+            completedTopics: updatedCompletedTopics,
+            currentTopic: v.topic,
+            currentSubtopic: nextSubtopic,
+            mastery: newMastery,
+            quizResults: [...currentTopicProgress.quizResults, `quiz-${Date.now()}`],
+            timeSpent:
+              Number(currentTopicProgress.timeSpent || 0) + (v.timeSpent || 0),
           },
         },
-      });
+      };
 
-      // ── Ledger entry (only when actually granting) ──
-      if (!skipped) {
-        await tx.xpEvent.create({
-          data: {
+      // ── One award function (services/xp/awardXp): multipliers, soft cap,
+      //    coins and both ledger rows; the counters ride in the same update.
+      //    On an idempotent skip only the counters are written. ──
+      let xpAward: XpAwardResult | null = null;
+      if (skipped) {
+        await tx.userProgress.update({ where: { userId: user.id }, data: progressData });
+      } else {
+        xpAward = await awardXp(
+          {
             userId: user.id,
-            source: "quiz",
+            source: "lesson",
             sourceId,
-            amount: BigInt(award.total),
-            balanceAfter: BigInt(applied.newTotalXp),
-            metadata: { breakdown: award.breakdown } as any,
+            baseXp: award.baseTotal,
+            luckyXp: award.breakdown.lucky,
+            meta: { rubric: award.breakdown, topic: v.topic, subtopic: v.subtopic },
           },
-        });
+          {
+            tx,
+            skipIdempotencyCheck: true,
+            progress,
+            timezone,
+            streakDays: streakAdvance.newStreak,
+            extraProgressData: progressData,
+          }
+        );
       }
+      const updatedProgress = await tx.userProgress.findUnique({ where: { userId: user.id } });
+      const applied = {
+        leveledUp: xpAward?.level.leveledUp ?? false,
+        newLevel: xpAward?.level.after ?? toSafeNumber(progress.currentLevel),
+        nextLevelThreshold: xpAward?.level.nextLevelThreshold ?? toSafeNumber(progress.nextLevelThreshold),
+      };
 
-      return { updatedProgress, award, applied, skipped, streakAdvance };
+      return { updatedProgress, award, applied, skipped, streakAdvance, xpAward };
     });
 
     // Non-blocking XP / level-up push (only on grant, level-up, or big haul)
-    if (!txn.skipped && (txn.applied.leveledUp || txn.award.total >= 100)) {
+    if (!txn.skipped && (txn.applied.leveledUp || (txn.xpAward?.xp ?? 0) >= 100)) {
       sendXpNotification(user.id, {
-        xpEarned: txn.award.total,
+        xpEarned: txn.xpAward?.xp ?? 0,
         leveledUp: txn.applied.leveledUp,
         newLevel: txn.applied.newLevel,
       }).catch((e) =>
@@ -458,6 +473,7 @@ export const completeTopic = async (
 
     // Non-blocking streak-extended / milestone push
     if (!txn.skipped && txn.streakAdvance.extended) {
+      onStreakAdvanced(user.id, txn.streakAdvance);
       sendStreakExtendedNotification(user.id, {
         newStreak: txn.streakAdvance.newStreak,
         previousStreak: txn.streakAdvance.previousStreak,
@@ -502,8 +518,9 @@ export const completeTopic = async (
     return {
       success: true,
       progress: txn.updatedProgress,
-      xpEarned: txn.skipped ? 0 : txn.award.total,
-      coinsGained: txn.skipped ? 0 : txn.applied.coinsFromLevelUp,
+      xpEarned: txn.xpAward?.xp ?? 0,
+      coinsGained: txn.xpAward?.coins ?? 0,
+      award: txn.xpAward,
       leveledUp: txn.applied.leveledUp,
       newLevel: txn.applied.leveledUp ? txn.applied.newLevel : undefined,
       nextLevelThreshold: txn.applied.nextLevelThreshold,

@@ -23,7 +23,7 @@ import { applyStreakAdvanceOnActivity } from "@/services/streakService";
 import { recordEvent } from "@/services/activityService";
 import { ActivityEventType } from "@/notifications/constants";
 import { localDayString } from "@/utils/streakEngine";
-import { applyXp } from "@/utils/xpLeveling";
+import { awardXp as awardEconomyXp } from "@/services/xp/awardXp";
 import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 
 export const QOTD_COLLECTION = "question_of_the_day";
@@ -326,36 +326,16 @@ async function currentStreak(userId: string): Promise<number> {
   return Number(p?.currentStreak ?? 0);
 }
 
-/** XP once per local day (XpEvent sourceId `qotd-<date>` is the guard). */
+/** XP once per local day (XpEvent source `daily` + sourceId `qotd-<date>` is the guard), through the shared award function. */
 async function awardXp(userId: string, today: string, amount: number, correct: boolean): Promise<number> {
-  const sourceId = `qotd-${today}`;
-  const prior = await prisma.xpEvent.findFirst({ where: { userId, source: "daily", sourceId }, select: { id: true } });
-  if (prior) return 0;
-  const progress = await prisma.userProgress.findUnique({ where: { userId }, select: { currentXp: true } });
-  if (!progress) return 0;
-  const applied = applyXp(Number(progress.currentXp), amount);
-  await prisma.$transaction([
-    prisma.userProgress.update({
-      where: { userId },
-      data: {
-        currentXp: BigInt(applied.newTotalXp),
-        currentLevel: BigInt(applied.newLevel),
-        nextLevelThreshold: BigInt(applied.nextLevelThreshold),
-        coins: { increment: BigInt(applied.coinsFromLevelUp) },
-      },
-    }),
-    prisma.xpEvent.create({
-      data: {
-        userId,
-        source: "daily",
-        sourceId,
-        amount: BigInt(amount),
-        balanceAfter: BigInt(applied.newTotalXp),
-        metadata: { taskType: "question_of_the_day", correct, leveledUp: applied.leveledUp } as any,
-      },
-    }),
-  ]);
-  return amount;
+  const result = await awardEconomyXp({
+    userId,
+    source: "qotd",
+    sourceId: `qotd-${today}`,
+    baseXp: amount,
+    meta: { taskType: "question_of_the_day", correct },
+  });
+  return result.awarded ? result.xp : 0;
 }
 
 export class QotdError extends Error {

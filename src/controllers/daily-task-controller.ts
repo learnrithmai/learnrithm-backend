@@ -21,7 +21,6 @@ import prisma from "@/config/db/prisma";
 import {
   DAILY_TASK_XP,
   dailyTaskXp,
-  applyXp,
 } from "@/utils/xpLeveling";
 import {
   advanceDayStreak,
@@ -34,6 +33,9 @@ import {
 } from "@/utils/streakEngine";
 import { newUserProgressCreate } from "@/utils/userProgressDefaults";
 import { sendStreakExtendedNotification } from "@/services/expoNotificationService";
+import { awardXp, XpAwardResult } from "@/services/xp/awardXp";
+import { onStreakAdvanced } from "@/services/xp/streakRewards";
+import { NON_XP_LEDGER_SOURCES } from "@/config/xpEconomy";
 
 // ─── Date helpers ────────────────────────────────────────────────────────────
 
@@ -99,6 +101,8 @@ export interface DailyTaskResult {
   newTotalXp: number;
   coinsGained: number;
   alreadyCompleted: boolean;
+  /** Full award breakdown (absent when the task was already completed). */
+  award?: XpAwardResult;
 }
 
 /**
@@ -184,9 +188,7 @@ export async function applyDailyTask(
     });
   }
 
-  const xp = dailyTaskXp(taskType);
-  const before = Number(progress.currentXp);
-  const applied = applyXp(before, xp);
+  const baseXp = dailyTaskXp(taskType);
 
   // Merge streak update fields into the same UserProgress update (atomic).
   // Empty unless this is a daily_login that actually advanced the streak.
@@ -206,49 +208,48 @@ export async function applyDailyTask(
     }
   }
 
-  await withPrismaTxRetry(() => prisma.$transaction([
-    prisma.userDailyTask.upsert({
+  // One award function (services/xp/awardXp). Daily tasks are flat: no
+  // multipliers, no soft cap, and they never use up the first-session 2x.
+  const award = await withPrismaTxRetry(() => prisma.$transaction(async (tx) => {
+    const result = await awardXp(
+      {
+        userId,
+        source: "daily_task",
+        sourceId: `${taskType}-${dateStr}`,
+        baseXp,
+        meta: { taskType },
+      },
+      { tx, progress, timezone, extraProgressData: streakUpdate }
+    );
+    const xpAwarded = result.awarded ? result.xp : baseXp;
+    await tx.userDailyTask.upsert({
       where: { userId_date_taskType: { userId, date, taskType } },
       create: {
         userId,
         date,
         taskType,
         completed: true,
-        xpAwarded: BigInt(xp),
+        xpAwarded: BigInt(xpAwarded),
         completedAt: new Date(),
       },
       update: {
         completed: true,
-        xpAwarded: BigInt(xp),
+        xpAwarded: BigInt(xpAwarded),
         completedAt: new Date(),
       },
-    }),
-    prisma.userProgress.update({
-      where: { userId },
-      data: {
-        currentXp: BigInt(applied.newTotalXp),
-        currentLevel: BigInt(applied.newLevel),
-        nextLevelThreshold: BigInt(applied.nextLevelThreshold),
-        coins: { increment: BigInt(applied.coinsFromLevelUp) },
-        ...streakUpdate,
-      },
-    }),
-    prisma.xpEvent.create({
-      data: {
-        userId,
-        source: "daily",
-        sourceId: `${taskType}-${dateStr}`,
-        amount: BigInt(xp),
-        balanceAfter: BigInt(applied.newTotalXp),
-        metadata: {
-          taskType,
-          leveledUp: applied.leveledUp,
-          levelsGained: applied.levelsGained,
-          coinsFromLevelUp: applied.coinsFromLevelUp,
-        } as any,
-      },
-    }),
-  ]));
+    });
+    return result;
+  }));
+  const xp = award.xp;
+  const applied = {
+    leveledUp: award.level.leveledUp,
+    levelsGained: award.level.levelsGained,
+    newLevel: award.level.after,
+    nextLevelThreshold: award.level.nextLevelThreshold,
+    newTotalXp: award.level.totalXp,
+    coinsFromLevelUp: award.coins,
+  };
+  if (streakAdvance?.extended) onStreakAdvanced(userId, streakAdvance);
 
   // Non-blocking streak push (break, milestone, or simple extension).
   if (
@@ -290,6 +291,7 @@ export async function applyDailyTask(
     nextLevelThreshold: applied.nextLevelThreshold,
     newTotalXp: applied.newTotalXp,
     coinsGained: applied.coinsFromLevelUp,
+    award,
   };
 }
 
@@ -737,7 +739,7 @@ export const getLeaderboard = async (req: Request, res: Response) => {
     const take = aroundMe ? 1000 : limit;
     const agg = await prisma.xpEvent.groupBy({
       by: ["userId"],
-      where: { createdAt: { gte: since }, amount: { gt: 0 } },
+      where: { createdAt: { gte: since }, amount: { gt: 0 }, source: { notIn: NON_XP_LEDGER_SOURCES } },
       _sum: { amount: true },
       orderBy: { _sum: { amount: "desc" } },
       take,

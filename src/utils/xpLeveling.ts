@@ -129,17 +129,18 @@ const PERFECT_BONUS = 25;
 const FIRST_ATTEMPT_XP = 3;
 const SPEED_MAX = 25;
 const SPEED_TARGET_SEC_PER_Q = 20;
-const STREAK_MULT_CAP = 1.6;
+const STREAK_MULT_CAP = 1.5;
 const LUCKY_CHANCE = 0.15;
 const LUCKY_MIN = 20;
 const LUCKY_MAX = 50;
 
-/** Daily-streak multiplier: 1 + min(streak,30)·0.02, capped at 1.6.
+/** Daily-streak multiplier: +5% per streak day, capped at +50% (10 days).
+ *  Same rule as services/xp/xpMath.streakBonusMultiplier (config/xpEconomy.ts).
  *  Negative streaks are clamped to 0 so a corrupt payload can never produce a
  *  sub-unit multiplier (which would unfairly dock XP). */
 export function streakMultiplier(currentStreak = 0): number {
-  const safeStreak = Math.max(0, Math.min(currentStreak, 30));
-  return Math.min(STREAK_MULT_CAP, 1 + safeStreak * 0.02);
+  const safeStreak = Math.max(0, Math.floor(currentStreak || 0));
+  return Math.min(STREAK_MULT_CAP, 1 + safeStreak * 0.05);
 }
 
 /** Variable-ratio "Lucky XP" — ~15% of rolls grant a surprise +20–50 bonus. */

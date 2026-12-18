@@ -22,11 +22,14 @@ import { ActivityEventType } from "@/notifications/constants";
 import { emitQuizEvidence } from "@/services/mastery/learningEventWiring";
 import {
   calculateQuizXPAward,
-  applyXp,
   rollLuckyXp,
   xpForLevel,
 } from "@/utils/xpLeveling";
-import { advanceDayStreak } from "@/utils/streakEngine";
+import { advanceDayStreak, AdvanceStreakResult } from "@/utils/streakEngine";
+import { awardXp, awardXpSafe, XpAwardResult } from "@/services/xp/awardXp";
+import { correctnessFromQuestions } from "@/services/xp/xpMath";
+import { onStreakAdvanced } from "@/services/xp/streakRewards";
+import { awardLiveQuizPlacements, liveQuizCreateAward } from "@/services/xp/sourceAwards";
 import { guestParticipants, writeGuestsAllowed } from "@/services/quiz/clipGrowth";
 
 // ─── Validation Schemas ────────────────────────────────────────
@@ -232,8 +235,12 @@ export const createSession = async (req: Request, res: Response) => {
   // Non-blocking founder Telegram alert
   notifyTelegramActivity('quiz_created', user.id, created.title).catch(() => {});
 
+  // Creating a live quiz pays XP server-side (replaces the client-only +100).
+  const createAward = await liveQuizCreateAward(user.id, created.sessionCode);
+
   res.status(201).json({
     success: true,
+    award: createAward,
     sessionCode: created.sessionCode,
     joinLink,
     // No-account link: App Clip on iOS, web page elsewhere, the app if installed.
@@ -331,8 +338,15 @@ export const startSession = async (req: Request, res: Response) => {
     }
   }
 
+  // Joining someone else's live quiz pays once per session (replaces the client-only +25).
+  const joinAward =
+    session.creatorId !== user.id
+      ? await awardXpSafe({ userId: user.id, source: "live_quiz_join", sourceId: `join-${sessionCode}`, meta: { sessionCode } })
+      : null;
+
   res.json({
     success: true,
+    award: joinAward,
     questions: session.questions,
     timeLimit: session.timeLimit ?? null,
     showAnswersAfter: session.showAnswersAfter,
@@ -422,6 +436,9 @@ export const submitSession = async (req: Request, res: Response) => {
     (q: Record<string, unknown>, idx: number) => String(q.id || idx)
   );
 
+  let xpAward: XpAwardResult | null = null;
+  let sharedStreakAdvance: AdvanceStreakResult | null = null;
+
   // Create QuizResult in a transaction with participant append
   const result = await prisma.$transaction(async (tx) => {
     const quizResult = await tx.quizResult.create({
@@ -495,14 +512,13 @@ export const submitSession = async (req: Request, res: Response) => {
     const progress = await tx.userProgress.findUnique({
       where: { userId: user.id },
       select: {
-        currentXp: true, currentStreak: true, maxStreak: true,
+        currentXp: true, coins: true, currentStreak: true, maxStreak: true,
         lastActive: true, streakFreezeCount: true,
         totalQuizzesTaken: true, totalQuestionsAnswered: true,
         totalCorrectAnswers: true,
       },
     });
     if (progress) {
-      const prevXp = Number(progress.currentXp ?? 0);
       const prevStreak = Number(progress.currentStreak ?? 0);
       const award = calculateQuizXPAward(
         {
@@ -516,8 +532,6 @@ export const submitSession = async (req: Request, res: Response) => {
         },
         { luckyXp: rollLuckyXp() }
       );
-      const applied = applyXp(prevXp, award.total);
-
       const userRow = await tx.user.findUnique({
         where: { id: user.id },
         select: { timezone: true },
@@ -536,49 +550,43 @@ export const submitSession = async (req: Request, res: Response) => {
       const newAccuracy =
         newTotalQ > 0 ? (newTotalCorrect / newTotalQ) * 100 : accuracy;
 
-      await tx.userProgress.update({
-        where: { userId: user.id },
-        data: {
-          currentXp: BigInt(applied.newTotalXp),
-          currentLevel: BigInt(applied.newLevel),
-          nextLevelThreshold: BigInt(applied.nextLevelThreshold),
-          totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
-          totalQuestionsAnswered: BigInt(newTotalQ),
-          totalCorrectAnswers: BigInt(newTotalCorrect),
-          overallAccuracy: newAccuracy,
-          currentStreak: BigInt(streakAdvance.newStreak),
-          maxStreak: BigInt(streakAdvance.newMaxStreak),
-          coins: { increment: BigInt(applied.coinsFromLevelUp) },
-          lastActive: streakAdvance.newLastActive,
-          ...(streakAdvance.freezesConsumed > 0
-            ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
-            : {}),
-          ...(streakAdvance.broke
-            ? {
-                lastBrokenStreak: BigInt(streakAdvance.previousStreak),
-                streakBrokenAt: new Date(),
-              }
-            : {}),
-        },
-      });
-
-      await tx.xpEvent.create({
-        data: {
+      // One award function (services/xp/awardXp); same idempotency key as before.
+      xpAward = await awardXp(
+        {
           userId: user.id,
-          source: "quiz",
+          source: "shared_quiz",
           sourceId: `session-${sessionCode}`,
-          amount: BigInt(award.total),
-          balanceAfter: BigInt(applied.newTotalXp),
-          metadata: {
-            sessionCode,
-            score,
-            total,
-            accuracy,
-            leveledUp: applied.leveledUp,
-            coinsFromLevelUp: applied.coinsFromLevelUp,
-          } as any,
+          baseXp: award.baseTotal,
+          answers: correctnessFromQuestions(completedQuestions),
+          luckyXp: award.breakdown.lucky,
+          meta: { sessionCode, score, total, accuracy, rubric: award.breakdown },
         },
-      });
+        {
+          tx,
+          progress,
+          timezone: userRow?.timezone ?? null,
+          streakDays: streakAdvance.newStreak,
+          extraProgressData: {
+            totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
+            totalQuestionsAnswered: BigInt(newTotalQ),
+            totalCorrectAnswers: BigInt(newTotalCorrect),
+            overallAccuracy: newAccuracy,
+            currentStreak: BigInt(streakAdvance.newStreak),
+            maxStreak: BigInt(streakAdvance.newMaxStreak),
+            lastActive: streakAdvance.newLastActive,
+            ...(streakAdvance.freezesConsumed > 0
+              ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
+              : {}),
+            ...(streakAdvance.broke
+              ? {
+                  lastBrokenStreak: BigInt(streakAdvance.previousStreak),
+                  streakBrokenAt: new Date(),
+                }
+              : {}),
+          },
+        }
+      );
+      if (streakAdvance.extended) sharedStreakAdvance = streakAdvance;
     }
 
     // Append participant atomically
@@ -643,6 +651,15 @@ export const submitSession = async (req: Request, res: Response) => {
            <p>Score: ${score}/${total} (${accuracy}%)</p>`,
   }).catch((e) => console.warn("[quiz] Teacher email failed:", e));
 
+  if (sharedStreakAdvance) onStreakAdvanced(user.id, sharedStreakAdvance);
+  // Playing a live quiz pays a flat bonus on top of the quiz XP, once per session.
+  const playAward = await awardXpSafe({
+    userId: user.id,
+    source: "live_quiz_play",
+    sourceId: `play-${sessionCode}`,
+    meta: { sessionCode },
+  });
+
   res.json({
     success: true,
     result: {
@@ -652,6 +669,9 @@ export const submitSession = async (req: Request, res: Response) => {
       accuracy,
       timeSpent: timeSpent ?? null,
     },
+    // XP for this submission (multipliers, coins, level) + the live-play bonus.
+    award: xpAward,
+    liveAward: playAward,
   });
 
   // Notify the quiz OWNER that a participant finished (who + score).
@@ -826,7 +846,9 @@ export const closeSession = async (req: Request, res: Response) => {
       // Guests have no account to push, but they count towards everyone's "rank of n".
       const guests = await guestParticipants(sessionCode, Number(session.numberOfQuestions));
       const members = Array.isArray(session.participants) ? (session.participants as unknown[]) : [];
-      return m.notifyLiveQuizResults({ ...session, participants: [...members, ...guests] });
+      const everyone = [...members, ...guests];
+      void awardLiveQuizPlacements(sessionCode, everyone as Array<Record<string, unknown>>);
+      return m.notifyLiveQuizResults({ ...session, participants: everyone });
     })
     .catch(() => { /* push never blocks closing the session */ });
 

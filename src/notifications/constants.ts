@@ -48,7 +48,14 @@ export enum NotificationType {
   QUIZ_RESULT = 'quiz_result',
   QUIZ_UNFINISHED = 'quiz',
   QUESTION_OF_THE_DAY = 'qotd',
-  STUDY_SESSION = 'study_session'
+  STUDY_SESSION = 'study_session',
+
+  // XP economy pushes (services/xp/xpPushes.ts) — values double as the app's
+  // tap-routing `data.type`; `data.route` carries the screen.
+  LEAGUE = 'league',
+  XP_SHOP = 'shop',
+  XP_PROGRESS = 'xp',
+  XP_STREAK = 'streak'
 }
 
 /** Internal reason a notification exists (analytics + debugging). Spec Phase 51. */
@@ -96,7 +103,24 @@ export enum NotificationReason {
   LIVE_QUIZ_RESULT = 'LIVE_QUIZ_RESULT',
   QUESTION_OF_THE_DAY = 'QUESTION_OF_THE_DAY',
   CHALLENGE_TAKEN = 'CHALLENGE_TAKEN',
-  EXAM_COUNTDOWN = 'EXAM_COUNTDOWN'
+  EXAM_COUNTDOWN = 'EXAM_COUNTDOWN',
+  // XP economy (services/xp/xpPushes.ts)
+  LEAGUE_NEW_WEEK = 'LEAGUE_NEW_WEEK',
+  LEAGUE_PASSED = 'LEAGUE_PASSED',
+  LEAGUE_OUT_OF_PROMOTION = 'LEAGUE_OUT_OF_PROMOTION',
+  LEAGUE_RELEGATION_ZONE = 'LEAGUE_RELEGATION_ZONE',
+  LEAGUE_3H_LEFT = 'LEAGUE_3H_LEFT',
+  LEAGUE_1H_LEFT = 'LEAGUE_1H_LEFT',
+  LEAGUE_PROMOTED = 'LEAGUE_PROMOTED',
+  LEAGUE_RELEGATED = 'LEAGUE_RELEGATED',
+  LEAGUE_STAYED = 'LEAGUE_STAYED',
+  XP_DOUBLE_UNUSED = 'XP_DOUBLE_UNUSED',
+  XP_NEAR_LEVEL = 'XP_NEAR_LEVEL',
+  COINS_FREEZE_AFFORDABLE = 'COINS_FREEZE_AFFORDABLE',
+  COINS_PRO_PASS_AFFORDABLE = 'COINS_PRO_PASS_AFFORDABLE',
+  PRO_PASS_ENDING = 'PRO_PASS_ENDING',
+  PRO_PASS_ENDED = 'PRO_PASS_ENDED',
+  STREAK_MILESTONE_COINS = 'STREAK_MILESTONE_COINS'
 }
 
 /** Full notification lifecycle. Spec Phase 23/24. */

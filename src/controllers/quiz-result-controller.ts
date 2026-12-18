@@ -27,7 +27,6 @@ import { emitQuizEvidence } from "@/services/mastery/learningEventWiring";
 import { notifyQuizGenerated } from "@/services/oneSignalService";
 import {
   calculateQuizXPAward,
-  applyXp,
   rollLuckyXp,
   xpForLevel,
 } from "@/utils/xpLeveling";
@@ -37,6 +36,9 @@ import {
   sendStreakExtendedNotification,
 } from "@/services/expoNotificationService";
 import { applyDailyTask } from "@/controllers/daily-task-controller";
+import { awardXp } from "@/services/xp/awardXp";
+import { correctnessFromQuestions } from "@/services/xp/xpMath";
+import { onStreakAdvanced } from "@/services/xp/streakRewards";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
@@ -350,7 +352,6 @@ export async function persistSoloQuizResult(
       update: {},
     });
 
-    const prevXp = toSafeNumber(progress.currentXp);
     const prevStreak = toSafeNumber(progress.currentStreak);
 
     const award = calculateQuizXPAward(
@@ -365,8 +366,6 @@ export async function persistSoloQuizResult(
       },
       { luckyXp: rollLuckyXp() }
     );
-
-    const applied = applyXp(prevXp, award.total);
 
     // ── Day-based streak via the shared streakEngine (timezone-aware) ──
     // Replaces the inline today/yesterday comparison so the streak honors the
@@ -388,49 +387,52 @@ export async function persistSoloQuizResult(
     const newTotalCorrect = prevTotalCorrect + body.score;
     const newAccuracy = newTotalQ > 0 ? (newTotalCorrect / newTotalQ) * 100 : accuracy;
 
-    await tx.userProgress.update({
-      where: { userId: user.id },
-      data: {
-        currentXp: BigInt(applied.newTotalXp),
-        currentLevel: BigInt(applied.newLevel),
-        nextLevelThreshold: BigInt(applied.nextLevelThreshold),
-        totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
-        totalQuestionsAnswered: BigInt(newTotalQ),
-        totalCorrectAnswers: BigInt(newTotalCorrect),
-        overallAccuracy: newAccuracy,
-        currentStreak: BigInt(streakAdvance.newStreak),
-        maxStreak: BigInt(streakAdvance.newMaxStreak),
-        coins: { increment: BigInt(applied.coinsFromLevelUp) },
-        lastActive: streakAdvance.newLastActive,
-        ...(streakAdvance.freezesConsumed > 0
-          ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
-          : {}),
-        ...(streakAdvance.broke
-          ? {
-              lastBrokenStreak: BigInt(streakAdvance.previousStreak),
-              streakBrokenAt: new Date(),
-            }
-          : {}),
-      },
-    });
-
-    await tx.xpEvent.create({
-      data: {
+    // ── One award function: streak bonus, first-session 2x, double XP, combo,
+    //    daily soft cap, coins and both ledger rows (services/xp/awardXp). The
+    //    counters + streak ride in the same UserProgress update. ──
+    const xpAward = await awardXp(
+      {
         userId: user.id,
         source: "quiz",
         sourceId: result.id,
-        amount: BigInt(award.total),
-        balanceAfter: BigInt(applied.newTotalXp),
-        metadata: { breakdown: award.breakdown } as any,
+        baseXp: award.baseTotal,
+        answers: correctnessFromQuestions(body.questions),
+        luckyXp: award.breakdown.lucky,
+        meta: { rubric: award.breakdown },
       },
-    });
+      {
+        tx,
+        skipIdempotencyCheck: true,
+        progress,
+        timezone,
+        streakDays: streakAdvance.newStreak,
+        extraProgressData: {
+          totalQuizzesTaken: BigInt(prevTotalQuizzes + 1),
+          totalQuestionsAnswered: BigInt(newTotalQ),
+          totalCorrectAnswers: BigInt(newTotalCorrect),
+          overallAccuracy: newAccuracy,
+          currentStreak: BigInt(streakAdvance.newStreak),
+          maxStreak: BigInt(streakAdvance.newMaxStreak),
+          lastActive: streakAdvance.newLastActive,
+          ...(streakAdvance.freezesConsumed > 0
+            ? { streakFreezeCount: { decrement: streakAdvance.freezesConsumed } }
+            : {}),
+          ...(streakAdvance.broke
+            ? {
+                lastBrokenStreak: BigInt(streakAdvance.previousStreak),
+                streakBrokenAt: new Date(),
+              }
+            : {}),
+        },
+      }
+    );
 
-    const badgesEarned = applied.leveledUp ? [`Level ${applied.newLevel}`] : [];
+    const badgesEarned = xpAward.level.leveledUp ? [`Level ${xpAward.level.after}`] : [];
     await tx.quizReward.create({
       data: {
         quizResultId: result.id,
-        xpEarned: BigInt(award.total),
-        coinsEarned: BigInt(applied.coinsFromLevelUp),
+        xpEarned: BigInt(xpAward.xp),
+        coinsEarned: BigInt(xpAward.coins),
         badgesEarned,
         awardedAt: new Date(),
       },
@@ -439,14 +441,18 @@ export async function persistSoloQuizResult(
     return {
       quizResult: result,
       reward: {
-        xpEarned: award.total,
-        coinsGained: applied.coinsFromLevelUp,
-        leveledUp: applied.leveledUp,
-        newLevel: applied.newLevel,
-        nextLevelThreshold: applied.nextLevelThreshold,
-        breakdown: award.breakdown,
-        balance: applied.newTotalXp,
+        xpEarned: xpAward.xp,
+        coinsGained: xpAward.coins,
+        leveledUp: xpAward.level.leveledUp,
+        newLevel: xpAward.level.after,
+        nextLevelThreshold: xpAward.level.nextLevelThreshold,
+        // Legacy rubric lines (correct / accuracy tier / speed …), with the
+        // streak multiplier that was actually applied.
+        breakdown: { ...award.breakdown, streakMultiplier: xpAward.breakdown.streakMultiplier },
+        balance: xpAward.level.totalXp,
         skipped: false as const,
+        // Full award for the client to animate (multipliers, coins, level).
+        award: xpAward,
       },
       streakAdvance,
     };
@@ -490,6 +496,7 @@ export async function persistSoloQuizResult(
 
   // Fire-and-forget: streak-extended / milestone push
   if (!txn.reward.skipped && txn.streakAdvance?.extended) {
+    onStreakAdvanced(user.id, txn.streakAdvance);
     sendStreakExtendedNotification(user.id, {
       newStreak: txn.streakAdvance.newStreak,
       previousStreak: txn.streakAdvance.previousStreak,

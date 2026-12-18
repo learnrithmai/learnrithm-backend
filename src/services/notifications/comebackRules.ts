@@ -41,6 +41,19 @@ import { COMEBACK_TEMPLATES } from '@/notifications/templates/comeback';
 import { pickVariant } from '@/notifications/templates/select';
 import { localDayString, localDayStartUtc } from '@/utils/streakEngine';
 import { levelFromXp } from '@/utils/xpLeveling';
+import { NON_XP_LEDGER_SOURCES } from '@/config/xpEconomy';
+import { leagueWeekKey, unlockAtLevel } from '@/services/xp/xpMath';
+import { XP_COLLECTIONS, xpFindOne } from '@/services/xp/xpStore';
+
+/** In a weekly league cohort this week? Then the league pushes (real names, real gaps) own "passed you". */
+async function inLeagueThisWeek(userId: string, now: Date): Promise<boolean> {
+  try {
+    const m = await xpFindOne<{ cohortId?: string | null }>(XP_COLLECTIONS.leagueMembers, { _id: `${leagueWeekKey(now)}:${userId}` });
+    return Boolean(m?.cohortId);
+  } catch {
+    return false;
+  }
+}
 
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
@@ -171,7 +184,7 @@ export async function weeklyRecapRule(ctx: NotificationContext): Promise<Notific
   const since = new Date(ctx.now.getTime() - 7 * MS_PER_DAY);
   const rows = await prisma.xpEvent.groupBy({
     by: ['source'],
-    where: { userId: ctx.userId, createdAt: { gte: since }, amount: { gt: 0 } },
+    where: { userId: ctx.userId, createdAt: { gte: since }, amount: { gt: 0 }, source: { notIn: NON_XP_LEDGER_SOURCES } },
     _sum: { amount: true },
     _count: { _all: true }
   });
@@ -191,6 +204,10 @@ export async function weeklyRecapRule(ctx: NotificationContext): Promise<Notific
       new Date(ctx.now.getTime() - (COMEBACK_CONFIG.freshWeekRepeatDays - 1) * MS_PER_DAY)
     );
     if (recent > 0) return undefined;
+    // The league's Monday "New week" push says the same thing with last week's
+    // real result: one of the two per week, not both.
+    const leagueNewWeek = await countSent(ctx.userId, [NotificationReason.LEAGUE_NEW_WEEK], new Date(ctx.now.getTime() - 6 * MS_PER_DAY));
+    if (leagueNewWeek > 0) return undefined;
     return build(NotificationReason.COMEBACK_FRESH_WEEK, ctx, {}, { deepLink: 'learnrithm://dashboard' });
   }
 
@@ -210,11 +227,13 @@ export async function leaderboardRule(ctx: NotificationContext): Promise<Notific
   }
 
   const mine = await prisma.xpEvent.aggregate({
-    where: { userId: ctx.userId, createdAt: { gte: weekStart }, amount: { gt: 0 } },
+    where: { userId: ctx.userId, createdAt: { gte: weekStart }, amount: { gt: 0 }, source: { notIn: NON_XP_LEDGER_SOURCES } },
     _sum: { amount: true }
   });
   const myXp = Number(mine._sum?.amount ?? 0);
   if (myXp <= 0) return undefined; // not on this week's board
+  // Replaced by LEAGUE_PASSED / LEAGUE_OUT_OF_PROMOTION for league members.
+  if (await inLeagueThisWeek(ctx.userId, ctx.now)) return undefined;
 
   // Only look at passes since the last check-point (≤24h, never before the week).
   const lastNotice = await prisma.notificationLog.findFirst({
@@ -228,7 +247,7 @@ export async function leaderboardRule(ctx: NotificationContext): Promise<Notific
 
   const ahead = await prisma.xpEvent.groupBy({
     by: ['userId'],
-    where: { userId: { not: ctx.userId }, createdAt: { gte: weekStart }, amount: { gt: 0 } },
+    where: { userId: { not: ctx.userId }, createdAt: { gte: weekStart }, amount: { gt: 0 }, source: { notIn: NON_XP_LEDGER_SOURCES } },
     _sum: { amount: true },
     having: { amount: { _sum: { gt: BigInt(myXp) } } },
     orderBy: { _sum: { amount: 'asc' } },
@@ -241,7 +260,8 @@ export async function leaderboardRule(ctx: NotificationContext): Promise<Notific
     where: {
       userId: { in: ahead.map((a) => a.userId) },
       createdAt: { gte: weekStart, lt: cutoff },
-      amount: { gt: 0 }
+      amount: { gt: 0 },
+      source: { notIn: NON_XP_LEDGER_SOURCES }
     },
     _sum: { amount: true }
   });
@@ -297,6 +317,8 @@ export async function levelCloseRule(ctx: NotificationContext): Promise<Notifica
   const info = levelFromXp(Number(progress.currentXp ?? 0));
   if (info.nextLevelXp <= 0 || info.xpToNextLevel <= 0) return undefined;
   if (info.xpToNextLevel > Math.ceil(info.nextLevelXp * COMEBACK_CONFIG.levelClosePct)) return undefined;
+  // A level with an unlock is announced by XP_NEAR_LEVEL ("Level n unlocks …") instead.
+  if (unlockAtLevel(info.level + 1)) return undefined;
   return build(
     NotificationReason.COMEBACK_LEVEL_CLOSE,
     ctx,

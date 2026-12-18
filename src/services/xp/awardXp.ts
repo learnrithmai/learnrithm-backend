@@ -217,7 +217,10 @@ export async function awardXp(input: AwardXpInput, opts: AwardXpOptions = {}): P
       where: { userId, OR: [{ source: rule.ledgerSource, sourceId }, { source: COIN_EARN_SOURCE, sourceId: coinSourceId }] },
       select: { id: true },
     });
-    if (prior) return emptyResult(input, totalXpBefore, coinsBefore, true);
+    if (prior) {
+      if (opts.extraProgressData) await db.userProgress.update({ where: { userId }, data: opts.extraProgressData });
+      return emptyResult(input, totalXpBefore, coinsBefore, true);
+    }
   }
 
   const baseXp = input.baseXp ?? rule.baseXp;

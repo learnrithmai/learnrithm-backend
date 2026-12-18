@@ -77,8 +77,9 @@ export function correctnessFromQuestions(questions: unknown): boolean[] | null {
     if (q && typeof q.isCorrect === "boolean") {
       out.push(q.isCorrect);
       known++;
-    } else if (q && q.correctAnswer !== undefined && q.correctAnswer !== null && q.userAnswer !== undefined) {
-      out.push(q.userAnswer !== null && norm(q.userAnswer) !== "" && norm(q.userAnswer) === norm(q.correctAnswer));
+    } else if (q && q.correctAnswer !== undefined && q.correctAnswer !== null && (q.userAnswer !== undefined || q.selectedAnswer !== undefined)) {
+      const given = q.userAnswer ?? q.selectedAnswer;
+      out.push(given !== null && norm(given) !== "" && norm(given) === norm(q.correctAnswer));
       known++;
     } else {
       out.push(false);
