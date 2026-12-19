@@ -154,6 +154,8 @@ export function unlockAtLevel(level: number): LevelUnlock | null {
 export interface ComputeAwardInput {
   baseXp: number;
   flat?: boolean;
+  /** With `flat`: no multipliers, but the daily soft cap still applies. */
+  softCapped?: boolean;
   difficulty?: string | null;
   /** 0–100. */
   accuracy?: number | null;
@@ -236,7 +238,8 @@ export function computeAward(i: ComputeAwardInput): ComputedAward {
   const totalMultiplier = Math.min(XP_ECONOMY.maxTotalMultiplier, streakMult * firstMult * doubleMult);
 
   const beforeCap = Math.round(pre * totalMultiplier);
-  const capped = flat ? beforeCap : applySoftCap(beforeCap, safeInt(i.rawEarnedToday));
+  const capOn = !flat || i.softCapped === true;
+  const capped = capOn ? applySoftCap(beforeCap, safeInt(i.rawEarnedToday)) : beforeCap;
   const lucky = safeInt(i.luckyXp);
   const xp = capped + lucky;
 
@@ -248,7 +251,7 @@ export function computeAward(i: ComputeAwardInput): ComputedAward {
 
   return {
     xp,
-    rawForCap: flat ? 0 : beforeCap,
+    rawForCap: capOn ? beforeCap : 0,
     breakdown: {
       base,
       difficultyMultiplier: diff,

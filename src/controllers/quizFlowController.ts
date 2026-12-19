@@ -25,18 +25,47 @@ import { applyDailyTask } from "@/controllers/daily-task-controller";
 import { runAwardTransaction, awardXp, XpAwardResult } from "@/services/xp/awardXp";
 import { onStreakAdvanced } from "@/services/xp/streakRewards";
 import { emitTopicCompletionEvidence } from "@/services/mastery/learningEventWiring";
+import { XP_ECONOMY } from "@/config/xpEconomy";
+import { courseLessonRefs, normalizeTitle } from "@/services/course/progressSync";
 
 // ─── Validation Schemas ────────────────────────────────────────
 
-const CompleteTopicSchema = z.object({
-  topic: z.string().min(1, "Topic is required"),
-  subtopic: z.string().min(1, "Subtopic is required"),
-  quizScore: z.number().int().min(0).max(100),
-  totalQuestions: z.number().int().min(1),
-  accuracy: z.number().min(0).max(100),
-  timeSpent: z.number().int().min(0).optional(),
-  difficulty: z.enum(["easy", "medium", "hard"]).optional(),
-});
+const CompleteTopicSchema = z
+  .object({
+    topic: z.string().min(1, "Topic is required").max(300),
+    subtopic: z.string().min(1, "Subtopic is required").max(300),
+    /** The course this lesson belongs to. XP is paid only for a lesson of one of the learner's own courses. */
+    courseId: z.string().regex(/^[a-f0-9]{24}$/i, "courseId must be a course id").optional(),
+    quizScore: z.number().int().min(0).max(XP_ECONOMY.maxQuizQuestions),
+    totalQuestions: z.number().int().min(1).max(XP_ECONOMY.maxQuizQuestions),
+    /** Ignored: accuracy is computed from quizScore / totalQuestions. Kept for old clients. */
+    accuracy: z.number().min(0).max(100).optional(),
+    timeSpent: z.number().int().min(0).optional(),
+    difficulty: z.enum(["easy", "medium", "hard"]).optional(),
+  })
+  .refine((v) => v.quizScore <= v.totalQuestions, { message: "quizScore cannot exceed totalQuestions", path: ["quizScore"] });
+
+/**
+ * The lesson this completion is for, when it is a real lesson of one of the
+ * user's own courses; null otherwise (topic / subtopic are free text, so every
+ * new string used to pay again).
+ */
+export async function verifiedCourseLesson(
+  user: { id: string; email: string },
+  courseId: string | undefined,
+  subtopic: string
+): Promise<{ courseId: string; lessonKey: string } | null> {
+  if (!courseId) return null;
+  const course = await prisma.course
+    .findUnique({ where: { id: courseId }, select: { id: true, userEmail: true, userId: true, content: true, selectedSubtopics: true } })
+    .catch(() => null);
+  if (!course) return null;
+  const owner = course.userEmail === user.email || (course.userId != null && String(course.userId) === user.id);
+  if (!owner) return null;
+  const key = normalizeTitle(subtopic);
+  const lesson = courseLessonRefs(course.content, course.selectedSubtopics).find((r) => r.keys.includes(key));
+  return lesson ? { courseId: course.id, lessonKey: normalizeTitle(lesson.title) } : null;
+}
 
 // ─── Types ─────────────────────────────────────────────────────
 
@@ -77,6 +106,7 @@ interface CompleteTopicResult {
   newLevel?: number;
   nextLevelThreshold?: number;
   nextStep?: string;
+  awardWithheld?: { reason: "UNVERIFIED_LESSON" };
 }
 
 // ─── Helpers ───────────────────────────────────────────────────
@@ -277,16 +307,23 @@ export const completeTopic = async (
   topicData: z.infer<typeof CompleteTopicSchema>
 ): Promise<CompleteTopicResult> => {
   try {
-    // Validate input
-    const v = CompleteTopicSchema.parse(topicData);
+    // Validate input. Accuracy is the server's: quizScore / totalQuestions
+    // (a client accuracy of 100 with a score of 0 paid the 90% tier + perfect).
+    const parsed = CompleteTopicSchema.parse(topicData);
+    const v = { ...parsed, accuracy: Math.round((parsed.quizScore / parsed.totalQuestions) * 10000) / 100 };
+    const lesson = await verifiedCourseLesson(user, v.courseId, v.subtopic);
 
     // Determine next subtopic
     const nextSubtopic = getNextSubtopic(v.topic, [v.subtopic]);
 
     // Per-day-per-topic-subtopic idempotency key. A retried completion (same
     // payload, same calendar day) resolves to the same key and skips the grant.
+    // A verified lesson pays once, ever (per user: the lookup below has the
+    // user in it). An unverified completion saves progress and pays nothing.
     const dayKey = startOfDay().toISOString().slice(0, 10);
-    const sourceId = `topic-complete:${v.topic}:${v.subtopic}:${dayKey}`;
+    const sourceId = lesson
+      ? `topic-complete:${lesson.courseId}:${lesson.lessonKey}`
+      : `topic-complete:${v.topic}:${v.subtopic}:${dayKey}`;
 
     const userRow = await prisma.user.findUnique({
       where: { id: user.id },
@@ -302,7 +339,7 @@ export const completeTopic = async (
         // was treated as already paid.
         where: { userId: user.id, source: "quiz", sourceId },
       });
-      const skipped = !!existingEvent;
+      const skipped = !!existingEvent || !lesson;
 
       // ── Load / create UserProgress ──
       const progress = await tx.userProgress.upsert({
@@ -526,6 +563,8 @@ export const completeTopic = async (
       newLevel: txn.applied.leveledUp ? txn.applied.newLevel : undefined,
       nextLevelThreshold: txn.applied.nextLevelThreshold,
       nextStep: nextSubtopic,
+      // Why no XP was paid: the lesson is not one of the user's own courses.
+      ...(lesson ? {} : { awardWithheld: { reason: "UNVERIFIED_LESSON" as const } }),
     };
   } catch (error) {
     console.error("[completeTopic] Error:", error);

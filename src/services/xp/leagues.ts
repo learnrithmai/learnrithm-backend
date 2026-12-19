@@ -14,6 +14,7 @@
  * one cohort, on demand when a member's first XP of the new week arrives
  * before the tick has got to it.
  */
+import { excludedUserIds, isExcludedUser } from "@/services/xp/leaderboardExclusion";
 import { randomUUID } from "crypto";
 import prisma from "@/config/db/prisma";
 import logger from "@/utils/chalkLogger";
@@ -95,8 +96,14 @@ const memberId = (weekKey: string, userId: string) => `${weekKey}:${userId}`;
 // ─── finalizing ──────────────────────────────────────────────────────────────
 
 /** Close one cohort: final rank + outcome per member, tier moves, result stored. Idempotent. */
+/** A cohort's members, without excluded (test) accounts. */
+export async function visibleMembers(members: LeagueMemberDoc[]): Promise<LeagueMemberDoc[]> {
+  const hidden = await excludedUserIds(members.map((m) => m.userId));
+  return hidden.size ? members.filter((m) => !hidden.has(m.userId)) : members;
+}
+
 export async function finalizeCohort(cohortId: string, now: Date = new Date()): Promise<number> {
-  const members = await xpFind<LeagueMemberDoc>(XP_COLLECTIONS.leagueMembers, { cohortId }, { limit: 200 });
+  const members = await visibleMembers(await xpFind<LeagueMemberDoc>(XP_COLLECTIONS.leagueMembers, { cohortId }, { limit: 200 }));
   if (members.length === 0) return 0;
   const ranked = rankMembers(members);
   const size = ranked.length;
@@ -205,6 +212,8 @@ async function settlePreviousWeek(userId: string, lu: LeagueUserDoc | null, week
 
 /** The user's member row for the current week, creating it (and a cohort seat) if needed. */
 export async function ensureLeagueMembership(userId: string, now: Date = new Date()): Promise<LeagueMemberDoc | null> {
+  // Test accounts stay out of leagues (no seat, no week XP, no pushes).
+  if (await isExcludedUser(userId)) return null;
   const weekKey = leagueWeekKey(now);
   const nowMs = now.getTime();
   const _id = memberId(weekKey, userId);
@@ -273,7 +282,7 @@ export function toStandings(members: Array<Pick<LeagueMemberDoc, "userId" | "fir
 }
 
 export async function cohortStandings(cohortId: string, tier: number): Promise<Standing[]> {
-  return toStandings(await xpFind<LeagueMemberDoc>(XP_COLLECTIONS.leagueMembers, { cohortId }, { limit: 200 }), tier);
+  return toStandings(await visibleMembers(await xpFind<LeagueMemberDoc>(XP_COLLECTIONS.leagueMembers, { cohortId }, { limit: 200 })), tier);
 }
 
 export interface MyPosition {

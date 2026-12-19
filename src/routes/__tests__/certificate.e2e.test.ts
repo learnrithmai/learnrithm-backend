@@ -220,7 +220,7 @@ describe('a certificate has to be earned', () => {
     const course = await seedCourse(u);
     await finishLessons(u, course.id);
     const save = await request(app).post('/api/v2/quiz/save-result').set(...auth(u)).send({
-      topic: 'Biology Basics', score: 10, totalQuestions: 10, courseId: course.id, quizType: 'course_assessment',
+      topic: 'Biology Basics', score: 1, totalQuestions: 1, courseId: course.id, quizType: 'course_assessment',
       questions: [{ question: 'x', options: ['a', 'b'], correctAnswer: 'a', selectedAnswer: 'a' }],
     });
     expect([200, 201]).toContain(save.status);
@@ -585,13 +585,17 @@ describe('issuing', () => {
     expect((await prisma.certificate.findFirst({ where: { courseId: course.id } }))?.userName).toBe('Katherine Johnson');
   });
 
-  it('a course with no lesson list still needs the assessment', async () => {
+  it('a course with no lessons cannot be completed or certified', async () => {
     const u = await seedUser();
     const course = await seedCourse(u, { lessons: [] });
     const e = await api.eligibility(u, course.id);
-    expect(e.body.eligibility).toMatchObject({ lessonsDone: true, lessonsTotal: 0, eligible: false });
+    expect(e.body.eligibility).toMatchObject({ lessonsDone: false, lessonsTotal: 0, eligible: false });
+    expect(e.body.eligibility.missing).toContain('lessons');
     expect((await api.claim(u, course.id)).status).toBe(409);
-    expect((await passAssessment(u, course.id, 8)).body.certificate.id).toBeTruthy();
+    expect((await api.start(u, course.id)).status).toBe(409);
+    const complete = await api.completeCourse(u, course.id);
+    expect(complete.status).toBe(409);
+    expect(complete.body.code).toBe('LESSONS_INCOMPLETE');
   });
 
   it('fix-completion-status no longer hands out certificates', async () => {

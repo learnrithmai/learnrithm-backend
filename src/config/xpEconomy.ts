@@ -44,6 +44,8 @@ export interface XpSourceRule {
   flat: boolean;
   /** Can this award use up the day's first-session 2×? */
   firstSession: boolean;
+  /** A flat award that still goes through (and counts towards) the daily soft cap. */
+  softCapped?: boolean;
 }
 
 export const XP_SOURCES: Record<XpSource, XpSourceRule> = {
@@ -60,7 +62,7 @@ export const XP_SOURCES: Record<XpSource, XpSourceRule> = {
   live_quiz_play: { ledgerSource: "live_quiz", baseXp: 20, flat: true, firstSession: false },
   live_quiz_top3: { ledgerSource: "live_quiz", baseXp: 0, flat: true, firstSession: false },
   live_quiz_create: { ledgerSource: "live_quiz", baseXp: 100, flat: true, firstSession: false },
-  live_quiz_join: { ledgerSource: "live_quiz", baseXp: 25, flat: true, firstSession: false },
+  live_quiz_join: { ledgerSource: "live_quiz", baseXp: 25, flat: true, firstSession: false, softCapped: true },
   streak_milestone: { ledgerSource: "streak", baseXp: 0, flat: true, firstSession: false },
 };
 
@@ -111,6 +113,20 @@ export const XP_ECONOMY = {
   liveQuizMinPlayers: 3,
   /** Creating a live quiz pays once per session, at most this many times per local day. */
   liveQuizCreatePerDay: 3,
+  /** Joining someone else's live quiz pays at most this many times per local day (and goes through the soft cap). */
+  liveQuizJoinPerDay: 5,
+
+  /** Most questions one quiz (solo save, quiz-flow lesson) can be paid for. */
+  maxQuizQuestions: 100,
+  /** The same solo quiz (same questions and answers) saved again within this window is a double submit: 409. */
+  quizSaveDuplicateMs: 60_000,
+  /** ...and after that, within this window, it is saved but pays no XP. */
+  quizSaveRepayAfterMs: 24 * 3_600_000,
+
+  /** Course completion pays at most this many times per local day. */
+  courseCompletePerDay: 3,
+  /** A course must be at least this old per lesson before its completion pays (no instant self-made courses). */
+  courseCompleteMinSecondsPerLesson: 60,
 
   /** Streak milestones pay coins (no XP). */
   streakMilestoneCoins: {

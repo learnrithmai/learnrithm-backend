@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { courseCompleteAward } from "@/services/xp/sourceAwards";
+import { courseCompleteAward, courseCompleteWithheld } from "@/services/xp/sourceAwards";
 import prisma from "@/config/db/prisma";
 import { z } from "zod";
 import { sendEmail } from "@/utils/emailUtils";
@@ -636,13 +636,18 @@ export const completeCourse = async (req: Request, res: Response) => {
     await prisma.course.update({ where: { id }, data: { completed: true, progress: 100 } });
   }
   await ensureCourseCompletionEvents(id, user, course);
-  // XP for finishing the course — once per course, however often this is called.
-  const award = await courseCompleteAward(user.id, id);
+  // XP for finishing the course — once per course, however often this is
+  // called, and only once the course is old enough for its lessons to have
+  // been read (see courseCompleteWithheld).
+  const withheld = await courseCompleteWithheld(user.id, course, eligibility.lessonsTotal);
+  const award = withheld ? null : await courseCompleteAward(user.id, id);
 
   const certificate = await findCertificate(id, user.id);
   res.json({
     success: true,
     award: award?.awarded ? award : null,
+    // Why no XP was paid this time (null when paid or already paid before).
+    awardWithheld: withheld,
     message: "Course completed successfully",
     certificateId: certificate?.certificateUUID ?? null,
     verifyUrl: certificate ? `/certificates/verify?id=${encodeURIComponent(certificate.certificateUUID)}` : null,

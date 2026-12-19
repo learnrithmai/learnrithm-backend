@@ -36,7 +36,8 @@ import {
   sendStreakExtendedNotification,
 } from "@/services/expoNotificationService";
 import { applyDailyTask } from "@/controllers/daily-task-controller";
-import { runAwardTransaction, awardXp } from "@/services/xp/awardXp";
+import { runAwardTransaction, awardXp, XpAwardResult } from "@/services/xp/awardXp";
+import { claimQuizSave, QuizInputError, reconcileSoloQuiz } from "@/services/xp/quizSaveGuard";
 import { correctnessFromQuestions } from "@/services/xp/xpMath";
 import { onStreakAdvanced } from "@/services/xp/streakRewards";
 
@@ -169,17 +170,6 @@ function identifyFailedQuestions(
   return { failedQuestionIds, failedConcepts };
 }
 
-// In-memory deduplication for double-save prevention
-const recentSaves = new Map<string, number>();
-const DEDUP_WINDOW_MS = 10_000;
-
-setInterval(() => {
-  const cutoff = Date.now() - DEDUP_WINDOW_MS * 6;
-  for (const [key, ts] of recentSaves) {
-    if (ts < cutoff) recentSaves.delete(key);
-  }
-}, 60_000);
-
 // ─── Handlers ──────────────────────────────────────────────────
 
 export { SaveQuizResultSchema };
@@ -207,6 +197,10 @@ export interface SoloQuizSaveOutcome {
     breakdown: unknown;
     balance: number;
     skipped: boolean;
+    /** Why nothing was paid, when skipped. */
+    reason?: "repeat_content";
+    /** The full award (multipliers, soft cap, coins, level); null when nothing was paid. */
+    award?: XpAwardResult | null;
   };
 }
 
@@ -229,23 +223,23 @@ export async function persistSoloQuizResult(
   options: { activityMetadata?: Record<string, unknown> } = {}
 ): Promise<SoloQuizSaveOutcome> {
   const body = { ...input };
-  // Server-side clamp: score must be in [0, totalQuestions]. A client sending
-  // score > totalQuestions must NOT yield accuracy > 100%, over-counted correct
-  // answers, a false perfect-score bonus, or inflated lifetime accuracy.
-  body.score = Math.min(Math.max(0, body.score), body.totalQuestions);
+  // Server-authoritative score: the total is the number of questions sent
+  // (capped), the score is counted from them. Throws QuizInputError (400).
+  const reconciled = reconcileSoloQuiz({ score: body.score, totalQuestions: body.totalQuestions, questions: body.questions });
+  body.score = reconciled.score;
+  body.totalQuestions = reconciled.totalQuestions;
 
   const accuracy =
     body.totalQuestions > 0
       ? Math.round((body.score / body.totalQuestions) * 10000) / 100
       : 0;
 
-  // Dedup check
-  const dedupKey = `save_${user.id}_${body.topic}_${body.score}_${body.totalQuestions}`;
-  const now = Date.now();
-  const lastSave = recentSaves.get(dedupKey);
-  if (typeof lastSave === "number" && now - lastSave < DEDUP_WINDOW_MS) {
-    throw new DuplicateQuizSaveError();
-  }
+  // Durable duplicate guard (all instances): the same questions + answers
+  // again within a minute is a double submit (409); within the repay window
+  // it is saved but pays nothing.
+  const claim = await claimQuizSave(user.id, body.topic, body.questions);
+  if (claim.verdict === "duplicate") throw new DuplicateQuizSaveError();
+  const payXp = claim.verdict === "pay";
 
   const { failedQuestionIds, failedConcepts } = identifyFailedQuestions(
     body.questions as Record<string, unknown>[]
@@ -264,7 +258,9 @@ export async function persistSoloQuizResult(
   // rows across several collections; under load it can exceed Mongo's default
   // 5s interactive-transaction window and 500 the whole quiz save. 30s keeps
   // the atomicity guarantee without the spurious failures.
-  const txn = await runAwardTransaction(async (tx, effects) => {
+  let txn;
+  try {
+  txn = await runAwardTransaction(async (tx, effects) => {
     const result = await tx.quizResult.create({
       data: {
         userId: user.id,
@@ -323,6 +319,28 @@ export async function persistSoloQuizResult(
           breakdown: {},
           balance: toSafeNumber(existingEvent.balanceAfter),
           skipped: true as const,
+          award: null,
+        },
+        streakAdvance: null,
+      };
+    }
+
+    // The same quiz content was already paid inside the repay window: keep
+    // the result, pay nothing, leave the lifetime counters alone.
+    if (!payXp) {
+      return {
+        quizResult: result,
+        reward: {
+          xpEarned: 0,
+          coinsGained: 0,
+          leveledUp: false,
+          newLevel: 0,
+          nextLevelThreshold: 0,
+          breakdown: {},
+          balance: 0,
+          skipped: true as const,
+          reason: "repeat_content" as const,
+          award: null,
         },
         streakAdvance: null,
       };
@@ -458,8 +476,10 @@ export async function persistSoloQuizResult(
       streakAdvance,
     };
   }, { timeout: 30_000, maxWait: 15_000 });
-
-  recentSaves.set(dedupKey, now);
+  } catch (err) {
+    await claim.release();
+    throw err;
+  }
 
   // Fire-and-forget: send quiz completion notification
   notifyQuizGenerated(user.id, txn.quizResult.id, body.topic).catch((error) => {
@@ -589,6 +609,10 @@ export const saveQuizResult = async (
       res.status(409).json({ error: error.message });
       return;
     }
+    if (error instanceof QuizInputError) {
+      res.status(400).json({ success: false, error: error.message, code: "VALIDATION_ERROR" });
+      return;
+    }
     throw error;
   }
 
@@ -608,6 +632,9 @@ export const saveQuizResult = async (
     nextLevelThreshold: outcome.reward.nextLevelThreshold,
     breakdown: outcome.reward.breakdown,
     balance: outcome.reward.balance,
+    // The full award (multipliers, first-session 2×, streak, soft cap, coins,
+    // level), as quiz-flow / study / live return it. Legacy fields above stay.
+    reward: { award: outcome.reward.award ?? null, skipped: outcome.reward.skipped, reason: outcome.reward.reason ?? null },
   });
 };
 

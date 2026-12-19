@@ -156,9 +156,10 @@ export async function getCertificateEligibility(
     const distinct = new Set(completedKeys.map((k) => k.trim().toLowerCase())).size;
     lessonsCompleted = lessonsTotal ? Math.min(distinct, lessonsTotal) : distinct;
   }
-  // A course with no lesson list cannot prove lesson completion; the
-  // assessment alone decides there.
-  const lessonsDone = lessonsTotal === 0 ? true : lessonsCompleted >= lessonsTotal;
+  // A course with no lessons cannot be finished: lesson completion is what a
+  // completion (and its XP) or a certificate stands for. Before this a
+  // lesson-less course posted by a client counted as done at once (+150 XP).
+  const lessonsDone = lessonsTotal > 0 && lessonsCompleted >= lessonsTotal;
 
   const bestScore = attempts.length ? Math.max(...attempts.map((a) => a.accuracy)) : null;
   const assessmentPassed = bestScore !== null && bestScore >= ASSESSMENT_PASS_MARK;

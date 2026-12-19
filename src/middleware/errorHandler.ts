@@ -4,6 +4,20 @@ import { errorNotification } from "@/config/logging/notifier";
 import log from "@/utils/chalkLogger";
 import { Response, Request, NextFunction } from "express";
 import { AxiosErrorDetails, CustomError } from "@/types/errors";
+import { ZodError } from "zod";
+
+/** A request body that failed its zod schema: 400 with the fields at fault. */
+export function zodErrorBody(err: ZodError) {
+  return {
+    success: false,
+    error: "Invalid request",
+    code: "VALIDATION_ERROR",
+    details: err.issues.slice(0, 20).map((i) => ({ path: i.path.join("."), message: i.message })),
+  };
+}
+
+export const isZodError = (err: unknown): err is ZodError =>
+  err instanceof ZodError || (err as { name?: string } | null)?.name === "ZodError";
 
 /**
  * Error handling middleware for Express.
@@ -31,6 +45,13 @@ export const errorHandler = (
   if (res.headersSent) {
     console.error('[ERROR_HANDLER] Headers already sent, delegating to default handler');
     return next(err);
+  }
+
+  // Schema.parse(req.body) throws a ZodError: that is the client's mistake.
+  if (isZodError(err)) {
+    res.locals.errorMessage = "validation error";
+    res.status(400).json(zodErrorBody(err));
+    return;
   }
 
   // Use the status property of the error, or default to 500

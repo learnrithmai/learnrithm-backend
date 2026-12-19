@@ -16,6 +16,7 @@
  * coin grants stay consistent with `xpLeveling.ts`.
  */
 
+import { excludedUserIds } from "@/services/xp/leaderboardExclusion";
 import { Request, Response } from "express";
 import prisma from "@/config/db/prisma";
 import {
@@ -586,6 +587,9 @@ interface LeaderboardEntry {
  * BigInts are converted to Number before serialization (res.json can't encode
  * BigInt). XP totals fit comfortably in Number precision for this product.
  */
+/** Extra rows fetched so excluded (test) accounts can be dropped without shortening the board. */
+const LEADERBOARD_EXCLUSION_SLACK = 50;
+
 export const getLeaderboard = async (req: Request, res: Response) => {
   const user = req.user as { id: string };
   const scope = (req.query.scope as string) === "weekly" ? "weekly" : "all-time";
@@ -599,13 +603,16 @@ export const getLeaderboard = async (req: Request, res: Response) => {
     const since = startOfWeekUtc();
     // Fetch a deep bench so we can locate the user's rank for aroundMe.
     const take = aroundMe ? 1000 : limit;
-    const agg = await prisma.xpEvent.groupBy({
+    // Over-fetch so test accounts taken out below don't shorten the list.
+    const rawAgg = await prisma.xpEvent.groupBy({
       by: ["userId"],
       where: { createdAt: { gte: since }, amount: { gt: 0 }, source: { notIn: NON_XP_LEDGER_SOURCES } },
       _sum: { amount: true },
       orderBy: { _sum: { amount: "desc" } },
-      take,
+      take: take + LEADERBOARD_EXCLUSION_SLACK,
     });
+    const hiddenWeekly = await excludedUserIds(rawAgg.map((a) => a.userId));
+    const agg = rawAgg.filter((a) => !hiddenWeekly.has(a.userId)).slice(0, take);
 
     const userIds = agg.map((a) => a.userId);
     const [users, progressRows] = await Promise.all([
@@ -651,11 +658,13 @@ export const getLeaderboard = async (req: Request, res: Response) => {
 
   // all-time
   const take = aroundMe ? 1000 : Math.min(100, limit);
-  const rows = await prisma.userProgress.findMany({
+  const rawRows = await prisma.userProgress.findMany({
     orderBy: { currentXp: "desc" },
-    take,
+    take: take + LEADERBOARD_EXCLUSION_SLACK,
     select: { userId: true, currentXp: true, currentLevel: true },
   });
+  const hidden = await excludedUserIds(rawRows.map((r) => r.userId));
+  const rows = rawRows.filter((r) => !hidden.has(r.userId)).slice(0, take);
 
   const userIds = rows.map((r) => r.userId);
   const users = await prisma.user.findMany({

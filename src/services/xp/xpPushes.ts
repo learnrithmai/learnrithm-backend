@@ -41,6 +41,7 @@ import {
   positionOf,
   Standing,
   toStandings,
+  visibleMembers,
 } from "@/services/xp/leagues";
 import {
   leagueWeekEnd,
@@ -427,7 +428,8 @@ async function leagueTimedPushes(now: Date, cache: Cache, stats: XpTickStats): P
   let after = "";
   for (;;) {
     const page = await xpFind<LeagueMemberDoc>(XP_COLLECTIONS.leagueMembers, { weekKey, _id: { $gt: after } }, { sort: { _id: 1 }, limit: 1000 });
-    for (const m of page) {
+    const shown = await visibleMembers(page);
+    for (const m of shown) {
       if (!m.cohortId) continue;
       const list = byCohort.get(m.cohortId) ?? [];
       list.push(m);

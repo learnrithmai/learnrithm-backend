@@ -308,7 +308,7 @@ async function payAward(
 
   const baseXp = input.baseXp ?? rule.baseXp;
   const date = localDayString(now, timezone);
-  const daily = rule.flat ? null : await getDailyState(userId, timezone, now);
+  const daily = rule.flat && !rule.softCapped ? null : await getDailyState(userId, timezone, now);
   const doubleUntil = rule.flat ? null : await activeDoubleXpUntil(userId, now);
   const firstSession =
     !rule.flat && rule.firstSession && baseXp > 0 && !daily?.firstSessionAtMs
@@ -318,6 +318,7 @@ async function payAward(
   const computed = computeAward({
     baseXp,
     flat: rule.flat,
+    softCapped: rule.softCapped,
     difficulty: input.difficulty,
     accuracy: input.accuracy,
     answers: input.answers,
@@ -453,6 +454,9 @@ export interface AwardEffects {
   onAbort: Array<() => Promise<void>>;
 }
 
+/** Interactive-transaction window for award transactions (Prisma's default is 5s). */
+export const AWARD_TX_DEFAULTS = { timeout: 30_000, maxWait: 15_000 } as const;
+
 const isWriteConflict = (err: unknown) => (err as { code?: string })?.code === "P2034";
 
 /**
@@ -468,11 +472,18 @@ export async function runAwardTransaction<T>(
   txOptions: { timeout?: number; maxWait?: number } = {},
   maxAttempts = 4
 ): Promise<T> {
+  // Prisma's default interactive-transaction timeout is 5s. An award
+  // transaction makes ~10 sequential round trips (result row, progress
+  // upsert/read, daily state, first-session claim, ledger rows, progress
+  // update), which in production regularly takes 5–7s: with the default every
+  // live-quiz submit expired and answered 500. Every caller gets the long
+  // window unless it asks otherwise.
+  const options = { ...AWARD_TX_DEFAULTS, ...txOptions };
   for (let attempt = 1; ; attempt++) {
     const effects: AwardEffects = { afterCommit: [], onAbort: [] };
     let value: T;
     try {
-      value = await prisma.$transaction((tx: Db) => fn(tx, effects), txOptions);
+      value = await prisma.$transaction((tx: Db) => fn(tx, effects), options);
     } catch (err) {
       for (const undo of effects.onAbort) await undo().catch(() => undefined);
       if (isWriteConflict(err) && attempt < maxAttempts) {

@@ -68,12 +68,13 @@ beforeAll(async () => {
   process.env.DATABASE_URL = mongod.getUri('learnrithm-xp-e2e');
   process.env.REVENUECAT_WEBHOOK_AUTH_HEADER = RC_SECRET;
 
-  const [prismaMod, routerMod, envMod, rcMod, paystackMod] = await Promise.all([
+  const [prismaMod, routerMod, envMod, rcMod, paystackMod, errMod] = await Promise.all([
     load('../../config/db/prisma'),
     load('../../routes/api/v2'),
     load('../../validations/envSchema'),
     load('../../routes/webhooks/revenuecat'),
     load('../../controllers/paystack-webhook-controller'),
+    load('../../middleware/errorHandler'),
   ]);
   prisma = prismaMod.default;
   ENV = envMod.ENV;
@@ -91,6 +92,8 @@ beforeAll(async () => {
     comeback: await load('../../services/notifications/comebackRules'),
     consts: await load('../../notifications/constants'),
     streak: await load('../../utils/streakEngine'),
+    guard: await load('../../services/xp/quizSaveGuard'),
+    excl: await load('../../services/xp/leaderboardExclusion'),
   };
   app = express();
   app.set('trust proxy', true);
@@ -98,6 +101,7 @@ beforeAll(async () => {
   app.use('/api/v2', routerMod.default);
   app.use('/api/webhooks/revenuecat', rcMod.default);
   app.post('/api/webhooks/paystack', paystackMod.paystackWebhookHandler);
+  app.use(errMod.errorHandler);
 
   // `prisma db push` never runs here: create the unique indexes the code relies on.
   const uniq = (collection: string, key: Record<string, number>, name: string) =>
@@ -125,8 +129,8 @@ afterAll(async () => {
 const unique = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 interface TestUser { id: string; email: string; token: string; name: string }
 
-async function seedUser(opts: { name?: string; tz?: string; user?: Record<string, unknown> } = {}): Promise<TestUser> {
-  const email = `e2etest-xp-${unique()}@test.com`;
+async function seedUser(opts: { name?: string; tz?: string; user?: Record<string, unknown>; email?: string } = {}): Promise<TestUser> {
+  const email = opts.email ?? `e2etest-xp-${unique()}@test.com`;
   const name = opts.name ?? 'Xp Tester';
   const user = await prisma.user.create({
     data: {
@@ -819,5 +823,326 @@ describe('4. Pro pass', () => {
     expect(week.status).toBe(409);
     expect(week.body.code).toBe('WEEKLY_LIMIT');
     expect(await coins(free)).toBe(1500);
+  });
+});
+
+
+// ─── 7. live quiz submit (B1) and joins (B6b) ───────────────────────────────
+
+const liveQ = (i: number) => ({ question: `Live Q${i}?`, options: ['a', 'b', 'c', 'd'], correctAnswer: 'a', difficulty: 'medium', topic: 'Live', explanation: 'x' });
+const createLive = (host: TestUser, n = 3, questions: unknown[] = Array.from({ length: n }, (_, i) => liveQ(i))) =>
+  request(app).post('/api/v2/quiz/sessions').set(...auth(host)).send({ title: 'Live', topic: 'Live', subtopics: [], difficulty: 'medium', numberOfQuestions: n, questions, timeLimit: null });
+const answers = (marks: boolean[]) => marks.map((ok, i) => ({ id: i, question: `Live Q${i}?`, options: ['a', 'b', 'c', 'd'], correctAnswer: 'a', userAnswer: ok ? 'a' : 'b' }));
+const joinLive = (u: TestUser, code: string) => request(app).post(`/api/v2/quiz/session/${code}/start`).set(...auth(u)).send({});
+const submitLive = (u: TestUser, code: string, body: unknown) => request(app).post(`/api/v2/quiz/session/${code}/submit`).set(...auth(u)).send(body as object);
+const sessionRow = (code: string) => prisma.sharedQuizSession.findUnique({ where: { sessionCode: code } });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Swap prisma.$transaction for a test; returns the undo (vi.spyOn's restore breaks the extended client). */
+function patchTransaction(make: (real: (...a: any[]) => Promise<any>) => (...a: any[]) => Promise<any>) {
+  const orig = prisma.$transaction;
+  const real = orig.bind(prisma);
+  Object.defineProperty(prisma, '$transaction', { value: make(real), configurable: true, writable: true });
+  return {
+    mockRestore() {
+      Object.defineProperty(prisma, '$transaction', { value: orig, configurable: true, writable: true });
+    },
+  };
+}
+/** Make every interactive transaction slow (the production latency), keeping the caller's options. */
+const slowTransactions = (ms: number) =>
+  patchTransaction((real) => (arg: any, opts: any) =>
+    typeof arg === 'function' ? real(async (tx: any) => { await sleep(ms); return arg(tx); }, opts) : real(arg, opts));
+
+describe('7. live quiz submit and joins', () => {
+  it('the cause of B1: an award transaction slower than 5s fails with Prisma defaults, and runAwardTransaction now allows it', async () => {
+    await expect(prisma.$transaction(async () => { await sleep(5_600); return 1; })).rejects.toThrow();
+    const ok = await M.award.runAwardTransaction(async () => { await sleep(5_600); return 7; });
+    expect(ok).toBe(7);
+    expect(M.award.AWARD_TX_DEFAULTS.timeout).toBeGreaterThanOrEqual(30_000);
+  }, 30_000);
+
+  it('submit with a production-slow transaction answers 200, pays the quiz + play bonus and saves the participant', async () => {
+    const host = await seedUser();
+    const player = await seedUser();
+    const code = (await createLive(host)).body.sessionCode;
+    expect((await joinLive(player, code)).status).toBe(200);
+    const spy = slowTransactions(5_600);
+    try {
+      const s = await submitLive(player, code, { completedQuestions: answers([true, true, false]), timeSpent: 30 });
+      expect(s.status).toBe(200);
+      expect(s.body.awardFailed).toBe(false);
+      expect(s.body.result).toMatchObject({ score: 2, total: 3 });
+      expect(s.body.award.xp).toBeGreaterThan(0);
+      expect(s.body.liveAward.xp).toBe(20);
+    } finally {
+      spy.mockRestore();
+    }
+    const row = await sessionRow(code);
+    expect(row.participants).toHaveLength(1);
+    expect(row.participants[0]).toMatchObject({ userId: player.id, score: 2, timeSpent: 30 });
+    expect(await events(player, { source: 'quiz', sourceId: `session-${code}` })).toHaveLength(1);
+  }, 60_000);
+
+  it('a failing award never fails the submit: the attempt and participant are saved, nothing is paid twice', async () => {
+    const host = await seedUser();
+    const player = await seedUser({ name: '' as any });
+    const code = (await createLive(host)).body.sessionCode;
+    const spy = patchTransaction(() => async () => { throw new Error('Transaction already closed: timeout'); });
+    let s: any;
+    try {
+      s = await submitLive(player, code, { completedQuestions: answers([true, true, true]) });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(s.status).toBe(200);
+    expect(s.body.awardFailed).toBe(true);
+    expect(s.body.award).toBeNull();
+    const row = await sessionRow(code);
+    expect(row.participants).toHaveLength(1);
+    // No name on the account and no timeSpent: still a valid participant entry.
+    expect(row.participants[0]).toMatchObject({ userId: player.id, name: player.email, timeSpent: 0, score: 3 });
+    expect(await prisma.quizResult.count({ where: { userId: player.id } })).toBe(1);
+    // The single-attempt guard holds.
+    expect((await submitLive(player, code, { completedQuestions: answers([true, true, true]) })).status).toBe(409);
+  });
+
+  it('answers are graded against the session: a forged 200-answer body scores at most the session size', async () => {
+    const host = await seedUser();
+    const player = await seedUser();
+    const code = (await createLive(host, 3)).body.sessionCode;
+    const forged = Array.from({ length: 200 }, (_, i) => ({ id: i, question: 'x', correctAnswer: 'zzz', userAnswer: 'zzz' }));
+    const s = await submitLive(player, code, { completedQuestions: forged });
+    expect(s.status).toBe(200);
+    // The client's own "correct answer" is ignored; only 3 questions exist.
+    expect(s.body.result).toMatchObject({ score: 0, total: 3 });
+  });
+
+  it('three players at once: every participant is kept, and closing pays the top 3', async () => {
+    const host = await seedUser();
+    const players = [await seedUser(), await seedUser(), await seedUser()];
+    const code = (await createLive(host)).body.sessionCode;
+    const res = await Promise.all(players.map((p, i) => submitLive(p, code, { completedQuestions: answers([true, i < 2, i < 1]), timeSpent: 10 + i })));
+    expect(res.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect((await sessionRow(code)).participants).toHaveLength(3);
+    const close = await request(app).post(`/api/v2/quiz/session/${code}/close`).set(...auth(host)).send({});
+    expect(close.status).toBe(200);
+    await settle();
+    const top = await Promise.all(players.map((p) => events(p, { source: 'live_quiz', sourceId: `top3-${code}` })));
+    expect(top.map((t) => Number(t[0]?.amount ?? 0))).toEqual([60, 40, 25]);
+  });
+
+  it('joins pay at most liveQuizJoinPerDay a day and go through the soft cap', async () => {
+    const player = await seedUser();
+    const host = await seedUser();
+    const per = M.award ? (await load('../../config/xpEconomy')).XP_ECONOMY.liveQuizJoinPerDay : 5;
+    const paid: number[] = [];
+    for (let i = 0; i <= per; i++) {
+      const code = (await createLive(host)).body.sessionCode;
+      const j = await joinLive(player, code);
+      expect(j.status).toBe(200);
+      paid.push(j.body.award?.xp ?? 0);
+    }
+    expect(paid.slice(0, per).every((x) => x === 25)).toBe(true);
+    expect(paid[per]).toBe(0);
+    // Soft-capped flat award: counted into the day's raw total.
+    const daily = await M.award.getDailyState(player.id, 'UTC');
+    expect(daily.rawXp).toBe(25 * per);
+  });
+});
+
+// ─── 8. solo save-result checks (B2, B5, B6a, c) ────────────────────────────
+
+describe('8. solo quiz save checks', () => {
+  const save = (u: TestUser, body: unknown) => request(app).post('/api/v2/quiz/save-result').set(...auth(u)).send(body as object);
+
+  it('B2: score and total come from the questions; a claimed total that does not match is 400', async () => {
+    const u = await seedUser();
+    const inflated = await save(u, { topic: 'Bad8', score: 100, totalQuestions: 100, timeSpent: 1, questions: quizQuestions([true]) });
+    expect(inflated.status).toBe(400);
+    expect(inflated.body.code).toBe('VALIDATION_ERROR');
+    const tooMany = await save(u, { topic: 'Big', score: 101, totalQuestions: 101, questions: quizQuestions(Array(101).fill(true)) });
+    expect(tooMany.status).toBe(400);
+    // Score claimed 2, answers say 0.
+    const lied = await save(u, { topic: `Lie ${unique()}`, score: 2, totalQuestions: 2, questions: quizQuestions([false, false]) });
+    expect(lied.status).toBe(200);
+    expect(lied.body.quizResult).toMatchObject({ score: 0, total: 2, accuracy: 0 });
+    expect(await events(u, { source: 'quiz' })).toHaveLength(1);
+  });
+
+  it('B5: invalid bodies are 400, not 500', async () => {
+    const u = await seedUser();
+    const q = quizQuestions([true]);
+    for (const body of [
+      { topic: 'x', score: -1, totalQuestions: 1, questions: q },
+      { topic: 'x', score: 1, questions: q },
+      { topic: 'x', score: 1, totalQuestions: 1 },
+      { topic: 'x', score: '1', totalQuestions: 1, questions: q },
+      { topic: 'x', score: 0, totalQuestions: 0, questions: q },
+    ]) {
+      const r = await save(u, body);
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('VALIDATION_ERROR');
+    }
+    // Session create: difficulty / topic per question default to the session's; a missing correct answer is 400.
+    const host = await seedUser();
+    const ok = await createLive(host, 2, [{ question: 'A?', options: ['a', 'b'], correctAnswer: 'a' }, { question: 'B?', options: ['a', 'b'], correctAnswer: 'b', id: 'client-id' }]);
+    expect(ok.status).toBe(201);
+    const stored = (await sessionRow(ok.body.sessionCode)).questions;
+    expect(stored[0]).toMatchObject({ id: 0, difficulty: 'medium', topic: 'Live', explanation: '' });
+    expect(stored[1].id).toBe(1);
+    const bad = await createLive(host, 1, [{ question: 'A?', options: ['a', 'b'] }]);
+    expect(bad.status).toBe(400);
+    expect((await submitLive(host, ok.body.sessionCode, {})).status).toBe(400);
+    expect(await events(u)).toHaveLength(0);
+  });
+
+  it('B6a: an identical save is a double submit within a minute, pays 0 within the window, and pays again after it', async () => {
+    const u = await seedUser();
+    const body = { topic: `Same ${unique()}`, score: 2, totalQuestions: 2, timeSpent: 30, questions: quizQuestions([true, true]) };
+    const first = await save(u, body);
+    expect(first.status).toBe(200);
+    expect(first.body.xpEarned).toBeGreaterThan(0);
+    expect((await save(u, body)).status).toBe(409);
+
+    // Another instance would see the same claim: it lives in Mongo. Move it back 2 minutes.
+    const claimId = `${u.id}:${M.guard.quizContentHash(body.topic, body.questions)}`;
+    const back = (ms: number) => M.store.xpUpdate('xp_quiz_save_claims', { _id: claimId }, { $inc: { lastAtMs: -ms, paidAtMs: -ms } });
+    await back(120_000);
+    const again = await save(u, body);
+    expect(again.status).toBe(200);
+    expect(again.body.xpEarned).toBe(0);
+    expect(again.body.reward).toMatchObject({ skipped: true, reason: 'repeat_content', award: null });
+
+    // Different answers are a different quiz: pays.
+    const other = await save(u, { ...body, score: 1, questions: quizQuestions([true, false]) });
+    expect(other.body.xpEarned).toBeGreaterThan(0);
+
+    await back(25 * MS_H);
+    const later = await save(u, body);
+    expect(later.status).toBe(200);
+    expect(later.body.xpEarned).toBeGreaterThan(0);
+  });
+
+  it('(c) save-result returns the full award breakdown in reward.award, legacy fields kept', async () => {
+    const u = await seedUser();
+    const r = await saveQuiz(u);
+    expect(r.status).toBe(200);
+    expect(r.body.xpEarned).toBe(r.body.reward.award.xp);
+    expect(r.body.reward.award.breakdown).toMatchObject({ firstSessionMultiplier: 2 });
+    expect(r.body.reward.award.breakdown).toHaveProperty('softCapReduction');
+    expect(r.body).toHaveProperty('breakdown');
+    expect(r.body).toHaveProperty('coinsGained');
+  });
+});
+
+// ─── 9. quiz-flow and course completion (B3, B4) ────────────────────────────
+
+async function seedOwnCourse(u: TestUser, lessons: string[], createdAt = new Date()) {
+  return prisma.course.create({
+    data: {
+      title: 'Chem', mainTopic: 'Chemistry', subtopic: 'Intro', content: JSON.stringify([{ title: 'Chemistry', subtopics: lessons.map((title) => ({ title })) }]),
+      contentType: 'text', difficulty: 'beginner', completed: false, isFinalTopic: false, progress: 0, selectedSubtopics: lessons.join(','),
+      userEmail: u.email, userId: u.id, createdAt, updatedAt: createdAt,
+    } as any,
+  });
+}
+
+describe('9. quiz-flow lessons and course completion', () => {
+  const complete = (u: TestUser, body: Record<string, unknown>) => request(app).post('/api/v2/quiz-flow/complete').set(...auth(u)).send(body);
+
+  it('B3: accuracy is computed, totals are capped, and only a lesson of the user\'s own course pays (once)', async () => {
+    const u = await seedUser();
+    const other = await seedUser();
+    const course = await seedOwnCourse(u, ['Atoms', 'Bonds']);
+    const foreign = await seedOwnCourse(other, ['Atoms']);
+
+    expect((await complete(u, { topic: 'Chemistry', subtopic: 'Atoms', courseId: course.id, quizScore: 100, totalQuestions: 1000, accuracy: 10 })).status).toBe(400);
+    expect((await complete(u, { topic: 'Chemistry', subtopic: 'Atoms', courseId: course.id, quizScore: 11, totalQuestions: 10 })).status).toBe(400);
+
+    // Free text (no course) and someone else's course: progress saved, nothing paid.
+    const free = await complete(u, { topic: `Anything ${unique()}`, subtopic: 'x', quizScore: 10, totalQuestions: 10, accuracy: 100 });
+    expect(free.status).toBe(200);
+    expect(free.body.xpEarned).toBe(0);
+    expect(free.body.awardWithheld).toEqual({ reason: 'UNVERIFIED_LESSON' });
+    expect(free.body.progress.totalQuizzesTaken).toBe(1);
+    expect((await complete(u, { topic: 'Chemistry', subtopic: 'Atoms', courseId: foreign.id, quizScore: 10, totalQuestions: 10 })).body.xpEarned).toBe(0);
+    expect((await complete(u, { topic: 'Chemistry', subtopic: 'Not a lesson', courseId: course.id, quizScore: 10, totalQuestions: 10 })).body.xpEarned).toBe(0);
+
+    // Forged accuracy=100 with a score of 0: paid as 0%.
+    const zero = await complete(u, { topic: 'Chemistry', subtopic: 'Atoms', courseId: course.id, quizScore: 0, totalQuestions: 10, accuracy: 100 });
+    expect(zero.status).toBe(200);
+    const row = (await events(u, { source: 'quiz' }))[0];
+    expect(row.metadata.rubric).toMatchObject({ correct: 0, accuracyTier: 0, perfect: 0 });
+    expect(row.sourceId).toBe(`topic-complete:${course.id}:atoms`);
+    // The same lesson again (any spelling) pays nothing; the other lesson pays.
+    expect((await complete(u, { topic: 'Chem', subtopic: ' ATOMS ', courseId: course.id, quizScore: 10, totalQuestions: 10 })).body.xpEarned).toBe(0);
+    expect((await complete(u, { topic: 'Chemistry', subtopic: 'Bonds', courseId: course.id, quizScore: 10, totalQuestions: 10 })).body.xpEarned).toBeGreaterThan(0);
+    expect(await events(u, { source: 'quiz' })).toHaveLength(2);
+  });
+
+  it('B4: no lessons → 409; all lessons done too soon → completed, XP withheld; old enough → +150 once', async () => {
+    const u = await seedUser();
+    const empty = await request(app).post('/api/v2/course').set(...auth(u)).send({ title: 'QA Empty', content: 'just text, no lessons', mainTopic: 'QA Empty', subtopic: 'x' });
+    expect([200, 201]).toContain(empty.status);
+    const emptyId = empty.body.course?.id ?? empty.body.id ?? empty.body.data?.id;
+    expect(emptyId).toBeTruthy();
+    const e1 = await request(app).post(`/api/v2/course/${emptyId}/complete`).set(...auth(u)).send({});
+    expect(e1.status).toBe(409);
+    expect(e1.body.code).toBe('LESSONS_INCOMPLETE');
+
+    const lessons = ['L1', 'L2', 'L3'];
+    const fresh = await seedOwnCourse(u, lessons);
+    for (const l of lessons) {
+      expect((await request(app).post(`/api/v2/course/${fresh.id}/subtopic/complete`).set(...auth(u)).send({ subtopic: l })).status).toBe(200);
+    }
+    const tooSoon = await request(app).post(`/api/v2/course/${fresh.id}/complete`).set(...auth(u)).send({});
+    expect(tooSoon.status).toBe(200);
+    expect(tooSoon.body.award).toBeNull();
+    expect(tooSoon.body.awardWithheld.reason).toBe('TOO_SOON');
+
+    await prisma.course.update({ where: { id: fresh.id }, data: { createdAt: new Date(Date.now() - 10 * 60_000) } });
+    const paid = await request(app).post(`/api/v2/course/${fresh.id}/complete`).set(...auth(u)).send({});
+    expect(paid.body.award.xp).toBe(150);
+    const again = await request(app).post(`/api/v2/course/${fresh.id}/complete`).set(...auth(u)).send({});
+    expect(again.body.award).toBeNull();
+    expect(await events(u, { source: 'course_complete' })).toHaveLength(1);
+  });
+});
+
+// ─── 10. shop code accuracy (d) and test accounts off the rankings (f) ──────
+
+describe('10. shop codes and excluded test accounts', () => {
+  it('(d) a full weekly limit with too few coins answers INSUFFICIENT_COINS', async () => {
+    const u = await seedUser();
+    await seedProgress(u, { coins: 0 });
+    // Slots held (e.g. by purchases in flight): the week's limit document is full.
+    const weekKey = M.math.leagueWeekKey(new Date());
+    await M.store.xpUpdate('xp_shop_limits', { _id: `${u.id}:streak_freeze:${weekKey}` }, { $set: { count: 2, userId: u.id, itemId: 'streak_freeze' } }, true);
+    const r = await buy(u, 'streak_freeze', `k-${unique()}`);
+    expect(r.status).toBe(400);
+    expect(r.body.code ?? r.body.error?.code).toBe('INSUFFICIENT_COINS');
+  });
+
+  it('(f) qa.e2e / qa.xp accounts are left out of the leaderboards and leagues; staff are not', async () => {
+    const qa = await seedUser({ email: `qa.xp.${unique()}@learnrithm.com` });
+    const staff = await seedUser({ email: `qa.team.${unique()}@learnrithm.com` });
+    const viewer = await seedUser();
+    for (const u of [qa, staff]) expect((await saveQuiz(u)).status).toBe(200);
+    await settle();
+    for (const scope of ['weekly', 'all-time']) {
+      const lb = await request(app).get(`/api/v2/leaderboard?scope=${scope}&limit=100`).set(...auth(viewer));
+      expect(lb.status).toBe(200);
+      const ids = lb.body.data.entries.map((e: any) => e.userId);
+      expect(ids).not.toContain(qa.id);
+      expect(ids).toContain(staff.id);
+    }
+    expect(await M.leagues.ensureLeagueMembership(qa.id)).toBeNull();
+    const member = await M.store.xpFindOne('xp_league_members', { userId: qa.id });
+    expect(member).toBeNull();
+    const league = await request(app).get('/api/v2/league').set(...auth(qa));
+    expect(league.status).toBe(200);
+    expect(league.body.data?.joined ?? league.body.joined).toBe(false);
+    expect(await M.store.xpFindOne('xp_league_members', { userId: staff.id })).toBeTruthy();
   });
 });

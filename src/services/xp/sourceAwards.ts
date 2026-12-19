@@ -22,6 +22,24 @@ export async function liveQuizCreateAward(userId: string, sessionCode: string, n
   return awardXpSafe({ userId, source: "live_quiz_create", sourceId: `create-${sessionCode}`, meta: { sessionCode } }, { now });
 }
 
+/**
+ * Joining someone else's live quiz: once per session, at most
+ * `liveQuizJoinPerDay` per local day, and through the daily soft cap (a host
+ * plus alt accounts could otherwise farm +25 per join without limit).
+ */
+export async function liveQuizJoinAward(userId: string, sessionCode: string, now: Date = new Date()): Promise<XpAwardResult | null> {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } });
+    const paidToday = await prisma.xpEvent.count({
+      where: { userId, source: "live_quiz", sourceId: { startsWith: "join-" }, createdAt: { gte: dayStartInstant(now, user?.timezone ?? null) } },
+    });
+    if (paidToday >= XP_ECONOMY.liveQuizJoinPerDay) return null;
+  } catch {
+    return null;
+  }
+  return awardXpSafe({ userId, source: "live_quiz_join", sourceId: `join-${sessionCode}`, meta: { sessionCode } }, { now });
+}
+
 /** The real instant the user's local day started (UTC ± their offset). */
 export function dayStartInstant(now: Date, timezone: string | null): Date {
   const key = localDayStartUtc(now, timezone); // local date as UTC midnight
@@ -68,6 +86,38 @@ export async function awardLiveQuizPlacements(sessionCode: string, participants:
     if (baseXp <= 0) continue;
     await awardXpSafe({ userId, source: "live_quiz_top3", sourceId: `top3-${sessionCode}`, baseXp, meta: { sessionCode, place } });
   }
+}
+
+/**
+ * Why finishing this course pays nothing yet, or null when it pays. The
+ * lessons are client-reported, so on top of "every lesson done" (checked by
+ * the caller) the course must have existed for `courseCompleteMinSecondsPerLesson`
+ * per lesson (a course created and "finished" in seconds paid +150 flat), and
+ * at most `courseCompletePerDay` completions pay per local day. A withheld
+ * award is not lost: completing again later pays once (same ledger key).
+ */
+export async function courseCompleteWithheld(
+  userId: string,
+  course: { createdAt: Date | string | null | undefined },
+  lessonsTotal: number,
+  now: Date = new Date()
+): Promise<null | { reason: "NO_LESSONS" | "TOO_SOON" | "DAILY_LIMIT"; retryAfterSeconds?: number }> {
+  if (!(lessonsTotal > 0)) return { reason: "NO_LESSONS" };
+  const created = course.createdAt ? new Date(course.createdAt).getTime() : NaN;
+  const minMs = lessonsTotal * XP_ECONOMY.courseCompleteMinSecondsPerLesson * 1000;
+  if (Number.isFinite(created) && now.getTime() - created < minMs) {
+    return { reason: "TOO_SOON", retryAfterSeconds: Math.ceil((created + minMs - now.getTime()) / 1000) };
+  }
+  try {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } });
+    const paidToday = await prisma.xpEvent.count({
+      where: { userId, source: "course_complete", createdAt: { gte: dayStartInstant(now, user?.timezone ?? null) } },
+    });
+    if (paidToday >= XP_ECONOMY.courseCompletePerDay) return { reason: "DAILY_LIMIT" };
+  } catch {
+    return { reason: "DAILY_LIMIT" };
+  }
+  return null;
 }
 
 export const courseCompleteAward = (userId: string, courseId: string) =>

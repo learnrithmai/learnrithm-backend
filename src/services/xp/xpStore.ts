@@ -13,6 +13,7 @@
  *   xp_league_weeks     _id = <weekKey>                     rollover lock / marker
  *   xp_award_claims     _id = <userId>:<ledgerSource>:<sourceId>  one award per key (atomic claim)
  *   xp_double_xp        _id = <userId>                      double-XP window end (atomic extension)
+ *   xp_quiz_save_claims _id = <userId>:<content hash>       identical solo-quiz saves pay once per window (TTL)
  *
  * Nothing here is ever deleted by code (except an award claim whose award
  * did not go through); `xp_daily` carries a long TTL.
@@ -32,6 +33,7 @@ export const XP_COLLECTIONS = {
   leagueWeeks: "xp_league_weeks",
   awardClaims: "xp_award_claims",
   doubleXp: "xp_double_xp",
+  quizSaveClaims: "xp_quiz_save_claims",
 } as const;
 
 type RunCommand = (cmd: Record<string, unknown>) => Promise<unknown>;
@@ -79,6 +81,7 @@ async function ensureIndexes(): Promise<void> {
       { key: { weekKey: 1, userId: 1 }, name: "weekKey_userId" },
     ]),
     mk(XP_COLLECTIONS.leagueCohorts, [{ key: { weekKey: 1, tier: 1, size: 1 }, name: "weekKey_tier_size" }]),
+    mk(XP_COLLECTIONS.quizSaveClaims, [{ key: { expiresAt: 1 }, name: "expiresAt_ttl", expireAfterSeconds: 0 }]),
   ]);
 }
 

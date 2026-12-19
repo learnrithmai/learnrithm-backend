@@ -110,10 +110,16 @@ describe("POST /quiz/save-result", () => {
     expect(res.json).toHaveBeenCalledWith({ error: "Result already saved recently" });
   });
 
-  it("clamps a score above the question count", async () => {
+  it("ignores a claimed score: the score is counted from the answers sent", async () => {
     const res = mockRes();
     await saveQuizResult({ user: { id: "u3", email: "u3@example.com" }, body: body({ score: 99 }) } as any, res);
-    expect(res.json.mock.calls[0][0].quizResult).toMatchObject({ score: 4, total: 4, accuracy: 100 });
+    expect(res.json.mock.calls[0][0].quizResult).toMatchObject({ score: 3, total: 4, accuracy: 75 });
+  });
+
+  it("answers 400 when totalQuestions does not match the questions sent", async () => {
+    const res = mockRes();
+    await saveQuizResult({ user: { id: "u4", email: "u4@example.com" }, body: body({ totalQuestions: 100 }) } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
   });
 });
 

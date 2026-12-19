@@ -410,6 +410,12 @@ export async function purchaseItem(userId: string, itemId: string, idempotencyKe
     if ((await getUnifiedSubscriptionStatus(user as never)).isPro) return fail(new ShopError(409, "ALREADY_PRO", "You already have Pro"));
   }
   if (!(await claimWeekly(userId, item, now))) {
+    // Purchases still in flight hold weekly slots too. When the user cannot
+    // afford the item anyway, that is the more accurate answer.
+    const row = await prisma.userProgress.findUnique({ where: { userId }, select: { coins: true } }).catch(() => null);
+    if (row && Number(row.coins ?? 0) < item.price) {
+      return fail(new ShopError(400, "INSUFFICIENT_COINS", "Not enough coins", { balance: Number(row.coins ?? 0), price: item.price }));
+    }
     return fail(new ShopError(409, "WEEKLY_LIMIT", `You can buy this ${item.weeklyLimit} time${item.weeklyLimit === 1 ? "" : "s"} a week`, { max: item.weeklyLimit }));
   }
 
