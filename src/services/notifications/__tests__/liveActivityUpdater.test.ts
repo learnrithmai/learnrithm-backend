@@ -45,7 +45,7 @@ describe("onJobChanged", () => {
     await onJobChanged(job() as any, 0);
     await onJobChanged(job({ progress: { currentStepName: "Creating your lessons (1/4)", percentage: 41 } }) as any, 4000);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][0]).toMatchObject({ event: "update", contentState: { progress: 0.4, stage: "Creating your lessons (1/4)", title: "Algebra" } });
+    expect(send.mock.calls[0][0]).toMatchObject({ event: "update", contentState: { progress: 0.4, statusText: "Creating your lessons (1/4)", phase: "building", deepLink: "learnrithm://dashboard" } });
     await onJobChanged(job({ progress: { currentStepName: "Creating your lessons (2/4)", percentage: 50 } }) as any, 4500);
     expect(send).toHaveBeenCalledTimes(2);
     expect(findTokensForJob).toHaveBeenCalledWith("u1", "course", "j1");
@@ -53,16 +53,16 @@ describe("onJobChanged", () => {
 
   it("ends on completion with courseId and expires tokens, then ignores later events", async () => {
     await onJobChanged(job({ status: "completed", result: { courseId: "c9", mainTopic: "x" }, progress: { currentStepName: "Complete", percentage: 100 } }) as any, 0);
-    expect(send.mock.calls[0][0]).toMatchObject({ event: "end", contentState: { progress: 1, stage: "ready", courseId: "c9" } });
+    expect(send.mock.calls[0][0]).toMatchObject({ event: "end", contentState: { progress: 1, phase: "ready", statusText: "Your course is ready", deepLink: "learnrithm://course/detail/c9" } });
     expect(send.mock.calls[0][0].dismissalDate).toBeGreaterThan(0);
     expect(expireLiveActivityToken).toHaveBeenCalledWith("u1:a1");
     await onJobChanged(job() as any, 60_000);
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("ends with stage failed on failure", async () => {
+  it("ends with phase failed on failure", async () => {
     await onJobChanged(job({ status: "failed", progress: { currentStepName: "Failed", percentage: 30 } }) as any, 0);
-    expect(send.mock.calls[0][0]).toMatchObject({ event: "end", contentState: { stage: "failed" } });
+    expect(send.mock.calls[0][0]).toMatchObject({ event: "end", contentState: { phase: "failed", deepLink: "learnrithm://dashboard" } });
   });
 
   it("does nothing without APNs config or for unrelated jobs", async () => {
@@ -71,5 +71,16 @@ describe("onJobChanged", () => {
     await onJobChanged(job({ jobId: "j2", type: "lesson-generation" }) as any, 0);
     expect(findTokensForJob).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("content state matches the iOS LearnrithmProgressAttributes.ContentState", () => {
+  it("always carries progress, statusText, phase and deepLink (iOS drops pushes that don't decode)", async () => {
+    const { progressContentState } = await import("@/services/notifications/liveActivityUpdater");
+    for (const phase of ["building", "ready", "failed"] as const) {
+      const cs = progressContentState(phase, 0.5, "x", "learnrithm://dashboard");
+      expect(Object.keys(cs).sort()).toEqual(["deepLink", "phase", "progress", "statusText"]);
+      expect(typeof cs.progress).toBe("number");
+    }
   });
 });

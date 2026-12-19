@@ -75,6 +75,25 @@ function resultField(result: unknown, ...keys: string[]): string | null {
   return null;
 }
 
+/**
+ * Content state in the shape the iOS app decodes
+ * (LearnrithmProgressAttributes.ContentState: progress, statusText, phase,
+ * deepLink, completed?, total?). iOS silently drops a push whose content state
+ * doesn't decode, so these four fields must always be present.
+ */
+export function progressContentState(
+  phase: "building" | "ready" | "failed",
+  progress: number,
+  statusText: string,
+  deepLink: string,
+): Record<string, unknown> {
+  return { progress, statusText, phase, deepLink };
+}
+
+const DASHBOARD_LINK = "learnrithm://dashboard";
+const courseLink = (courseId: string | null) =>
+  courseId ? `learnrithm://course/detail/${encodeURIComponent(courseId)}` : DASHBOARD_LINK;
+
 async function pushToAll(
   tokens: LiveActivityToken[],
   build: (t: LiveActivityToken) => Parameters<typeof sendLiveActivityPush>[0],
@@ -110,7 +129,7 @@ export async function onJobChanged(job: Job, nowMs = Date.now()): Promise<void> 
       await pushToAll(tokens, (t) => ({
         pushToken: t.pushToken,
         event: "update",
-        contentState: { progress: pct / 100, stage, title: t.title ?? "Your course" },
+        contentState: progressContentState("building", pct / 100, stage, DASHBOARD_LINK),
       }));
       return;
     }
@@ -128,7 +147,12 @@ export async function onJobChanged(job: Job, nowMs = Date.now()): Promise<void> 
           pushToken: t.pushToken,
           event: "end",
           priority: 10,
-          contentState: { progress: 1, stage: "ready", title, courseId },
+          contentState: progressContentState(
+            "ready",
+            1,
+            kind === "course" ? "Your course is ready" : "Ready",
+            kind === "course" ? courseLink(courseId) : DASHBOARD_LINK,
+          ),
           dismissalDate: nowS + READY_DISMISS_S,
           alert: { title: kind === "course" ? "Your course is ready" : "Ready", body: title },
         };
@@ -138,7 +162,7 @@ export async function onJobChanged(job: Job, nowMs = Date.now()): Promise<void> 
         pushToken: t.pushToken,
         event: "end",
         priority: 10,
-        contentState: { progress: pct / 100, stage: "failed", title: t.title ?? "Your course" },
+        contentState: progressContentState("failed", pct / 100, "Something went wrong. Tap to try again.", DASHBOARD_LINK),
         dismissalDate: nowS + FAILED_DISMISS_S,
       }));
     }
