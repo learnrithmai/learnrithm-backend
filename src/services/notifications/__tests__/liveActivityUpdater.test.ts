@@ -9,7 +9,7 @@ vi.mock("@/services/notifications/liveActivityTokens", () => ({
   expireLiveActivityToken: vi.fn(async () => {}),
 }));
 
-import { onJobChanged, shouldSendUpdate, kindForJobType, __resetLiveActivityStateForTests, UPDATE_INTERVAL_MS } from "@/services/notifications/liveActivityUpdater";
+import { onJobChanged, shouldSendUpdate, kindForJobType, __resetLiveActivityStateForTests, UPDATE_INTERVAL_MS, progressContentState } from "@/services/notifications/liveActivityUpdater";
 import { sendLiveActivityPush, isApnsConfigured } from "@/services/notifications/apnsLiveActivity";
 import { findTokensForJob, expireLiveActivityToken } from "@/services/notifications/liveActivityTokens";
 
@@ -75,7 +75,6 @@ describe("onJobChanged", () => {
 });
 
 describe("content state matches the iOS LearnrithmProgressAttributes.ContentState", () => {
-  it("always carries progress, statusText, phase and deepLink (iOS drops pushes that don't decode)", async () => {
     const { progressContentState } = await import("@/services/notifications/liveActivityUpdater");
     for (const phase of ["building", "ready", "failed"] as const) {
       const cs = progressContentState(phase, 0.5, "x", "learnrithm://dashboard");
