@@ -48,7 +48,8 @@ const jwtVerify = async (
     const user = await prisma.user.findUnique({
       where: { id: payload.sub as string },
     });
-    if (!user) {
+    // Suspended or deleted accounts are refused like unknown ones.
+    if (!user || user.archived) {
       return done(null, false);
     }
     done(null, user);

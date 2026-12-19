@@ -10,6 +10,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import prisma from '@/config/db/prisma';
+import { isAdminSuspended, suspendedBody } from '@/utils/accountSuspension';
 
 /**
  * Middleware to check if a user account has been soft-deleted
@@ -30,9 +31,15 @@ export async function checkDeletedAccount(req: Request, res: Response, next: Nex
         id: true,
         email: true,
         archived: true,
+        archivedReason: true,
         method: true,
       }
     });
+
+    // Suspended by an admin: tell them to contact support.
+    if (isAdminSuspended(user)) {
+      return res.status(403).json({ ...suspendedBody(), status: 403 });
+    }
 
     // If user exists but is marked as deleted, return "not found" error
     // This maintains the illusion that the account is permanently deleted

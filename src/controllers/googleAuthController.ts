@@ -1,4 +1,5 @@
 // src/controllers/googleAuthController.ts
+import { archivedRefusal, isAdminSuspended, suspendedBody } from "@/utils/accountSuspension";
 import { Request, Response } from 'express';
 import log from '@/utils/chalkLogger';
 import { verifyAndExtractGoogleToken, GoogleUserInfo } from '@/services/googleTokenVerifier';
@@ -35,6 +36,12 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
     });
 
     if (user) {
+      // Suspended or deleted accounts never get tokens.
+      const refusal = archivedRefusal(user);
+      if (refusal) {
+        res.status(refusal.status).json(refusal.body);
+        return;
+      }
       // Existing user with this Google account - sign them in
       log.info('✅ Existing user found:', { userId: user.id, email: user.email });
 
@@ -60,6 +67,12 @@ export async function googleNativeAuth(req: Request, res: Response): Promise<voi
     });
 
     if (user) {
+      // Suspended or deleted accounts are never linked or signed in.
+      const refusal = archivedRefusal(user);
+      if (refusal) {
+        res.status(refusal.status).json(refusal.body);
+        return;
+      }
       // Email exists with different auth method - AUTO LINK Google account
       log.info('🔗 Auto-linking Google account to existing account:', {
         userId: user.id,
@@ -437,6 +450,10 @@ export async function googleServerAuthCodeAuth(req: Request, res: Response): Pro
       log.info('✅ Existing user found:', { userId: user.id, email: user.email, method: user.method });
 
       // Check if user account is disabled/archived
+      if (isAdminSuspended(user)) {
+        res.status(403).json({ ...suspendedBody(), requiresAccountLinking: false });
+        return;
+      }
       if (user.archived) {
         log.warn('⚠️ Google server auth: Account disabled for', googleEmail);
         res.status(403).json({
@@ -689,6 +706,10 @@ export async function googleWebAuthCodeAuth(req: Request, res: Response): Promis
     let isNewUser = false;
 
     if (user) {
+      if (isAdminSuspended(user)) {
+        res.status(403).json({ ...suspendedBody(), requiresAccountLinking: false });
+        return;
+      }
       if (user.archived) {
         res.status(403).json({
           error: 'Account disabled. Please contact support@learnrithm.com',

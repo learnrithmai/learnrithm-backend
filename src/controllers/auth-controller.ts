@@ -1,4 +1,5 @@
 import { getUserCountryFromRequest } from "@/utils/locationUtils";
+import { isAdminSuspended, suspendedBody } from "@/utils/accountSuspension";
 import prisma from "@/config/db/prisma";
 import { getCookieOptions } from "@/config/security/cookieOptions";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
@@ -90,11 +91,15 @@ export const registerUser = asyncWrapper(
           name: true,
           method: true,
           archived: true,
+          archivedReason: true,
           createdAt: true,
         }
       });
 
       if (existingUser) {
+        if (isAdminSuspended(existingUser)) {
+          return res.status(403).json(suspendedBody());
+        }
         if (existingUser.archived) {
           // Archived account found - DO NOT ALLOW REACTIVATION
           // Privacy requirement: Account deletion must be permanent
@@ -465,9 +470,16 @@ export const login = asyncWrapper(
           id: true,
           email: true,
           archived: true,
+          archivedReason: true,
           method: true,
         }
       });
+
+      // Suspended by an admin: say so, rather than pretend it was deleted.
+      if (isAdminSuspended(deletedUserCheck)) {
+        res.status(403).json(suspendedBody());
+        return;
+      }
 
       // If user account was deleted, return "not found" error
       // This maintains the illusion that the account is permanently deleted
@@ -810,7 +822,18 @@ export const refreshTokens = asyncWrapper(
       if (!user) {
         res.status(404).json({ error: "User with that email not found" });
         return;
-      }      // Assume generateAccessToken returns an object with 'token' (string) and 'expiresAt' (number in seconds)
+      }
+      // A suspended or deleted account must not get a new access token.
+      if (user.archived) {
+        res.clearCookie("jwt");
+        if (isAdminSuspended(user)) {
+          res.status(403).json(suspendedBody());
+        } else {
+          res.status(401).json({ error: "Your session has expired. Please sign in again." });
+        }
+        return;
+      }
+      // Assume generateAccessToken returns an object with 'token' (string) and 'expiresAt' (number in seconds)
       const { token: newAccessToken, expires } =
         await generateAccessToken(toUserInterface(user));
 

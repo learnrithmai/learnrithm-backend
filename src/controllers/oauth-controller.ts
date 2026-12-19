@@ -1,4 +1,5 @@
 import prisma from "@/config/db/prisma";
+import { isAdminSuspended, suspendedBody } from "@/utils/accountSuspension";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import log from "@/utils/chalkLogger";
 import {
@@ -93,11 +94,16 @@ export const handleGoogleCallback = asyncWrapper(
           name: true,
           method: true,
           archived: true,
+          archivedReason: true,
           createdAt: true,
         }
       });
 
       if (user) {
+        if (isAdminSuspended(user)) {
+          log.warn(`Attempted Google login with suspended account: ${email}`);
+          return res.status(403).json(suspendedBody());
+        }
         // Check if account was permanently deleted
         if (user.archived) {
           log.warn(`Attempted login with deleted Google account: ${email}`);
@@ -582,6 +588,7 @@ export const handleAppleCallback = asyncWrapper(
             name: true,
             method: true,
             archived: true,
+            archivedReason: true,
             createdAt: true,
             appleId: true,
           }
@@ -589,6 +596,10 @@ export const handleAppleCallback = asyncWrapper(
         log.info(`⏱️ User check took ${Date.now() - existingUserCheck}ms`);
 
         if (user) {
+          if (isAdminSuspended(user)) {
+            log.warn(`Attempted Apple login with suspended account: ${user.email}`);
+            return res.status(403).json(suspendedBody());
+          }
           // Check if account was permanently deleted
           if (user.archived) {
             log.warn(`Attempted login with deleted Apple account (by Apple ID): ${user.email}`);
@@ -645,6 +656,7 @@ export const handleAppleCallback = asyncWrapper(
             name: true,
             method: true,
             archived: true,
+            archivedReason: true,
             createdAt: true,
             appleId: true,
           }
@@ -652,6 +664,10 @@ export const handleAppleCallback = asyncWrapper(
         log.info(`⏱️ Email check took ${Date.now() - emailCheckStart}ms`);
 
         if (user) {
+          if (isAdminSuspended(user)) {
+            log.warn(`Attempted Apple login with suspended account: ${user.email}`);
+            return res.status(403).json(suspendedBody());
+          }
           // Check if account was permanently deleted
           if (user.archived) {
             log.warn(`Attempted login with deleted Apple account (by email): ${email}`);
@@ -957,6 +973,15 @@ export const handleAppleWithPrivateEmail = asyncWrapper(
       });
 
       if (existingUserByAppleId) {
+        // Suspended or deleted accounts never get tokens.
+        if (existingUserByAppleId.archived) {
+          if (isAdminSuspended(existingUserByAppleId)) return res.status(403).json(suspendedBody());
+          return res.status(410).json({
+            error: 'This account was permanently deleted.',
+            code: 'ACCOUNT_PERMANENTLY_DELETED',
+            suggestion: 'Please sign up with a different email address.',
+          });
+        }
         // Logging into an existing account requires proof that the caller owns
         // the Apple ID bound to it. An email alone (even one that matches an
         // Apple-method account) must never yield tokens for that account.
