@@ -121,3 +121,93 @@ export function buildOpenerPrompt(kind: unknown, topic: unknown, context?: unkno
       return { system: KITO_OPENER_PROMPT, user: 'Write the question.' };
   }
 }
+
+/**
+ * Screen exchanges (mobile league, streak, achievements, exams, study-session
+ * summary, graded assignment, scan-notes). The app sends the screen's real
+ * numbers as a small flat `data` object; Kito's question and reply must stay
+ * accurate to it (no invented numbers).
+ */
+export const SCREEN_KINDS = [
+  'league',
+  'streak',
+  'achievements',
+  'exam',
+  'study_summary',
+  'assignment_result',
+  'scan',
+] as const;
+export type KitoScreenKind = (typeof SCREEN_KINDS)[number];
+
+export function isScreenKind(kind: unknown): kind is KitoScreenKind {
+  return typeof kind === 'string' && (SCREEN_KINDS as readonly string[]).includes(kind);
+}
+
+export const MAX_DATA_KEYS = 12;
+export const MAX_DATA_VALUE_CHARS = 80;
+const DATA_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
+
+export type ScreenData = Record<string, string | number | boolean>;
+
+/**
+ * Validate the screen payload: a flat object, at most 12 keys (letters,
+ * digits, underscore), values are finite numbers, booleans or strings
+ * (scrubbed, max 80 chars). Anything else is dropped.
+ */
+export function sanitizeScreenData(raw: unknown): ScreenData {
+  const out: ScreenData = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= MAX_DATA_KEYS) break;
+    if (!DATA_KEY.test(k)) continue;
+    if (typeof v === 'number') {
+      if (Number.isFinite(v) && Math.abs(v) < 1e9) out[k] = Math.round(v * 100) / 100;
+    } else if (typeof v === 'boolean') {
+      out[k] = v;
+    } else if (typeof v === 'string') {
+      const s = scrub(v, MAX_DATA_VALUE_CHARS);
+      if (s) out[k] = s;
+    }
+  }
+  return out;
+}
+
+function dataLines(data: ScreenData): string {
+  const entries = Object.entries(data);
+  if (!entries.length) return '(no data)';
+  return entries.map(([k, v]) => `- ${k.replace(/_/g, ' ')}: ${v}`).join('\n');
+}
+
+const SCREEN_DESCRIPTIONS: Record<KitoScreenKind, string> = {
+  league: 'the weekly XP league table (their rank, XP, league tier, XP to the next rank or tier)',
+  streak: 'their daily study streak (current streak, best streak, whether they studied today)',
+  achievements: 'their badges and achievements (how many unlocked, the next one and its progress)',
+  exam: 'their list of upcoming exams (the next exam, days left, how many exams)',
+  study_summary: 'the summary of a focused study session they just finished (minutes, subject, distractions)',
+  assignment_result: 'the graded result of an assignment they submitted (score, title, feedback)',
+  scan: 'their scanned notes, which the app is turning into a quiz right now (subject or title, pages)',
+};
+
+const KITO_BASE = KITO_SYSTEM_PROMPT.split('. A student is')[0];
+const FACTS_RULE =
+  'Use ONLY the facts listed. Never invent or change a number, name, date or rank; if a fact is missing, do not mention it.';
+
+/** Opener for a screen kind: one short question built from the screen's facts. */
+export function buildScreenOpenerPrompt(kind: KitoScreenKind, data: ScreenData): { system: string; user: string } {
+  return {
+    system: `${KITO_BASE}. The student is looking at ${SCREEN_DESCRIPTIONS[kind]}. Ask ONE short, warm, specific question (max 18 words) about it that invites them to act or reflect, using one real number or name from the facts when helpful. ${FACTS_RULE} Vary the wording. Simple English. No emojis. Output only the question.`,
+    user: `Facts:\n${dataLines(data)}\n\nWrite the question.`,
+  };
+}
+
+/** Reply prompt for a screen kind: short, useful, accurate to the facts. */
+export function buildScreenReplyPrompt(kind: KitoScreenKind, data: ScreenData, turns: KitoTurn[]): string {
+  return [
+    `Screen: ${SCREEN_DESCRIPTIONS[kind]}.`,
+    `Facts:\n${dataLines(data)}`,
+    FACTS_RULE,
+    'Give a useful answer in one or two short sentences (max 35 words), ideally one concrete next step.',
+    '',
+    buildKitoPrompt(turns),
+  ].join('\n');
+}
