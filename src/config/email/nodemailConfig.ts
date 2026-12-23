@@ -1,4 +1,5 @@
 import nodemailer, { Transporter, SentMessageInfo } from "nodemailer";
+import { recordDependency } from '@/services/monitoring/dependencyWatch';
 import type { Logger as NodemailerLogger } from "nodemailer/lib/shared";
 import SMTPTransport from "nodemailer/lib/smtp-transport";
 import { ENV } from "../../validations/envSchema";
@@ -166,6 +167,7 @@ const _sendEmailWithRetry = async (transporter: Transporter, mailOptions: Record
       logger.info(`Sending email attempt ${attempt}/${maxRetries} to ${mailOptions.to}`);
       const info = await transporter.sendMail(mailOptions);
       logger.info(`Email sent successfully to ${mailOptions.to} (attempt ${attempt})`);
+      recordDependency('ZeptoMail (SMTP)', true);
       return info;
     } catch (error: unknown) {
       lastError = error instanceof Error ? error : new Error(String(error));
@@ -184,6 +186,7 @@ const _sendEmailWithRetry = async (transporter: Transporter, mailOptions: Record
     }
   }
 
+  recordDependency('ZeptoMail (SMTP)', false, lastError ?? 'send failed');
   throw lastError || new Error('Failed to send email after multiple attempts');
 };
 

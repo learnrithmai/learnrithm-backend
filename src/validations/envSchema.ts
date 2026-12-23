@@ -201,6 +201,9 @@ export const envSchema = z.object({
   // Legacy Google OAuth Configuration (Web-based - being deprecated)
   GOOGLE_CLIENT_SECRET: z.string().optional().describe('Google OAuth Client Secret (deprecated)'),
   GOOGLE_REDIRECT_URI: z.string().url().optional().describe('Google OAuth Redirect URI (deprecated)'),
+
+  // Production alerting (Telegram). Falls back to TELEGRAM_SIGNUP_CHAT_ID.
+  TELEGRAM_ALERTS_CHAT_ID: z.string().optional().describe('Telegram chat for production alerts'),
 });
 
 // Infer ENV type from the schema

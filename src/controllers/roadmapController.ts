@@ -18,6 +18,7 @@
  *  - NO DB read/write, NO schema change, NO course record. Cost is still tracked
  *    via the centralized costTracker (fire-and-forget on the success path).
  */
+import { recordFallback } from '@/services/monitoring/dependencyWatch';
 import { Request, Response } from "express";
 import openaiService from "@/services/openai/openaiService";
 import costTracker from "@/services/openai/costTracker";
@@ -192,6 +193,7 @@ export const generateRoadmap = async (
       "AI generateCourseTopics failed; falling back to deterministic roadmap.",
       error instanceof Error ? error.message : String(error),
     );
+    recordFallback("AI (roadmap fallback)", error);
   }
 
   // ── Fallback: deterministic roadmap seeded with the subject ─────────────

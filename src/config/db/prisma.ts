@@ -1,4 +1,5 @@
 import { isProd } from "../const";
+import { isInfraDbError, recordDependency } from '@/services/monitoring/dependencyWatch';
 import { PrismaClient } from "@prisma/client";
 import log from "@/utils/chalkLogger";
 import * as Sentry from "@sentry/node";
@@ -207,7 +208,13 @@ const prisma = basePrisma.$extends({
   query: {
     $allOperations: ({ query, args }) => {
       const result = withTransientRetry(() => query(args));
-      return Promise.resolve(result).then((data) => convertBigInts(data));
+      return Promise.resolve(result).then(
+        (data) => convertBigInts(data),
+        (err) => {
+          if (isInfraDbError(err)) recordDependency('MongoDB', false, err);
+          throw err;
+        },
+      );
     },
   },
 });

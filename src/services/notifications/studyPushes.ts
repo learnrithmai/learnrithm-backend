@@ -33,6 +33,7 @@
  *   qotd        { type: 'qotd', id, options, categoryIdentifier: 'qotd' }
  *   exam        { type: 'study_session', goalType: 'exam', examId, minutes }
  */
+import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import cron from 'node-cron';
 import prisma from '@/config/db/prisma';
 import {
@@ -1029,7 +1030,7 @@ export function initStudyPushScheduler(): void {
   // Every 15 minutes, off the hour.
   cron.schedule('7,22,37,52 * * * *', async () => {
     try {
-      const stats = await runStudyPushTick();
+      const stats = await withHeartbeat('study-pushes', () => runStudyPushTick());
       console.log('[studyPushes] tick', JSON.stringify(stats));
     } catch (err) {
       console.error('[studyPushes] tick failed', err);

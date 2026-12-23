@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { healthCheck } from '@/controllers/health-controller';
+import { healthCheck, deepHealthCheck } from '@/controllers/health-controller';
 import sentryHealthRouter from './health/sentry';
 
 const router = Router();
@@ -31,6 +31,9 @@ const router = Router();
  *         description: API is unhealthy or degraded
  */
 router.get('/', healthCheck);
+
+// Mongo + Redis with timeouts — polled by the Worker's outside watcher.
+router.get('/deep', deepHealthCheck);
 
 // Mount Sentry health check routes
 router.use('/sentry', sentryHealthRouter);

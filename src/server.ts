@@ -68,6 +68,8 @@ import { initStudyPushScheduler } from "./services/notifications/studyPushes";
 import { initXpEconomy } from "./services/xp/xpPushes";
 import { initializeSchedulers } from "./utils/schedulerUtils";
 import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
+import { installMonitoring } from "./services/monitoring";
+import { responseWatcher } from "./services/monitoring/errorWatch";
 
 const app: Application = express();
 
@@ -76,6 +78,10 @@ app.set("trust proxy", true);
 
 // Set security HTTP headers
 app.use(helmet(helmetOptions));
+
+// Production alerting: observes every response (5xx, webhook rejections, slow
+// routes) and reports to Telegram. Never blocks or throws.
+app.use(responseWatcher);
 
 // ADD SENTRY REQUEST CONTEXT - MUST BE EARLY IN PIPELINE
 app.use(sentryRequestContext);
@@ -295,6 +301,9 @@ async function startServer() {
     logger.startup("Server Configuration", "Initializing Express server");
     logger.system("Environment", process.env.NODE_ENV || 'development');
     logger.system("Port", port.toString());
+
+    // Telegram alerting loop (dependency watch, heartbeats, deduped repeats)
+    try { installMonitoring(); } catch { /* alerting must never block boot */ }
 
     // Start server
     const server = app.listen(port, '0.0.0.0', () => {

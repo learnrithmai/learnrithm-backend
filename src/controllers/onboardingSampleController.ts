@@ -26,6 +26,7 @@
  *    each AI answer is resolved to an index before return.
  */
 
+import { recordFallback } from '@/services/monitoring/dependencyWatch';
 import { Request, Response } from "express";
 import openaiService from "@/services/openai/openaiService";
 import { searchYouTubeVideos } from "@/services/youtube/youtubeService";
@@ -264,6 +265,7 @@ export const getOnboardingSample = async (
       "AI generateQuiz call failed; falling back to bank.",
       error instanceof Error ? error.message : String(error),
     );
+    recordFallback("AI (onboarding quiz fallback)", error);
   }
 
   // ── Fallback: curated bank ─────────────────────────────────────────────

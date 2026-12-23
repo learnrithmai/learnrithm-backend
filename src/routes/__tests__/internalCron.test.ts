@@ -9,6 +9,7 @@ vi.mock('@/services/notifications/scheduler', () => ({ runEngineTick: vi.fn().mo
 vi.mock('@/services/notifications/sender', () => ({ processReceipts: vi.fn().mockResolvedValue(2) }));
 
 vi.mock('../../../cloudflare/container', () => ({ BackendContainer: class {} }));
+vi.mock('../../../cloudflare/monitor', () => ({ MonitorState: class {}, PROBE_HEADER: 'x-learnrithm-monitor-probe' }));
 
 import internalCron from '@/routes/api/v2/internalCron';
 // Loaded via a non-literal path so tsc (rootDir: src) doesn't pull the

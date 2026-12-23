@@ -29,6 +29,7 @@
  * Streak source of truth: `UserProgress` (via the context's streakStatus).
  */
 
+import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import cron from 'node-cron';
 import prisma from '@/config/db/prisma';
 import logger from '@/utils/chalkLogger';
@@ -107,7 +108,7 @@ export function initStreakReminderScheduler(): void {
   registered = true;
 
   cron.schedule('7,37 * * * *', () => {
-    runStreakAtRiskSweep().catch((err) => {
+    withHeartbeat('streak-sweep', () => runStreakAtRiskSweep()).catch((err) => {
       logger.error('[StreakReminder] sweep failed:', err instanceof Error ? err.message : String(err));
     });
   });

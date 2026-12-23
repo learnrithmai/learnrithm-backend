@@ -43,7 +43,10 @@
 
   "durable_objects": {
     "bindings": [
-      { "name": "BACKEND", "class_name": "BackendContainer" }
+      { "name": "BACKEND", "class_name": "BackendContainer" },
+      // Outside watcher state (probe streaks, CF analytics streaks, alert cap,
+      // mute) — cloudflare/monitor.ts. Created by the v2 migration below.
+      { "name": "MONITOR", "class_name": "MonitorState" }
     ]
   },
 
@@ -53,13 +56,18 @@
       // Containers are backed by Durable Objects with SQLite storage, so the
       // first deploy must declare the class via new_sqlite_classes.
       "new_sqlite_classes": ["BackendContainer"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["MonitorState"]
     }
   ],
 
   "triggers": {
-    // Keep-warm: pings the singleton every 5 min via worker.ts `scheduled()`
-    // so it never sleeps and node-cron jobs run on schedule. On the quarter
-    // hours scheduled() also POSTs /api/v2/internal/cron/{streak-sweep,engine-tick}.
-    "crons": ["*/5 * * * *"]
+    // Every minute: the outside watcher (cloudflare/monitor.ts) probes uptime
+    // and alerts on Telegram. Every 5 min: keep-warm ping + Cloudflare Workers
+    // analytics. On the quarter hours scheduled() also POSTs
+    // /api/v2/internal/cron/{streak-sweep,engine-tick}.
+    "crons": ["* * * * *"]
   }
 }

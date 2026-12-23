@@ -85,6 +85,12 @@ export const errorHandler = (
 
   // save the error message in res.locals to be used in the error logging middleware (morgan)
   res.locals.errorMessage = err.message;
+  // Short, sanitized message for the Telegram alert (responseWatcher reads it).
+  try {
+    res.locals.alertError = `${err?.name && err.name !== 'Error' ? `${err.name}: ` : ''}${err?.message ?? ''}`;
+  } catch {
+    /* never throw */
+  }
 
   // Send error response and end the request-response cycle
   res.status(statusCode).send(message);

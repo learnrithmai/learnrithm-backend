@@ -14,6 +14,7 @@
  * no emoji spam, no streaks. Money is ALWAYS live from the payment apps.
  */
 
+import { buildStatusText, handleMuteCommand, handleUnmuteCommand } from '@/services/monitoring';
 import prisma from '@/config/db/prisma';
 import { sendTelegramMessage, escapeHtml } from './telegramBot';
 import { aiStatsCommentary } from './telegramInsights';
@@ -43,6 +44,8 @@ const HELP_TEXT = [
   '<code>/churn</code> — cancelled subscriptions',
   '<code>/community nlp-academy</code> — one community: code, cap, who came in',
   '<code>/communities</code> — all partner communities, ranked',
+  '<code>/status</code> — is everything up? errors, workers, jobs',
+  '<code>/mute 1h</code> / <code>/unmute</code> — pause or resume alerts',
   '<code>/help</code> — this list',
 ].join('\n');
 
@@ -74,6 +77,15 @@ export async function handleTelegramCommand(rawText: string): Promise<CommandRep
 
     case '/communities':
       return { text: await buildCommunitiesText() };
+
+    case '/status':
+      return { text: buildStatusText() };
+
+    case '/mute':
+      return { text: handleMuteCommand(args[0]) };
+
+    case '/unmute':
+      return { text: handleUnmuteCommand() };
 
     default:
       return { text: `I don't know <code>${escapeHtml(command)}</code> yet.\n\n${HELP_TEXT}` };

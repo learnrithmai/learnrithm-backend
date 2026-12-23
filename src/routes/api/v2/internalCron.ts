@@ -19,6 +19,8 @@ import { timingSafeEqual } from 'crypto';
 import { runStreakAtRiskSweep } from '@/services/scheduler/streakReminderService';
 import { runEngineTick } from '@/services/notifications/scheduler';
 import { processReceipts } from '@/services/notifications/sender';
+import { withHeartbeat } from '@/services/monitoring/heartbeats';
+import { setWorkerSnapshot, WorkerSnapshot } from '@/services/monitoring';
 
 export const INTERNAL_SECRET_HEADER = 'x-internal-secret';
 export const INTERNAL_CRON_HEADER = 'x-internal-cron';
@@ -44,14 +46,30 @@ const router = Router();
 router.use(requireInternalCron);
 
 router.post('/cron/streak-sweep', async (_req: Request, res: Response) => {
-  const result = await runStreakAtRiskSweep();
+  const result = await withHeartbeat('streak-sweep', () => runStreakAtRiskSweep());
   res.status(200).json({ success: true, ...result });
 });
 
 router.post('/cron/engine-tick', async (_req: Request, res: Response) => {
-  await runEngineTick();
-  const receipts = await processReceipts();
+  const receipts = await withHeartbeat('engine-tick', async () => {
+    await runEngineTick();
+    return processReceipts();
+  });
   res.status(200).json({ success: true, receipts });
+});
+
+/**
+ * The Worker's outside watcher reports its probe + Cloudflare analytics state
+ * here every cron run (read by the Telegram /status command). The reply
+ * carries the /mute deadline so the Worker honours mute too.
+ */
+router.post('/monitor/snapshot', (req: Request, res: Response) => {
+  const body = req.body as Partial<WorkerSnapshot> | undefined;
+  if (!body || !Array.isArray(body.components)) {
+    res.status(400).json({ error: 'bad snapshot' });
+    return;
+  }
+  res.status(200).json(setWorkerSnapshot({ ...body, at: Date.now() } as WorkerSnapshot));
 });
 
 export default router;

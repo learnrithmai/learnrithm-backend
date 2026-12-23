@@ -1,4 +1,5 @@
 import cron from "node-cron";
+import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import axios, { AxiosResponse } from "axios";
 import prisma from "@/config/db/prisma";
 import { ENV } from "@/validations/envSchema";
@@ -372,7 +373,7 @@ export const startReconciliationJob = (): void => {
     // Schedule for midnight every day
     cron.schedule('0 0 * * *', async () => {
         log.info("Starting scheduled subscription reconciliation");
-        await reconciliationService.runReconciliation();
+        await withHeartbeat('reconcile', () => reconciliationService.runReconciliation());
     }, {
         timezone: "UTC"
     });

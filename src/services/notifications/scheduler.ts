@@ -16,6 +16,7 @@
  *
  * Owned exports: `initNotificationEngineScheduler`, `runEngineTick`.
  */
+import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import cron from 'node-cron';
 import prisma from '@/config/db/prisma';
 import { NOTIFICATION_CONFIG } from '@/notifications/constants';
@@ -160,7 +161,7 @@ export function initNotificationEngineScheduler(): void {
 
   cron.schedule(engineCron, () => {
     // Fire-and-forget: node-cron doesn't await; the in-flight flag serializes.
-    runEngineTick().catch((err: unknown) =>
+    withHeartbeat('engine-tick', () => runEngineTick()).catch((err: unknown) =>
       console.warn('[scheduler] engine tick promise rejected', err)
     );
   });

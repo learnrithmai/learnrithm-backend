@@ -22,6 +22,7 @@
  * never collides with the top-of-hour/bottom-of-hour scheduler pile-up.
  */
 
+import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import cron from 'node-cron';
 import prisma from '@/config/db/prisma';
 import log from '@/utils/chalkLogger';
@@ -51,7 +52,7 @@ export function initExpirySweepScheduler(): void {
   cron.schedule(
     EXPIRY_SWEEP_CRON,
     () => {
-      runExpirySweep().catch((err) => {
+      withHeartbeat('expiry-sweep', () => runExpirySweep()).catch((err) => {
         log.error(
           '[ExpirySweep] sweep failed:',
           err instanceof Error ? err.message : String(err)

@@ -1,7 +1,8 @@
 import { BackendContainer } from "./container";
+import { MonitorState, PROBE_HEADER } from "./monitor";
 
-// Re-export so wrangler registers the Container (Durable Object) class.
-export { BackendContainer };
+// Re-export so wrangler registers the Durable Object classes.
+export { BackendContainer, MonitorState };
 
 interface ContainerInstance {
   fetch(request: Request): Promise<Response>;
@@ -9,8 +10,13 @@ interface ContainerInstance {
 interface ContainerNamespace {
   getByName(name: string): ContainerInstance;
 }
+interface MonitorNamespace {
+  getByName(name: string): { tick(scheduledTime: number): Promise<void> };
+}
 interface Env {
   BACKEND: ContainerNamespace;
+  /** Outside watcher state (cloudflare/monitor.ts). */
+  MONITOR: MonitorNamespace;
   /** Optional; when set it is also forwarded to the container and checked there. */
   BACKEND_INTERNAL_SECRET?: string;
 }
@@ -48,6 +54,12 @@ export default {
     if (new URL(request.url).pathname.startsWith(INTERNAL_PREFIX)) {
       return new Response("Not found", { status: 404 });
     }
+    // Only the Worker's own watcher may mark a request as a monitor probe.
+    if (request.headers.has(PROBE_HEADER)) {
+      const headers = new Headers(request.headers);
+      headers.delete(PROBE_HEADER);
+      request = new Request(request, { headers });
+    }
     try {
       return await env.BACKEND.getByName("singleton").fetch(request);
     } catch (err) {
@@ -63,7 +75,10 @@ export default {
   },
 
   /**
-   * Cron Trigger (every 5 minutes — see wrangler.jsonc triggers.crons). Keeps the
+   * Cron Trigger (every minute — see wrangler.jsonc triggers.crons). Every run
+   * the outside watcher (MonitorState) probes the backend, websites and payment
+   * webhooks and alerts on Telegram; every 5th minute it also checks Cloudflare
+   * Workers analytics and this handler pings the container to keep it warm. Keeps the
    * singleton container warm so the in-process node-cron schedulers in server.ts
    * fire on time, and on the quarter hours drives the streak sweep + notification
    * engine directly, so a container restart or missed node-cron tick no longer
@@ -74,6 +89,13 @@ export default {
     env: Env,
     ctx: ExecutionContext
   ): Promise<void> {
+    // Outside watcher: isolated so a monitor failure never blocks the jobs below.
+    ctx.waitUntil(
+      env.MONITOR.getByName("monitor")
+        .tick(controller.scheduledTime)
+        .catch((err) => console.error("[monitor] tick failed:", err instanceof Error ? err.message : String(err))),
+    );
+    if (new Date(controller.scheduledTime).getUTCMinutes() % 5 !== 0) return;
     ctx.waitUntil(
       (async () => {
         // No-Origin probe: allowed past enhancedOriginEnforcement. The

@@ -11,6 +11,8 @@
  * (telegramLiveRevenue.ts) — never from the database. All ranges UTC.
  */
 
+import { dailyErrorLine } from '@/services/monitoring/errorWatch';
+import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import cron from 'node-cron';
 import { aiStatsCommentary } from './telegramInsights';
 import { sendTelegramMessage, escapeHtml, trendPercent, telegramConfigured } from './telegramBot';
@@ -173,6 +175,14 @@ export async function buildDailyDigestText(): Promise<string> {
   lines.push("<b>Today's signups</b>");
   lines.push(`Top countries: ${breakdownLine(topCountries)}`);
   lines.push(`How they found us: ${breakdownLine(topSources)}`);
+
+  // Reliability line — server error totals + top 3 fingerprints.
+  try {
+    lines.push('');
+    lines.push(dailyErrorLine());
+  } catch {
+    /* never block the digest */
+  }
 
   // AI take — optional; the digest ships without it if OpenAI is unavailable.
   const ai = await aiStatsCommentary(lines.join('\n'));
@@ -478,7 +488,7 @@ export function initTelegramDigestScheduler(): void {
 
   // Daily at 23:59 Lagos — end-of-day summary of the day just finished.
   cron.schedule('59 23 * * *', () => {
-    sendDailyDigest().catch((err) => console.warn('[Telegram Digest] Daily cron error:', err?.message ?? err));
+    withHeartbeat('daily-digest', () => sendDailyDigest()).catch((err) => console.warn('[Telegram Digest] Daily cron error:', err?.message ?? err));
   }, { timezone: 'Africa/Lagos' });
 
   cron.schedule('3 9 * * 1', () => {
