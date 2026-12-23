@@ -620,10 +620,30 @@ async function handleSubscriptionCanceled(event: PolarWebhookEvent): Promise<voi
         }
     });
 
-    // Revert user plan to free
-    await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'canceled' });
+    // A cancel only stops the NEXT renewal: the customer has paid until the
+    // current period end, so keep Pro until then. The expiry sweep (and
+    // Polar's subscription.revoked at period end) removes it afterwards.
+    // An absent/invalid/past period end cannot be proven to still be owed,
+    // so those downgrade now (same rule as handleSubscriptionRevoked).
+    const periodEndMs = data.current_period_end ? new Date(data.current_period_end).getTime() : NaN;
+    const stillPaid = Number.isFinite(periodEndMs) && periodEndMs > Date.now();
 
-    log.success(`Subscription canceled for ${email} - Plan reverted to free`);
+    if (stillPaid) {
+        await applyUserEntitlement(user.id, {
+            isPro: true,
+            plan: user.plan && user.plan !== 'free'
+                ? user.plan
+                : getPlanType(getProductName(data), data.recurring_interval ?? data.product?.recurring_interval, 'active'),
+            status: 'canceled',
+            productId: data.product?.id ?? user.subscriptionPlan ?? null,
+            expiresAt: new Date(periodEndMs),
+            purchasedAt: user.subscriptionPurchasedAt ?? null,
+        });
+        log.success(`Subscription canceled for ${email} - Pro kept until ${data.current_period_end}`);
+    } else {
+        await applyUserEntitlement(user.id, { isPro: false, plan: 'free', status: 'canceled' });
+        log.success(`Subscription canceled for ${email} - Plan reverted to free`);
+    }
 
     // Non-blocking founder Telegram alert
     notifyTelegramPurchase({

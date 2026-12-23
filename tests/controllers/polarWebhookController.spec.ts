@@ -172,6 +172,48 @@ describe('polarWebhookHandler — entitlement wiring (B-1)', () => {
       expect(prismaMock.user.update).not.toHaveBeenCalled();
     });
 
+    it('subscription.canceled with a future period end keeps Pro until that date', async () => {
+      const periodEnd = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+      const { req, res } = buildReqRes({
+        type: 'subscription.canceled',
+        data: {
+          id: 'sub-2',
+          status: 'canceled',
+          current_period_end: periodEnd,
+          recurring_interval: 'week',
+          product: { id: 'prod-w', name: 'Learnrithm Pro Weekly', recurring_interval: 'week' },
+          customer: { email: 'user@example.com' },
+        },
+      });
+
+      await polarWebhookHandler(req, res);
+
+      expect(applyEntitlementSpy).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({ isPro: true, status: 'canceled', expiresAt: new Date(periodEnd) })
+      );
+      expect(applyEntitlementSpy).not.toHaveBeenCalledWith('user-123', expect.objectContaining({ isPro: false }));
+    });
+
+    it('subscription.canceled with a past period end revokes now', async () => {
+      const { req, res } = buildReqRes({
+        type: 'subscription.canceled',
+        data: {
+          id: 'sub-3',
+          status: 'canceled',
+          current_period_end: new Date(Date.now() - 60_000).toISOString(),
+          customer: { email: 'user@example.com' },
+        },
+      });
+
+      await polarWebhookHandler(req, res);
+
+      expect(applyEntitlementSpy).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({ isPro: false, plan: 'free', status: 'canceled' })
+      );
+    });
+
     it('order.refunded revokes with status expired', async () => {
       const { req, res } = buildReqRes({
         type: 'order.refunded',
