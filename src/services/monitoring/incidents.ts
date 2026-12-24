@@ -12,7 +12,7 @@ export type Shape = string | Shape[] | { [k: string]: Shape };
 export interface DependencyHit { name: string; host?: string; status?: number; latencyMs?: number; error?: string }
 
 export interface ErrorRecord {
-  kind: 'http_5xx' | 'dependency' | 'webhook_rejected' | 'job';
+  kind: 'http_5xx' | 'dependency' | 'webhook_rejected' | 'job' | 'browser';
   requestId?: string;
   at: string;
   sha?: string;
@@ -27,6 +27,22 @@ export interface ErrorRecord {
   error?: { name?: string; message: string; stack?: string[] };
   dependency?: DependencyHit;
   repro?: string;
+  /** Web app (browser) errors only — see browserErrors.ts. */
+  browser?: BrowserInfo;
+}
+
+export interface BrowserInfo {
+  source: 'error' | 'unhandledrejection' | 'boundary' | 'test';
+  browser?: string;
+  os?: string;
+  build?: string;
+  viewport?: 'mobile' | 'tablet' | 'desktop';
+  online?: boolean;
+  breadcrumbs?: string[];
+  /** Occurrences the client folded into this one report. */
+  clientCount?: number;
+  /** Fingerprint frame (top in-app frame, chunk hash stripped). */
+  topFrame?: string;
 }
 
 export interface Incident {
@@ -169,6 +185,7 @@ function clip(s: string | undefined): string | undefined {
 export function recordFingerprint(r: ErrorRecord): string {
   if (r.kind === 'dependency') return `dep|${r.dependency?.name}|${fingerprint('', r.error?.message ?? '')}`;
   if (r.kind === 'job') return `job|${r.route}`;
+  if (r.kind === 'browser') return `browser|${fingerprint(r.browser?.topFrame ?? '-', `${r.error?.name ?? ''} ${r.error?.message ?? ''}`)}`;
   return `${r.kind}|${fingerprint(`${r.method} ${r.route}`, r.kind === 'webhook_rejected' ? String(r.status) : r.error?.message ?? String(r.status))}`;
 }
 
@@ -185,11 +202,21 @@ export function incidentId(fp: string): string {
 export function recordTitle(r: ErrorRecord): string {
   if (r.kind === 'dependency') return `${r.dependency?.name} failing: ${r.error?.message ?? ''}`;
   if (r.kind === 'job') return `Job ${r.route}: ${r.error?.message ?? 'failed'}`;
+  if (r.kind === 'browser') return `Web ${r.route}: ${r.error?.name ? `${r.error.name}: ` : ''}${r.error?.message ?? ''}`;
   return `${r.method} ${r.route} → ${r.status}${r.error?.message ? `: ${r.error.message}` : ''}`;
 }
 
 /** One-line human summary for Telegram. */
 export function reproSummary(r: ErrorRecord): string {
+  if (r.kind === 'browser') {
+    const b = r.browser ?? ({} as BrowserInfo);
+    const parts = [[b.browser, b.os, b.viewport].filter(Boolean).join('/') || 'unknown browser'];
+    if (b.build) parts.push(`build ${b.build}`);
+    if (b.online === false) parts.push('offline');
+    if (r.error?.stack?.[0]) parts.push(`at ${r.error.stack[0]}`);
+    if (b.breadcrumbs?.length) parts.push(`trail ${b.breadcrumbs.join(' → ')}`);
+    return parts.join(' · ');
+  }
   const parts = [`req ${r.requestId ?? '-'}`];
   if (r.bodyShape && typeof r.bodyShape === 'object' && !Array.isArray(r.bodyShape)) parts.push(`body {${Object.keys(r.bodyShape).slice(0, 6).join(',')}}`);
   if (r.query?.length) parts.push(`query ${r.query.join(',')}`);

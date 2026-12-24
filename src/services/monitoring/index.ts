@@ -9,6 +9,7 @@ import { parseDuration } from './alertCore';
 import { alertLimiter, muteState, sendAlertAsync } from './alerts';
 import { installDependencyWatch, dependencySummary } from './dependencyWatch';
 import { errorsLastHour, periodicErrorFlush } from './errorWatch';
+import { flushBrowserAlerts } from './browserErrors';
 import { checkHeartbeats, heartbeatSummary } from './heartbeats';
 import { incidentStore } from './context';
 import { incidentId, type Incident } from './incidents';
@@ -77,6 +78,7 @@ export function installMonitoring(): void {
   loop = setInterval(() => {
     try {
       periodicErrorFlush();
+      flushBrowserAlerts();
       checkHeartbeats();
       const suppressed = alertLimiter.peekSuppressed();
       if (suppressed > 0) void sendAlertAsync(`ℹ️ ${suppressed} alerts were suppressed by the hourly cap.`);

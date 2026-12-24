@@ -70,6 +70,7 @@ import { initializeSchedulers } from "./utils/schedulerUtils";
 import { setupJobHealthMonitoring } from "./utils/schedulerMonitoring";
 import { installMonitoring } from "./services/monitoring";
 import { responseWatcher } from "./services/monitoring/errorWatch";
+import clientErrorsRouter from "./routes/api/v2/clientErrors";
 
 const app: Application = express();
 
@@ -109,6 +110,11 @@ app.use(morganErrorHandler);
 // origin whitelist, bot filter, per-IP limiter and GET dedup must not apply.
 // The router brings its own CORS, body parsing and per-learner limits.
 app.use(createMcpProtocolRouter());
+
+// Web app browser-error beacons: own CORS (web origins only), 16KB cap, per-IP
+// + global limits, always 204. Before the global middleware for the same
+// reason as MCP (sendBeacon is text/plain and must never be 403/429ed noisily).
+app.use(clientErrorsRouter);
 
 // Handle options credentials check - before CORS!
 app.use(credentials);
