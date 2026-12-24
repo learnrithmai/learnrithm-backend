@@ -9,6 +9,8 @@ import diagnosticsChannel from 'node:diagnostics_channel';
 import { escapeHtml } from '@/services/telegramBot';
 import { sanitizeMessage } from './alertCore';
 import { sendAlert } from './alerts';
+import { buildRecord, type DependencyHit } from './incidents';
+import { captureRecord, deploySha, requestContext, type RequestCtx } from './context';
 
 const WINDOW_MS = 5 * 60_000;
 const MIN_FAILURES = 5;
@@ -60,8 +62,14 @@ function state(name: string): DepState {
 }
 
 /** Record one outbound call result. Never throws. */
-export function recordDependency(name: string, ok: boolean, error?: unknown, now = Date.now()): void {
+export function recordDependency(name: string, ok: boolean, error?: unknown, now = Date.now(), hit?: Omit<DependencyHit, 'name'>, ctx?: RequestCtx): void {
   try {
+    if (!ok) {
+      const c = ctx ?? requestContext.getStore();
+      const dep: DependencyHit = { name, ...hit, error: error === undefined ? undefined : sanitizeMessage(error, 140) };
+      if (c && c.deps.length < 10) c.deps.push(dep);
+      captureRecord(buildRecord({ kind: 'dependency', requestId: c?.requestId, sha: deploySha(), error: error ?? 'failed', dependency: dep }));
+    }
     const s = state(name);
     s.events.push({ t: now, ok });
     if (s.events.length > 2000) s.events.splice(0, s.events.length - 2000);
@@ -115,7 +123,8 @@ export function isInfraDbError(err: unknown): boolean {
 }
 
 let installed = false;
-const reqDep = new WeakMap<object, string>();
+interface Pending { dep: string; host: string; start: number; ctx?: RequestCtx }
+const reqDep = new WeakMap<object, Pending>();
 
 /** Subscribe to Node's HTTP + undici diagnostics channels once. */
 export function installDependencyWatch(): void {
@@ -140,17 +149,17 @@ export function installDependencyWatch(): void {
     sub('http.client.request.start', ({ request }) => {
       const host = request?.host ?? request?.getHeader?.('host');
       const dep = host ? dependencyForHost(String(host)) : undefined;
-      if (dep) reqDep.set(request, dep);
+      if (dep) reqDep.set(request, { dep, host: String(host), start: Date.now(), ctx: requestContext.getStore() });
     });
     sub('http.client.response.finish', ({ request, response }) => {
-      const dep = reqDep.get(request);
-      if (!dep) return;
+      const p = reqDep.get(request);
+      if (!p) return;
       const code = Number(response?.statusCode ?? 0);
-      recordDependency(dep, !(code >= 500 || code === 429), code ? `HTTP ${code}` : undefined);
+      recordDependency(p.dep, !(code >= 500 || code === 429), code ? `HTTP ${code}` : undefined, Date.now(), { host: p.host, status: code, latencyMs: Date.now() - p.start }, p.ctx);
     });
     sub('http.client.request.error', ({ request, error }) => {
-      const dep = reqDep.get(request);
-      if (dep) recordDependency(dep, false, error);
+      const p = reqDep.get(request);
+      if (p) recordDependency(p.dep, false, error, Date.now(), { host: p.host, latencyMs: Date.now() - p.start }, p.ctx);
     });
 
     // undici (global fetch)
@@ -163,17 +172,17 @@ export function installDependencyWatch(): void {
         host = origin;
       }
       const dep = dependencyForHost(host);
-      if (dep) reqDep.set(request, dep);
+      if (dep) reqDep.set(request, { dep, host, start: Date.now(), ctx: requestContext.getStore() });
     });
     sub('undici:request:headers', ({ request, response }) => {
-      const dep = reqDep.get(request);
-      if (!dep) return;
+      const p = reqDep.get(request);
+      if (!p) return;
       const code = Number(response?.statusCode ?? 0);
-      recordDependency(dep, !(code >= 500 || code === 429), `HTTP ${code}`);
+      recordDependency(p.dep, !(code >= 500 || code === 429), `HTTP ${code}`, Date.now(), { host: p.host, status: code, latencyMs: Date.now() - p.start }, p.ctx);
     });
     sub('undici:request:error', ({ request, error }) => {
-      const dep = reqDep.get(request);
-      if (dep) recordDependency(dep, false, error);
+      const p = reqDep.get(request);
+      if (p) recordDependency(p.dep, false, error, Date.now(), { host: p.host, latencyMs: Date.now() - p.start }, p.ctx);
     });
   } catch {
     /* never throw */

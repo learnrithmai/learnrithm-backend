@@ -50,4 +50,5 @@ EXPOSE 8080
 # Run as the non-root `node` user that ships with node:20-slim. The app writes
 # multer temp files to the OS temp dir (/tmp), which is world-writable.
 USER node
-CMD ["node", "dist/server.js"]
+# Source maps: incident stack frames point at src/*.ts lines, not the bundle.
+CMD ["node", "--enable-source-maps", "dist/server.js"]

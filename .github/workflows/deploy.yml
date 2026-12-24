@@ -29,7 +29,8 @@ jobs:
         run: npm run cf:typecheck
 
       - name: Deploy
-        run: npx wrangler deploy
+        # GIT_SHA lands on every incident record so a fix targets the right build.
+        run: npx wrangler deploy --var GIT_SHA:${{ github.sha }}
         env:
           # Create this in the Cloudflare dashboard (My Profile -> API Tokens ->
           # "Edit Cloudflare Workers" template) and add it as a GitHub Actions

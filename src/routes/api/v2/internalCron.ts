@@ -20,7 +20,7 @@ import { runStreakAtRiskSweep } from '@/services/scheduler/streakReminderService
 import { runEngineTick } from '@/services/notifications/scheduler';
 import { processReceipts } from '@/services/notifications/sender';
 import { withHeartbeat } from '@/services/monitoring/heartbeats';
-import { setWorkerSnapshot, WorkerSnapshot } from '@/services/monitoring';
+import { setWorkerSnapshot, hydrateIncidents, WorkerSnapshot } from '@/services/monitoring';
 
 export const INTERNAL_SECRET_HEADER = 'x-internal-secret';
 export const INTERNAL_CRON_HEADER = 'x-internal-cron';
@@ -70,6 +70,12 @@ router.post('/monitor/snapshot', (req: Request, res: Response) => {
     return;
   }
   res.status(200).json(setWorkerSnapshot({ ...body, at: Date.now() } as WorkerSnapshot));
+});
+
+/** After a container restart the DO sends back its persisted incidents. */
+router.post('/monitor/hydrate', (req: Request, res: Response) => {
+  const list = Array.isArray(req.body?.incidents) ? req.body.incidents : [];
+  res.status(200).json({ ok: true, hydrated: hydrateIncidents(list) });
 });
 
 export default router;

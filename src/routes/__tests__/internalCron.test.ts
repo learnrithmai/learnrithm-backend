@@ -58,3 +58,24 @@ describe('worker cron schedule', () => {
     expect(internalCronHeaders({ BACKEND: {}, BACKEND_INTERNAL_SECRET: 'k' })).toMatchObject({ 'x-internal-secret': 'k' });
   });
 });
+
+describe('worker monitor key gate', () => {
+  const KEY = 'k'.repeat(32);
+  const fetchMock = vi.fn(async () => new Response('proxied', { status: 200 }));
+  const env = () => ({ BACKEND: { getByName: () => ({ fetch: fetchMock }) }, MONITOR_API_KEY: KEY });
+  const call = async (path: string, init: RequestInit = {}, e: Record<string, unknown> = env()) => {
+    const mod = (await loadWorker()) as any;
+    return mod.default.fetch(new Request(`https://backend.learnrithm.com${path}`, init), e);
+  };
+  it('internal routes stay 404 without the key, pass with it', async () => {
+    expect((await call('/api/v2/internal/monitor/incidents')).status).toBe(404);
+    expect((await call('/api/v2/internal/cron/streak-sweep', { method: 'POST', headers: { 'x-monitor-key': KEY } })).status).toBe(404);
+    expect((await call('/api/v2/internal/monitor/incidents', { headers: { 'x-monitor-key': KEY } })).status).toBe(200);
+  });
+  it('worker exception hook: 404 unless keyed POST, throws when authorized', async () => {
+    expect((await call('/__monitor/test-worker-exception', { method: 'POST' })).status).toBe(404);
+    expect((await call('/__monitor/test-worker-exception', { method: 'POST', headers: { 'x-monitor-key': 'nope' } })).status).toBe(404);
+    expect((await call('/__monitor/test-worker-exception', { method: 'POST', headers: { 'x-monitor-key': KEY } }, { ...env(), MONITOR_API_KEY: undefined })).status).toBe(404);
+    await expect(call('/__monitor/test-worker-exception', { method: 'POST', headers: { 'x-monitor-key': KEY } })).rejects.toThrow(/deliberate/);
+  });
+});

@@ -19,9 +19,21 @@ interface Env {
   MONITOR: MonitorNamespace;
   /** Optional; when set it is also forwarded to the container and checked there. */
   BACKEND_INTERNAL_SECRET?: string;
+  /** Key for the incidents API + monitor test hooks (x-monitor-key). */
+  MONITOR_API_KEY?: string;
 }
 
 const INTERNAL_PREFIX = "/api/v2/internal/";
+/** Internal paths an external fixer may reach with a valid x-monitor-key. */
+const MONITOR_PUBLIC = /^\/api\/v2\/internal\/monitor\/(incidents(\/[\w-]+(\/note)?)?|notify|test-error)$/;
+
+/** Constant-time string compare (Workers have no timingSafeEqual on strings). */
+export function keyMatches(got: string | null, expected: string | undefined): boolean {
+  if (!got || !expected || got.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < got.length; i++) diff |= got.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
 
 /** Headers for the Worker → container internal cron calls. */
 export function internalCronHeaders(env: Env): Record<string, string> {
@@ -50,8 +62,19 @@ export function cronJobsFor(scheduledTime: number): string[] {
 export default {
   /** Proxy every inbound request to the single backend container instance. */
   async fetch(request: Request, env: Env): Promise<Response> {
-    // Internal cron routes are reachable only from scheduled() below.
-    if (new URL(request.url).pathname.startsWith(INTERNAL_PREFIX)) {
+    const path = new URL(request.url).pathname;
+    const monitorKeyOk = keyMatches(request.headers.get("x-monitor-key"), env.MONITOR_API_KEY);
+
+    // Test hook: an uncaught exception INSIDE the Worker, so Cloudflare
+    // analytics counts a Worker error (verifies the CF analytics watcher).
+    if (path === "/__monitor/test-worker-exception") {
+      if (request.method !== "POST" || !monitorKeyOk) return new Response("Not found", { status: 404 });
+      throw new Error("Monitor test: deliberate uncaught Worker exception (safe to ignore)");
+    }
+
+    // Internal routes are reachable only from scheduled() below — except the
+    // incidents API / test hooks, which need the monitor key.
+    if (path.startsWith(INTERNAL_PREFIX) && !(monitorKeyOk && MONITOR_PUBLIC.test(path))) {
       return new Response("Not found", { status: 404 });
     }
     // Only the Worker's own watcher may mark a request as a monitor probe.

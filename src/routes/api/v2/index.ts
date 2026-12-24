@@ -47,6 +47,7 @@ import leagueRouter from "./league";
 import adsRouter from "./ads";
 import onboardingChatRouter from "./onboardingChat";
 import internalCronRouter from "./internalCron";
+import monitorApiRouter from "./monitorApi";
 import { kitoReplyRateLimiter } from "@/middleware/rateLimiter/kitoReplyRateLimiter";
 
 const router = Router();
@@ -65,6 +66,7 @@ if (isDev) {
 //*  --------- Public routes ---------------
 router.use(appRedirectRouter); // smart redirect page for email deep links (/o/a/:id)
 router.use("/health", healthRouter);
+router.use("/internal/monitor", monitorApiRouter); // incidents API + test hooks (x-monitor-key); unmatched paths fall through
 router.use("/internal", internalCronRouter); // Worker scheduled() → streak sweep / engine tick (secret-guarded)
 router.use("/auth", authRouter);
 router.use("/oauth", oauthRouter);

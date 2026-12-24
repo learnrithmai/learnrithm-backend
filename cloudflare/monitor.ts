@@ -10,6 +10,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import type { ProbeState } from "../src/services/monitoring/alertCore";
+import { INCIDENT_TTL_MS, MAX_INCIDENTS, type Incident } from "../src/services/monitoring/incidents";
 import {
   escapeHtml,
   evaluateWorkerWindows,
@@ -168,6 +169,33 @@ export class MonitorState extends DurableObject<MonitorEnv> {
     }
   }
 
+  // ── incidents (durable copy of the container's store) ────────
+
+  private async persistIncidents(list: Incident[], now: number, prune: boolean): Promise<void> {
+    const entries: Record<string, Incident> = {};
+    for (const inc of list.slice(0, MAX_INCIDENTS)) if (inc?.id) entries[`inc:${inc.id}`] = inc;
+    if (Object.keys(entries).length) await this.ctx.storage.put(entries);
+    if (!prune) return;
+    const all = [...(await this.ctx.storage.list<Incident>({ prefix: "inc:" })).entries()];
+    const drop = all.filter(([, i]) => now - i.lastSeen > INCIDENT_TTL_MS).map(([k]) => k);
+    const live = all.filter(([k]) => !drop.includes(k)).sort((a, b) => b[1].lastSeen - a[1].lastSeen);
+    drop.push(...live.slice(MAX_INCIDENTS).map(([k]) => k));
+    if (drop.length) await this.ctx.storage.delete(drop.slice(0, 128));
+  }
+
+  private async hydrateContainer(): Promise<void> {
+    const incidents = [...(await this.ctx.storage.list<Incident>({ prefix: "inc:" })).values()];
+    await timed(this.backend("/api/v2/internal/monitor/hydrate", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-internal-cron": "1",
+        ...(this.env.BACKEND_INTERNAL_SECRET ? { "x-internal-secret": this.env.BACKEND_INTERNAL_SECRET } : {}),
+      },
+      body: JSON.stringify({ incidents }),
+    }), 10_000);
+  }
+
   // ── tick ──────────────────────────────────────────────────────
 
   async tick(scheduledTime: number): Promise<void> {
@@ -223,8 +251,10 @@ export class MonitorState extends DurableObject<MonitorEnv> {
         }),
       }), 10_000);
       if (res.ok) {
-        const j = (await res.json()) as { mutedUntil?: number };
+        const j = (await res.json()) as { mutedUntil?: number; incidents?: Incident[]; hydrated?: boolean };
         if (typeof j.mutedUntil === "number") s.mutedUntil = j.mutedUntil;
+        await this.persistIncidents(j.incidents ?? [], now, minute % 5 === 0);
+        if (j.hydrated === false) await this.hydrateContainer();
       }
     } catch { /* container down: keep last known mute */ }
 

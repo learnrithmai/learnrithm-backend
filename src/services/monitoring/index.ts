@@ -10,6 +10,8 @@ import { alertLimiter, muteState, sendAlertAsync } from './alerts';
 import { installDependencyWatch, dependencySummary } from './dependencyWatch';
 import { errorsLastHour, periodicErrorFlush } from './errorWatch';
 import { checkHeartbeats, heartbeatSummary } from './heartbeats';
+import { incidentStore } from './context';
+import { incidentId, type Incident } from './incidents';
 
 export interface WorkerSnapshot {
   at: number;
@@ -21,9 +23,52 @@ export interface WorkerSnapshot {
 let workerSnapshot: WorkerSnapshot | null = null;
 let loop: ReturnType<typeof setInterval> | null = null;
 
-export function setWorkerSnapshot(s: WorkerSnapshot): { mutedUntil: number } {
+let hydrated = false;
+
+/**
+ * Called by the Worker every minute. Returns the /mute deadline and the
+ * incidents changed since the last call, which the MonitorState DO persists
+ * (so they survive container restarts). `hydrated: false` asks the DO to send
+ * its stored incidents back (see hydrateIncidents).
+ */
+export function setWorkerSnapshot(s: WorkerSnapshot): { mutedUntil: number; incidents: Incident[]; hydrated: boolean } {
   workerSnapshot = s;
-  return { mutedUntil: muteState.until };
+  return { mutedUntil: muteState.until, incidents: incidentStore.takeDirty(), hydrated };
+}
+
+export function hydrateIncidents(list: Incident[]): number {
+  let n = 0;
+  for (const inc of list) {
+    if (inc && typeof inc.id === 'string' && Array.isArray(inc.samples)) {
+      incidentStore.merge(inc);
+      n++;
+    }
+  }
+  incidentStore.prune();
+  hydrated = true;
+  return n;
+}
+
+/** Probe components that are down, as incidents (persistent once down ≥15 min). */
+export function componentIncidents(now = Date.now()): Incident[] {
+  return (workerSnapshot?.components ?? [])
+    .filter((c) => !c.up)
+    .map((c) => {
+      const since = c.downSince ?? now;
+      const fp = `component|${c.name}`;
+      return {
+        id: incidentId(fp),
+        fingerprint: fp,
+        kind: 'dependency' as const,
+        title: `${c.name} is DOWN: ${c.detail ?? ''}`,
+        firstSeen: since,
+        lastSeen: now,
+        count: 1,
+        persistent: now - since >= 15 * 60_000,
+        samples: [],
+        notes: [],
+      };
+    });
 }
 
 export function installMonitoring(): void {

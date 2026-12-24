@@ -71,6 +71,8 @@ export const FORWARD_ENV: readonly string[] = [
   "TELEGRAM_BOT_TOKEN", "TELEGRAM_SIGNUP_CHAT_ID", "TELEGRAM_WEBHOOK_SECRET",
   // Production alerts chat (falls back to TELEGRAM_SIGNUP_CHAT_ID)
   "TELEGRAM_ALERTS_CHAT_ID",
+  // Incidents API / monitor test hooks key, and the deployed commit sha
+  "MONITOR_API_KEY", "GIT_SHA",
   // RevenueCat v2 secret key (sk_...) + project id — enables LIVE aggregate
   // revenue/subscription metrics from RevenueCat in Telegram reports.
   "REVENUECAT_V2_SECRET_KEY", "REVENUECAT_PROJECT_ID",

@@ -87,11 +87,16 @@ export const errorHandler = (
   res.locals.errorMessage = err.message;
   // Short, sanitized message for the Telegram alert (responseWatcher reads it).
   try {
+    res.locals.alertErrorObj = err;
     res.locals.alertError = `${err?.name && err.name !== 'Error' ? `${err.name}: ` : ''}${err?.message ?? ''}`;
   } catch {
     /* never throw */
   }
 
-  // Send error response and end the request-response cycle
+  // Send error response and end the request-response cycle. The request id
+  // (X-Request-Id header, set by responseWatcher) lets support match a
+  // user's report to the incident record.
+  const requestId = (req as any).requestId as string | undefined;
+  if (requestId) console.error(`[ERROR_HANDLER] requestId=${requestId}`);
   res.status(statusCode).send(message);
 };

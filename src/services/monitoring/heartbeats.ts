@@ -7,6 +7,8 @@
 import { escapeHtml } from '@/services/telegramBot';
 import { sanitizeMessage } from './alertCore';
 import { sendAlert } from './alerts';
+import { buildRecord } from './incidents';
+import { captureRecord, deploySha } from './context';
 
 /** Max expected gap between runs (ms), with slack. */
 export const JOB_SCHEDULE: Record<string, number> = {
@@ -27,6 +29,7 @@ export function heartbeat(job: string, ok = true, error?: unknown, now = Date.no
     const prev = beats.get(job);
     beats.set(job, { at: now, ok, error: error === undefined ? undefined : sanitizeMessage(error, 120) });
     if (ok && prev?.alerted) sendAlert(`🟢 Job <b>${escapeHtml(job)}</b> is running again`, 'recovery');
+    if (!ok) captureRecord({ ...buildRecord({ kind: 'job', sha: deploySha(), error: error ?? 'failed', now }), route: job });
     if (!ok && prev?.alerted !== 'failed') {
       beats.get(job)!.alerted = 'failed';
       sendAlert(`🟠 Job <b>${escapeHtml(job)}</b> failed${error ? `: ${escapeHtml(sanitizeMessage(error, 120))}` : ''}`);

@@ -204,6 +204,8 @@ export const envSchema = z.object({
 
   // Production alerting (Telegram). Falls back to TELEGRAM_SIGNUP_CHAT_ID.
   TELEGRAM_ALERTS_CHAT_ID: z.string().optional().describe('Telegram chat for production alerts'),
+  MONITOR_API_KEY: z.string().min(16).optional().describe('Key (x-monitor-key) for the incidents API + monitor test hooks'),
+  GIT_SHA: z.string().optional().describe('Deployed commit (set by the deploy workflow)'),
 });
 
 // Infer ENV type from the schema

@@ -18,6 +18,8 @@ import {
   sanitizeMessage,
 } from './alertCore';
 import { sendAlert } from './alerts';
+import { buildRecord, reproSummary, type ErrorRecord } from './incidents';
+import { captureRecord, deploySha, newRequestId, requestContext } from './context';
 
 export const PROBE_HEADER = 'x-learnrithm-monitor-probe';
 export const STREAK_THRESHOLD = 5;
@@ -85,7 +87,7 @@ function label(fp: string): string {
 
 /** Report one failed request. Exported for tests; the middleware calls it. */
 export function recordServerError(
-  input: { method: string; route: string; status: number; message: string; email?: string },
+  input: { method: string; route: string; status: number; message: string; email?: string; record?: ErrorRecord },
   now = Date.now(),
 ): void {
   try {
@@ -97,12 +99,16 @@ export function recordServerError(
     if (fpInfo.size > 3000) fpInfo.delete(fpInfo.keys().next().value as string);
     countError(fp, now);
 
+    const incId = input.record ? captureRecord(input.record) : undefined;
+
     const n = errorDeduper.hit(fp, now);
     if (n > 0) {
       const countLine = n > 1 ? `\n${n}× in the last 15 min` : '';
       sendAlert(
         `🔴 <b>Server error ${input.status}</b>\n<code>${escapeHtml(route)}</code>\n${escapeHtml(message)}${countLine}` +
-          (email ? `\nUser: ${escapeHtml(email)}` : ''),
+          (email ? `\nUser: ${escapeHtml(email)}` : '') +
+          (input.record ? `\n<code>${escapeHtml(reproSummary(input.record))}</code>` : '') +
+          (incId ? `\nIncident: <code>${incId}</code>` : ''),
       );
     }
   } catch {
@@ -121,12 +127,15 @@ export function recordStreak(route: string, failed: boolean): void {
   }
 }
 
-export function recordWebhookRejection(route: string, status: number, now = Date.now()): void {
+export function recordWebhookRejection(route: string, status: number, now = Date.now(), record?: ErrorRecord): void {
   try {
+    const incId = record ? captureRecord(record) : undefined;
     const n = webhookDeduper.hit(`${route}|${status}`, now);
     if (n > 0) {
       sendAlert(
         `⚠️ <b>Payment webhook rejected</b> (${status})\n<code>${escapeHtml(route)}</code>` +
+          (record?.requestId ? `\nreq <code>${escapeHtml(record.requestId)}</code>` : '') +
+          (incId ? ` · incident <code>${incId}</code>` : '') +
           (n > 1 ? `\n${n}× in the last 10 min` : '') +
           `\nCheck the webhook secret / signature config — real payments may not be recorded.`,
       );
@@ -167,9 +176,52 @@ export function periodicErrorFlush(now = Date.now()): void {
   }
 }
 
-/** Express middleware: observes every response once it finishes. */
+function pickHeaders(req: Request): Record<string, string | undefined> {
+  return {
+    'x-app-version': req.get('x-app-version'),
+    'x-platform': req.get('x-platform') ?? req.get('x-client-platform'),
+    'user-agent': req.get('user-agent'),
+    'content-type': req.get('content-type'),
+  };
+}
+
+function buildRequestRecord(req: Request, res: Response, kind: ErrorRecord['kind'], requestId: string, deps: { name: string }[]): ErrorRecord {
+  const user = (req as any).user as Record<string, any> | undefined;
+  const errObj = res.locals?.alertErrorObj ?? (res.locals?.errorMessage ? String(res.locals.errorMessage) : undefined);
+  return buildRecord({
+    kind,
+    requestId,
+    sha: deploySha(),
+    method: req.method,
+    path: req.originalUrl || req.url,
+    query: req.query as Record<string, unknown>,
+    body: Buffer.isBuffer(req.body) ? '<raw>' : req.body,
+    headers: pickHeaders(req),
+    userId: user?.id ?? user?._id?.toString?.(),
+    plan: user?.plan ?? user?.subscriptionPlan ?? user?.type,
+    status: res.statusCode,
+    error: errObj,
+    dependency: deps.length ? (deps[deps.length - 1] as any) : undefined,
+  });
+}
+
+/**
+ * Express middleware: assigns a request id (X-Request-Id, echoed to the
+ * client), runs the rest of the chain inside a request context, and observes
+ * every response once it finishes.
+ */
 export function responseWatcher(req: Request, res: Response, next: NextFunction): void {
   const start = Date.now();
+  let requestId = '';
+  const ctx = { requestId: '', deps: [] as any[] };
+  try {
+    requestId = newRequestId(req.get('x-request-id'));
+    ctx.requestId = requestId;
+    (req as any).requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+  } catch {
+    /* never throw */
+  }
   res.on('finish', () => {
     try {
       if (req.get(PROBE_HEADER)) return;
@@ -178,23 +230,26 @@ export function responseWatcher(req: Request, res: Response, next: NextFunction)
       const isStream = String(res.getHeader('content-type') ?? '').includes('event-stream');
       if (!isStream) recordDuration(route, Date.now() - start);
       if (status >= 500) {
+        const record = buildRequestRecord(req, res, 'http_5xx', requestId, ctx.deps);
+        console.error(`[5xx] ${requestId} ${route} ${status}`);
         recordServerError({
           method: req.method,
           route: routePattern(req),
           status,
           message: String(res.locals?.alertError ?? res.locals?.errorMessage ?? ''),
           email: (req as any).user?.email,
+          record,
         });
       }
       recordStreak(route, status >= 500);
       if (/\/webhook/i.test(req.originalUrl || '') && !/telegram/i.test(req.originalUrl || '') && [400, 401, 403].includes(status)) {
-        recordWebhookRejection(route, status);
+        recordWebhookRejection(route, status, Date.now(), buildRequestRecord(req, res, 'webhook_rejected', requestId, ctx.deps));
       }
     } catch {
       /* never throw */
     }
   });
-  next();
+  requestContext.run(ctx, next);
 }
 
 export function errorsLastHour(now = Date.now()): { total: number; top: Array<[string, number]> } {
