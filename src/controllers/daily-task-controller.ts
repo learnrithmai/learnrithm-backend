@@ -114,7 +114,35 @@ export interface DailyTaskResult {
  * Exposed for the `daily_login` auto-grant hook; the HTTP `complete` handler
  * is a thin wrapper over this.
  */
-export async function applyDailyTask(
+export function applyDailyTask(
+  userId: string,
+  taskType: string,
+): Promise<DailyTaskResult> {
+  return runInUserTurn(userId, () => applyDailyTaskInTurn(userId, taskType));
+}
+
+/**
+ * One learner's daily tasks run one after another. The app opens with several
+ * requests in parallel and each grants the same user's rewards; side by side,
+ * their transactions write the same UserProgress row and abort each other
+ * until some run out of retries and answer 500. In turn, the later ones find
+ * the task completed and return. The API runs as a single instance, so an
+ * in-process queue is enough; the transaction retry still covers other writers.
+ */
+const userTurns = new Map<string, Promise<unknown>>();
+
+function runInUserTurn<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const run = (userTurns.get(userId) ?? Promise.resolve()).then(fn);
+  const turn = run
+    .catch(() => undefined)
+    .then(() => {
+      if (userTurns.get(userId) === turn) userTurns.delete(userId);
+    });
+  userTurns.set(userId, turn);
+  return run;
+}
+
+async function applyDailyTaskInTurn(
   userId: string,
   taskType: string,
 ): Promise<DailyTaskResult> {
@@ -270,13 +298,14 @@ export async function applyDailyTask(
   // (extended by +1, or preserved by a Streak Freeze). Best-effort + idempotent.
   // Safe recursion: the inner call is for `maintain_streak` (not `daily_login`),
   // so it won't re-enter this branch.
+  // It runs inside this turn: queueing it behind itself would never finish.
   if (
     taskType === "daily_login" &&
     streakAdvance &&
     (streakAdvance.extended || streakAdvance.freezePreserved)
   ) {
     try {
-      await applyDailyTask(userId, "maintain_streak");
+      await applyDailyTaskInTurn(userId, "maintain_streak");
     } catch (err) {
       console.error("[applyDailyTask] maintain_streak auto-complete failed:", err);
     }
