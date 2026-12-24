@@ -855,7 +855,12 @@ export const refreshTokens = asyncWrapper(
       // or cleaned up): a DEFINITIVE auth failure, not a transient one.
       // Returning 500 here made clients preserve a dead session forever —
       // the user was stuck with no recovery path except manual logout.
-      if ((error as Error)?.message === "Token not found") {
+      // Same for a JWT that does not verify (expired, malformed, wrong
+      // signature): verifyToken raises those as a 401 http-error.
+      if (
+        (error as Error)?.message === "Token not found" ||
+        (error as { status?: number })?.status === 401
+      ) {
         res.clearCookie("jwt");
         res
           .status(401)
