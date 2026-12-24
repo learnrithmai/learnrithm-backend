@@ -862,6 +862,19 @@ export const refreshTokens = asyncWrapper(
           .json({ error: "Your session has expired. Please sign in again." });
         return;
       }
+      // verifyToken maps EVERY JWT failure (expired, malformed, bad
+      // signature) to an http-errors 401, not jwt's TokenExpiredError, so
+      // those fell through to the 500 below. A dead refresh token is a
+      // definitive auth failure: answer 401 so clients sign the user out.
+      const status = (error as { status?: number; statusCode?: number })?.status
+        ?? (error as { statusCode?: number })?.statusCode;
+      if (status === 401) {
+        res.clearCookie("jwt");
+        res
+          .status(401)
+          .json({ error: "Your session has expired. Please sign in again." });
+        return;
+      }
       if ((error as Error)?.name === "TokenExpiredError") {
         res.clearCookie("jwt"); if (refreshTokenDoc) {
           // Create the token model access if not already created
