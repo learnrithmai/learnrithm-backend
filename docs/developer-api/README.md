@@ -112,7 +112,7 @@ const m = await kito.mastery('student_42');
 | `POST /v1/courses/ID/progress` | `{ lesson_id, completed?, answer? }` marks a lesson done; `answer` scores the check question into mastery |
 | `DELETE /v1/courses/ID` | Delete a course |
 | `POST /v1/flashcards`, `GET /v1/flashcards/due?user=ID`, `POST /v1/flashcards/cards/ID/review` | Flashcards from notes or a topic; due cards come from the mastery model; reviews feed it |
-| `POST /v1/snap` | A photo of a question in, steps and answer out (needs a vision-capable model: `DEVELOPER_API_VISION_MODEL`) |
+| `POST /v1/snap` | A photo of a question in, steps and answer out (read by `deepseek-flash` on DeepSeek; set `DEVELOPER_API_VISION_MODEL` to use another) |
 | `POST /v1/exams`, `POST /v1/exams/ID/submit`, `GET /v1/exams/ID` | A timed paper from the partner's questions; answers withheld until hand-in |
 | `POST /v1/study-plans`, `GET /v1/study-plans/ID/today`, `POST /v1/study-plans/ID/tasks/TASK` | A spaced day-by-day plan to an exam date |
 | `GET /v1/users/ID/streak` | Days in a row the student has studied; `at_risk` when today is not counted yet |

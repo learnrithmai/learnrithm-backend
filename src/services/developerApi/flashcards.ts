@@ -168,9 +168,15 @@ export function imageType(buffer: Buffer): 'image/jpeg' | 'image/png' | 'image/w
   return null;
 }
 
-/** The model that reads photos. Unset: the main model is used, which must then accept images. */
+/**
+ * The model that reads photos. On DeepSeek only `deepseek-flash` accepts images (`deepseek-v4-pro` does not), so it
+ * is used for photos whatever the main model is. On any other provider the main model is used, and must accept
+ * images, unless DEVELOPER_API_VISION_MODEL names one.
+ */
 export function visionModel(): string | undefined {
-  return process.env.DEVELOPER_API_VISION_MODEL?.trim() || undefined;
+  const named = process.env.DEVELOPER_API_VISION_MODEL?.trim();
+  if (named) return named;
+  return /deepseek/i.test(process.env.OPENAI_BASE_URL ?? '') ? 'deepseek-flash' : undefined;
 }
 
 const SNAP_PROMPT = [

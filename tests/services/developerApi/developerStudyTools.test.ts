@@ -140,6 +140,20 @@ describe('snap a question', () => {
     expect(everything).not.toContain(PNG.toString('base64').slice(0, 40));
   });
 
+  it('reads photos with the DeepSeek model that accepts images, whatever the main model is', async () => {
+    const { visionModel } = await import('@/services/developerApi/flashcards');
+    vi.stubEnv('OPENAI_BASE_URL', 'https://api.deepseek.com');
+    expect(visionModel()).toBe('deepseek-flash');
+    await api().post('/developers/v1/snap').set(A()).field('user_id', 'ada').attach('image', PNG, 'a.png');
+    expect(ai.chatCompletion.mock.calls[0][1]).toMatchObject({ model: 'deepseek-flash' });
+    vi.stubEnv('DEVELOPER_API_VISION_MODEL', 'some-other-vision-model');
+    expect(visionModel()).toBe('some-other-vision-model');
+    vi.stubEnv('DEVELOPER_API_VISION_MODEL', '');
+    vi.stubEnv('OPENAI_BASE_URL', 'https://api.openai.com/v1');
+    expect(visionModel()).toBeUndefined();
+    vi.unstubAllEnvs();
+  });
+
   it('also takes the photo as base64 in JSON', async () => {
     const res = await api().post('/developers/v1/snap').set(A()).send({ user: 'ada', image_base64: `data:image/png;base64,${PNG.toString('base64')}` });
     expect(res.status).toBe(200);
