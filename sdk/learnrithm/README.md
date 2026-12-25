@@ -33,7 +33,7 @@ await kito.ask([
 
 // Drop-in chat widget: make a token on your server, put it in your page
 const { token } = await kito.createSession({ id: 'student_42', name: 'Ada' });
-// <script src="https://backend.learnrithm.com/developers/widget.js" data-token="TOKEN"></script>
+// <script src="https://api.learnrithm.com/widget.js" data-token="TOKEN"></script>
 
 // Your numbers
 await kito.usage();          // messages, tokens and cost per day

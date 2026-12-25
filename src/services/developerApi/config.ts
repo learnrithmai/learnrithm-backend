@@ -59,6 +59,11 @@ export function polarCreditsProductId(): string | null {
   }
 }
 
+/** The address developers call: the api.learnrithm.com front door (gateway/worker.mjs). */
+export function publicApiUrl(): string {
+  return (process.env.DEVELOPER_API_PUBLIC_URL || 'https://api.learnrithm.com').replace(/\/$/, '');
+}
+
 /** DEVELOPER_SIGNUP_ENABLED=false closes self-serve signup (existing accounts keep working). */
 export function signupEnabled(): boolean {
   return process.env.DEVELOPER_SIGNUP_ENABLED !== 'false';

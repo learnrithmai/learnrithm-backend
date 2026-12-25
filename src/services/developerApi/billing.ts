@@ -7,20 +7,16 @@
  * provider retry or a second verify never credits twice. Amounts are taken
  * from what the provider says was PAID, never from the request.
  */
-import { ENV } from '@/validations/envSchema';
 import { paystackService } from '@/utils/paystackUtils';
 import logger from '@/utils/chalkLogger';
 import { escapeHtml } from '@/services/telegramBot';
 import { sendAlert } from '@/services/monitoring/alerts';
-import { DEV_LIMITS, fundingProviderFor, microsToUsd, ngnPerUsd, polarCreditsProductId } from './config';
+import { DEV_LIMITS, fundingProviderFor, microsToUsd, ngnPerUsd, polarCreditsProductId, publicApiUrl } from './config';
 import { DevApiError } from './guard';
 import { devStore, newId, type Partner } from './store';
 
 export const CREDIT_PURPOSE = 'developer_credits';
 
-function serverUrl(): string {
-  return (process.env.SERVER_URL || ENV.SERVER_URL || 'https://backend.learnrithm.com').replace(/\/$/, '');
-}
 
 function announce(partner: Partner, amountMicros: number, provider: string): void {
   sendAlert(`💳 <b>Developer API top-up</b>\n<b>${escapeHtml(partner.name)}</b> added $${microsToUsd(amountMicros).toFixed(2)} via ${provider}.`, 'recovery');
@@ -52,7 +48,7 @@ export async function createCheckout(partner: Partner, amountUsd: number, provid
       email: partner.email,
       amount: kobo,
       reference,
-      callback_url: `${serverUrl()}/developers/billing/paystack/callback`,
+      callback_url: `${publicApiUrl()}/billing/paystack/callback`,
       metadata: { purpose: CREDIT_PURPOSE, partnerId: partner._id, creditMicros },
     });
     if (!init.status || !init.data?.authorization_url) {
@@ -74,7 +70,7 @@ export async function createCheckout(partner: Partner, amountUsd: number, provid
       // Ad-hoc fixed price: the payer cannot change the amount.
       prices: { [productId]: [{ amount_type: 'fixed', price_amount: cents, price_currency: 'usd' }] },
       customer_email: partner.email,
-      success_url: `${serverUrl()}/developers/billing/done`,
+      success_url: `${publicApiUrl()}/billing/done`,
       metadata: { purpose: CREDIT_PURPOSE, partnerId: partner._id },
     }),
   });

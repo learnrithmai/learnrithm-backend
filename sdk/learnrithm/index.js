@@ -7,7 +7,7 @@
  *   const kito = new Learnrithm(process.env.LEARNRITHM_API_KEY);
  *   const { reply } = await kito.ask('What is photosynthesis?', { user: 'student_42' });
  */
-const DEFAULT_BASE_URL = 'https://backend.learnrithm.com';
+const DEFAULT_BASE_URL = 'https://api.learnrithm.com';
 
 class LearnrithmError extends Error {
   constructor(message, code, status) {
@@ -42,7 +42,7 @@ class Learnrithm {
   }
 
   async _request(method, path, body) {
-    const res = await fetch(this.baseUrl + '/developers/v1' + path, {
+    const res = await fetch(this.baseUrl + '/v1' + path, {
       method,
       headers: { Authorization: 'Bearer ' + this.apiKey, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,

@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { ENV } from '@/validations/envSchema';
 import { getClientIp } from '@/utils/clientIp';
-import { developerApiEnabled } from '@/services/developerApi/config';
+import { developerApiEnabled, publicApiUrl } from '@/services/developerApi/config';
 import { DevApiError, checkRate, isIpLockedOut, recordAuthFailure } from '@/services/developerApi/guard';
 import { KEY_PREFIX, SESSION_PREFIX, hashKey, looksLikeKey, verifySession, type SessionClaims } from '@/services/developerApi/keys';
 import { devStore, type Partner } from '@/services/developerApi/store';
@@ -34,7 +34,8 @@ declare module 'express-serve-static-core' {
 
 function ownOrigins(): string[] {
   const out: string[] = [];
-  for (const url of [process.env.SERVER_URL, ENV.SERVER_URL]) {
+  // The widget frame is served from the public API address or from this server.
+  for (const url of [publicApiUrl(), process.env.SERVER_URL, ENV.SERVER_URL]) {
     try {
       if (url) out.push(new URL(url).origin);
     } catch {

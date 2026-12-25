@@ -1,0 +1,15 @@
+{
+  // api.learnrithm.com: public front door for the developer API. Forwards only
+  // /developers/* (minus admin) to the backend Worker. Deploy by hand with
+  // `npx wrangler deploy` from this folder; the root deploy does not touch it.
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "learnrithm-api",
+  "account_id": "bb503410c147388778b988618d8a01bc",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-01-10",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "routes": [{ "pattern": "api.learnrithm.com", "custom_domain": true }],
+  "services": [{ "binding": "BACKEND", "service": "learnrithm-backend" }]
+}

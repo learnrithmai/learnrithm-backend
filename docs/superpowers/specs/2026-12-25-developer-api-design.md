@@ -22,6 +22,14 @@ buy API credits. Ads are out of scope for now; the widget keeps an empty
   `agentGuide.ts`, `config.ts`.
 - Auth `src/middleware/auth/developerApiAuth.ts`.
 
+## Public address
+
+Developers call `https://api.learnrithm.com` (`gateway/worker.mjs`), a thin
+Worker bound to the backend Worker. It forwards `/v1/*`, `/dashboard/*`,
+`/widget*`, `/llms.txt`, `/demo` and `/billing/*` to `/developers/*` and
+answers 404 for everything else, so the learner app's routes and
+`/developers/admin` are not reachable from that hostname.
+
 ## Storage
 
 MongoDB collections prefixed `devapi_`, reached with `prisma.$runCommandRaw`.

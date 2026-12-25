@@ -3,8 +3,8 @@
 Add the Learnrithm AI tutor (Kito) to your app. You get a chat API, a drop-in
 chat widget, and your usage: tokens, cost, logs and per-student numbers.
 
-Base URL: `https://backend.learnrithm.com` · Machine-readable guide for AI
-coding agents: `/developers/llms.txt`
+Base URL: `https://api.learnrithm.com` · Machine-readable guide for AI
+coding agents: `/llms.txt`
 
 ## 1. Three lines
 
@@ -24,7 +24,7 @@ const { reply } = await kito.ask('What is photosynthesis?', { user: 'student_42'
 Not on Node? It is one HTTP call:
 
 ```bash
-curl https://backend.learnrithm.com/developers/v1/chat \
+curl https://api.learnrithm.com/v1/chat \
   -H "Authorization: Bearer $LEARNRITHM_API_KEY" -H "Content-Type: application/json" \
   -d '{"message":"What is photosynthesis?","user":"student_42"}'
 ```
@@ -39,7 +39,7 @@ curl https://backend.learnrithm.com/developers/v1/chat \
 
 ## 3. Chat
 
-`POST /developers/v1/chat`
+`POST /v1/chat`
 
 | Field | |
 |---|---|
@@ -70,7 +70,7 @@ const { token } = await kito.createSession({ id: 'student_42', name: 'Ada' });
 In your page:
 
 ```html
-<script src="https://backend.learnrithm.com/developers/widget.js" data-token="TOKEN" data-color="#4f46e5"></script>
+<script src="https://api.learnrithm.com/widget.js" data-token="TOKEN" data-color="#4f46e5"></script>
 ```
 
 Optional attributes: `data-title`, `data-position="left"`. From JavaScript:
@@ -78,19 +78,19 @@ Optional attributes: `data-title`, `data-position="left"`. From JavaScript:
 for `learnrithm:token-expired` on `window` to fetch a fresh token.
 
 The widget only works on the sites registered for your account. Try it at
-`/developers/demo`.
+`/demo`.
 
 ## 5. Your numbers
 
 | | |
 |---|---|
-| `GET /developers/v1/usage?days=30` | Messages, tokens and cost per day |
-| `GET /developers/v1/logs?limit=50&user=ID&before=TIME` | Every request: student, tokens, cost, latency, question and answer |
-| `GET /developers/v1/users?sort=recent\|cost\|messages` | Per student: email, name, messages, tokens, cost |
-| `GET /developers/v1/users/ID` | One student and their recent requests |
-| `GET /developers/v1/balance` | API credits and top-ups |
-| `POST /developers/v1/billing/checkout` `{ "amount_usd": 20 }` | Returns a `checkout_url` to pay ($5–$5,000) |
-| `GET /developers/v1/me` | Your account and limits |
+| `GET /v1/usage?days=30` | Messages, tokens and cost per day |
+| `GET /v1/logs?limit=50&user=ID&before=TIME` | Every request: student, tokens, cost, latency, question and answer |
+| `GET /v1/users?sort=recent\|cost\|messages` | Per student: email, name, messages, tokens, cost |
+| `GET /v1/users/ID` | One student and their recent requests |
+| `GET /v1/balance` | API credits and top-ups |
+| `POST /v1/billing/checkout` `{ "amount_usd": 20 }` | Returns a `checkout_url` to pay ($5–$5,000) |
+| `GET /v1/me` | Your account and limits |
 
 Logs are kept for 30 days. Ask us to switch off message text in logs if you
 only want the numbers.
