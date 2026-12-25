@@ -45,12 +45,35 @@ curl https://api.learnrithm.com/v1/chat \
 |---|---|
 | `message` | One question (string). Or use `messages`. |
 | `messages` | A conversation: `[{ "role": "user" \| "assistant", "content": "…" }]`. Up to 20, the last one from the user. |
-| `user` | Required. A string id, or `{ "id", "email"?, "name"? }`. |
+| `user` | Required. A string id, or `{ "id", "email"?, "name"? }`. (`user_id` also works.) |
+| `session_id` | Optional id of yours. Kito saves the conversation under it, so later calls send only the new `message`. |
+| `level` | Optional. The student's level or exam: `"JAMB"`, `"WAEC"`, `"NECO"`, `"POST-UTME"`, `"Grade 8"`… |
+| `weak_topics` | Optional list of topics the student finds hard. Remembered per student. |
 | `context` | Optional. What the student is looking at, e.g. `"Grade 8 biology: photosynthesis"`. |
 | `stream` | `true` to receive the answer as it is written (Server-Sent Events). |
 | `max_tokens` | Optional, 16–800 (default 500). |
 
-Response: `{ id, reply, model, usage: { prompt_tokens, completion_tokens, total_tokens }, cost_usd }`.
+Response: `{ id, reply, session_id, suggested_topics, weak_topics, model, usage: { prompt_tokens, completion_tokens, total_tokens }, cost_usd }`.
+
+How Kito teaches: when a student names a topic they find hard, Kito breaks it
+into small steps, teaches one, and asks a check question before moving on.
+`suggested_topics` are up to three things worth studying next. `weak_topics`
+is the student's full list: what you sent plus what Kito picked up when the
+student said they were struggling.
+
+```js
+const turn = await kito.ask("I'm weak in photosynthesis, teach me", { user: 'student_42', session: 'sess_abc', level: 'JAMB' });
+await kito.ask('It happens in the chloroplast?', { user: 'student_42', session: 'sess_abc' });
+```
+
+| | |
+|---|---|
+| `GET /v1/sessions/ID` | The saved messages of a conversation |
+| `DELETE /v1/sessions/ID` | Forget a conversation |
+| `GET /v1/weak-topics/USER` | Topics the student finds hard, with where each came from |
+| `DELETE /v1/weak-topics/USER` | `{ "topic": "…" }` removes one; no body clears the list |
+
+Saved conversations are kept for 30 days after their last message.
 
 Streaming events: `{"type":"delta","text":"…"}` repeated, then
 `{"type":"done", "usage":…, "cost_usd":…}`. With the SDK:
@@ -64,7 +87,7 @@ for await (const text of kito.stream('Explain fractions', { user: 'student_42' }
 On your server, make a one-hour token for the signed-in student:
 
 ```js
-const { token } = await kito.createSession({ id: 'student_42', name: 'Ada' });
+const { token } = await kito.createWidgetToken({ id: 'student_42', name: 'Ada' });
 ```
 
 In your page:

@@ -20,6 +20,10 @@ export const DEV_LIMITS = {
   sessionTtlSec: 3600,
   logInputChars: 2000,
   logOutputChars: 4000,
+  /** Messages kept per saved chat session, and how many go to the model each turn. */
+  sessionStoredMessages: 200,
+  sessionContextMessages: 12,
+  maxWeakTopics: 30,
   dashSessionTtlSec: 7 * 86_400,
   maxActiveKeys: 10,
   minPasswordChars: 10,

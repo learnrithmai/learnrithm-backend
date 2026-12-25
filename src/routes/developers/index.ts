@@ -26,7 +26,7 @@ import { developerApiAuth } from '@/middleware/auth/developerApiAuth';
 import { getClientIp } from '@/utils/clientIp';
 import { DASH_PREFIX, changePassword, login, logout, resolveSession, signup } from '@/services/developerApi/accounts';
 import { createCheckout, reconcilePendingTopups, settlePaystackTopup } from '@/services/developerApi/billing';
-import { buildMessages, chatBodySchema, completeChat, endUserSchema, streamChat, type ChatContext } from '@/services/developerApi/chat';
+import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
 import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
 import { DevApiError, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
@@ -101,6 +101,7 @@ function userView(u: EndUser) {
     completion_tokens: u.completionTokens,
     total_tokens: u.promptTokens + u.completionTokens,
     cost_usd: microsToUsd(u.costMicros),
+    weak_topics: (u.weakTopics ?? []).map((w) => w.topic),
     first_seen_at: iso(u.firstSeenAt),
     last_seen_at: iso(u.lastSeenAt),
   };
@@ -177,6 +178,9 @@ function normalizeChatBody(raw: unknown): unknown {
   const body = { ...(raw as Record<string, unknown>) };
   if (typeof body.message === 'string' && body.messages === undefined) body.messages = [{ role: 'user', content: body.message }];
   if (typeof body.user === 'string') body.user = { id: body.user };
+  // `user_id` is accepted as another way to name the student.
+  if (typeof body.user_id === 'string' && body.user === undefined) body.user = { id: body.user_id };
+  delete body.user_id;
   delete body.message;
   return body;
 }
@@ -187,7 +191,7 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
   // A session is bound to one end user; a secret-key call names its own.
   const endUser = session ? { id: session.endUserId, email: session.email, name: session.name } : body.user;
   if (!endUser) throw new DevApiError(400, 'user_required', 'Send "user": an id for the student (any stable string from your app).');
-  const ctx: ChatContext = { partner, keyId, via, endUser, body, messages: buildMessages(body) };
+  const ctx = await prepareChat({ partner, keyId, via, endUser, body });
 
   requireFunds(partner);
   const release = takeSlot(partner._id);
@@ -195,7 +199,7 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
     await reserveMessage(partner, endUser.id);
     if (!body.stream) {
       const out = await completeChat(ctx);
-      res.json({ id: out.id, reply: out.content, model: out.model, usage: out.usage, cost_usd: out.cost_usd });
+      res.json({ id: out.id, reply: out.content, session_id: out.session_id, suggested_topics: out.suggested_topics, weak_topics: out.weak_topics, model: out.model, usage: out.usage, cost_usd: out.cost_usd });
       return;
     }
     res.status(200).set({
@@ -210,7 +214,7 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
     };
     try {
       const out = await streamChat(ctx, (text) => send({ type: 'delta', text }));
-      send({ type: 'done', id: out.id, model: out.model, usage: out.usage, cost_usd: out.cost_usd });
+      send({ type: 'done', id: out.id, session_id: out.session_id, suggested_topics: out.suggested_topics, weak_topics: out.weak_topics, model: out.model, usage: out.usage, cost_usd: out.cost_usd });
     } catch (error) {
       const e = error instanceof DevApiError ? error : new DevApiError(502, 'upstream_error', 'The tutor could not answer right now. Please try again.');
       send({ type: 'error', code: e.code, message: e.message });
@@ -492,8 +496,9 @@ export function createDeveloperRouter(): Router {
   v1.post('/chat', json, developerApiAuth({ allowSession: true }), chatHandler);
 
   const secret = developerApiAuth();
+  // One-hour token for the widget. `/sessions` is the older name for the same thing.
   v1.post(
-    '/sessions',
+    ['/widget-tokens', '/sessions'],
     json,
     secret,
     asyncWrapper(async (req: Request, res: Response) => {
@@ -501,6 +506,58 @@ export function createDeveloperRouter(): Router {
       const { user } = sessionBody.parse(req.body);
       const session = mintSession({ partnerId: partner._id, keyId, endUserId: user.id, email: user.email ?? null, name: user.name ?? null });
       res.json({ token: session.token, expires_at: iso(session.expiresAt), expires_in: DEV_LIMITS.sessionTtlSec, partner_id: partner._id });
+    }),
+  );
+  // Saved conversations (chat with `session_id`).
+  const sessionParam = z.string().regex(/^[\w.:-]{1,100}$/);
+  v1.get(
+    '/sessions/:sessionId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const id = sessionParam.safeParse(req.params.sessionId);
+      const session = id.success ? await devStore().getChatSession(partner._id, id.data) : null;
+      if (!session) throw new DevApiError(404, 'session_not_found', 'No such session.');
+      res.json({
+        session_id: session.sessionId,
+        user_id: session.endUserId,
+        created_at: iso(session.createdAt),
+        updated_at: iso(session.updatedAt),
+        messages: session.messages.map((m) => ({ role: m.role, content: m.content, at: iso(m.at) })),
+      });
+    }),
+  );
+  v1.delete(
+    '/sessions/:sessionId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const id = sessionParam.safeParse(req.params.sessionId);
+      if (id.success) await devStore().deleteChatSession(partner._id, id.data);
+      res.json({ deleted: true });
+    }),
+  );
+  v1.get(
+    '/weak-topics/:userId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const user = await devStore().getEndUser(auth(req).partner._id, String(req.params.userId));
+      res.json({ user_id: String(req.params.userId), weak_topics: (user?.weakTopics ?? []).map((w) => ({ topic: w.topic, source: w.source, added_at: iso(w.at) })) });
+    }),
+  );
+  v1.delete(
+    '/weak-topics/:userId',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const userId = String(req.params.userId);
+      // Send { "topic": "…" } to remove one (the student has mastered it), or nothing to clear the list.
+      const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim().toLowerCase() : null;
+      const user = await devStore().getEndUser(partner._id, userId);
+      const left = topic ? (user?.weakTopics ?? []).filter((w) => w.topic.toLowerCase() !== topic) : [];
+      if (user) await devStore().setWeakTopics(partner._id, userId, left);
+      res.json({ user_id: userId, weak_topics: left.map((w) => ({ topic: w.topic, source: w.source, added_at: iso(w.at) })) });
     }),
   );
   v1.get('/me', secret, asyncWrapper(async (req, res) => void res.json(partnerView(auth(req).partner))));

@@ -23,6 +23,9 @@ function chatBody(input, options) {
   const body = Array.isArray(input) ? { messages: input } : { message: String(input) };
   if (o.user) body.user = o.user;
   if (o.context) body.context = o.context;
+  if (o.session) body.session_id = o.session;
+  if (o.level) body.level = o.level;
+  if (o.weakTopics) body.weak_topics = o.weakTopics;
   if (o.maxTokens) body.max_tokens = o.maxTokens;
   return body;
 }
@@ -59,7 +62,12 @@ class Learnrithm {
     return res;
   }
 
-  /** Ask the tutor. `input` is a question, or a [{ role, content }] conversation. Returns { reply, usage, cost_usd, id }. */
+  /**
+   * Ask the tutor. `input` is a question, or a [{ role, content }] conversation.
+   * Options: user (required), session (an id of yours: Kito then remembers the
+   * conversation), level ("JAMB", "Grade 8"…), weakTopics, context.
+   * Returns { reply, suggested_topics, weak_topics, session_id, usage, cost_usd, id }.
+   */
   async ask(input, options) {
     return (await this._request('POST', '/chat', chatBody(input, options))).json();
   }
@@ -83,8 +91,29 @@ class Learnrithm {
   }
 
   /** One-hour token for the drop-in chat widget, for one student. `user` is an id or { id, email, name }. */
+  async createWidgetToken(user) {
+    return (await this._request('POST', '/widget-tokens', { user })).json();
+  }
+  /** Older name for createWidgetToken. */
   async createSession(user) {
-    return (await this._request('POST', '/sessions', { user })).json();
+    return this.createWidgetToken(user);
+  }
+
+  /** The saved messages of a conversation started with the `session` option. */
+  async session(id) {
+    return (await this._request('GET', '/sessions/' + encodeURIComponent(id))).json();
+  }
+  /** Forget a saved conversation. */
+  async endSession(id) {
+    return (await this._request('DELETE', '/sessions/' + encodeURIComponent(id))).json();
+  }
+  /** Topics a student finds hard (sent by you, or picked up in chat). */
+  async weakTopics(userId) {
+    return (await this._request('GET', '/weak-topics/' + encodeURIComponent(userId))).json();
+  }
+  /** Remove one weak topic (pass `topic`), or clear the student's list. */
+  async clearWeakTopics(userId, topic) {
+    return (await this._request('DELETE', '/weak-topics/' + encodeURIComponent(userId), topic ? { topic } : {})).json();
   }
 
   /** Messages, tokens and cost per day. */

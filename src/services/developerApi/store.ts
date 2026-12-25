@@ -77,6 +77,25 @@ export interface EndUser {
   costMicros: number;
   firstSeenAt: number;
   lastSeenAt: number;
+  /** Topics this student finds hard: sent by the partner or picked up in chat. */
+  weakTopics: WeakTopic[];
+}
+
+export interface WeakTopic {
+  topic: string;
+  source: 'partner' | 'chat';
+  at: number;
+}
+
+/** A saved conversation, so a partner can send one message at a time. */
+export interface ChatSession {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  sessionId: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string; at: number }>;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface DailyUsage {
@@ -153,10 +172,12 @@ interface Colls {
   topups: Coll;
   accounts: Coll;
   sessions: Coll;
+  chatSessions: Coll;
 }
 
 export class DevStore {
   private lastPrune = 0;
+  private lastSessionPrune = 0;
   constructor(private readonly c: Colls) {}
 
   // ── Partners ──────────────────────────────────────────────────────────────
@@ -281,6 +302,29 @@ export class DevStore {
     return row ? fillEndUser(row) : null;
   }
 
+  // ── Chat sessions and weak topics ────────────────────────────────────────
+  getChatSession(partnerId: string, sessionId: string): Promise<ChatSession | null> {
+    return this.c.chatSessions.findOne({ _id: `${partnerId}:${sessionId}` }) as Promise<ChatSession | null>;
+  }
+  async saveChatSession(session: ChatSession): Promise<void> {
+    const { _id, partnerId, endUserId, sessionId, createdAt, ...rest } = session;
+    await this.c.chatSessions.findAndModify({ _id }, { $set: rest, $setOnInsert: { partnerId, endUserId, sessionId, createdAt } }, true);
+    if (session.updatedAt - this.lastSessionPrune > PRUNE_EVERY_MS) {
+      this.lastSessionPrune = session.updatedAt;
+      void this.c.chatSessions.deleteMany({ updatedAt: { $lt: session.updatedAt - LOG_RETENTION_MS } }).catch(() => undefined);
+    }
+  }
+  async deleteChatSession(partnerId: string, sessionId: string): Promise<void> {
+    await this.c.chatSessions.deleteMany({ _id: `${partnerId}:${sessionId}` });
+  }
+  async setWeakTopics(partnerId: string, endUserId: string, weakTopics: WeakTopic[], now = Date.now()): Promise<void> {
+    await this.c.endUsers.findAndModify(
+      { _id: `${partnerId}:${endUserId}` },
+      { $set: { weakTopics }, $setOnInsert: { partnerId, endUserId, firstSeenAt: now, lastSeenAt: now } },
+      true,
+    );
+  }
+
   // ── Dashboard accounts ───────────────────────────────────────────────────
   /** False when the email already has an account. */
   createAccount(account: DevAccount): Promise<boolean> {
@@ -341,6 +385,7 @@ function fillEndUser(row: Doc): EndUser {
     promptTokens: 0,
     completionTokens: 0,
     costMicros: 0,
+    weakTopics: [] as WeakTopic[],
     ...row,
   } as EndUser;
 }
@@ -356,6 +401,7 @@ const NAMES: Record<keyof Colls, string> = {
   topups: 'devapi_topups',
   accounts: 'devapi_accounts',
   sessions: 'devapi_dash_sessions',
+  chatSessions: 'devapi_chat_sessions',
 };
 
 function build(make: (name: string) => Coll): DevStore {

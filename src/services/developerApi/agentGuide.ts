@@ -26,25 +26,36 @@ Content-Type: application/json
 { "message": "What is photosynthesis?", "user": "student_42" }
 
 Response 200:
-{ "id": "req_...", "reply": "...", "model": "kito-tutor-1",
+{ "id": "req_...", "reply": "...", "session_id": null,
+  "suggested_topics": ["Chloroplast structure", "Light-dependent reactions"], "weak_topics": [],
+  "model": "kito-tutor-1",
   "usage": { "prompt_tokens": 120, "completion_tokens": 180, "total_tokens": 300, "estimated": false },
   "cost_usd": 0.00033 }
 
 ## Chat options
 - "message": string. One question. OR
 - "messages": [{ "role": "user" | "assistant", "content": string }] for a conversation (max 20 messages, 4000 characters each, last one from the user).
-- "user": string id, or { "id": string, "email"?: string, "name"?: string }. Required.
+- "user": string id, or { "id": string, "email"?: string, "name"?: string }. Required. ("user_id": string also works.)
+- "session_id": optional id of yours (letters, digits, . _ : -). The conversation is saved under it, so each later call sends only the new "message".
+- "level": optional, the student's level or exam, e.g. "JAMB", "WAEC", "NECO", "POST-UTME", "Grade 8".
+- "weak_topics": optional array of topics the student finds hard. Remembered per student; Kito also adds topics the student says they struggle with.
 - "context": optional string (max 600 characters) describing what the student is looking at, e.g. "Grade 8 biology, lesson: photosynthesis".
 - "stream": true for Server-Sent Events. Each event is a line "data: {json}" followed by a blank line:
     {"type":"delta","text":"..."}   repeated
-    {"type":"done","id":"...","usage":{...},"cost_usd":0.0003}
+    {"type":"done","id":"...","session_id":"...","suggested_topics":[...],"weak_topics":[...],"usage":{...},"cost_usd":0.0003}
     {"type":"error","code":"...","message":"..."}
 - "max_tokens": optional, 16 to 800 (default 500).
 
 ## Drop-in chat widget (no UI work)
-1. On your server: POST /v1/sessions with { "user": { "id": "student_42", "name": "Ada" } } -> { "token": "lrn_sess_...", "expires_in": 3600 }
+1. On your server: POST /v1/widget-tokens with { "user": { "id": "student_42", "name": "Ada" } } -> { "token": "lrn_sess_...", "expires_in": 3600 }
 2. In your page: <script src="https://api.learnrithm.com/widget.js" data-token="lrn_sess_..." data-color="#4f46e5"></script>
 The token lasts one hour and works for that one student only. Your site's address must be on your account's allowed list (ask Learnrithm to add it).
+
+## Sessions and weak topics
+GET /v1/sessions/SESSION_ID        the saved messages of a conversation
+DELETE /v1/sessions/SESSION_ID     forget it
+GET /v1/weak-topics/USER_ID        topics this student finds hard: [{ "topic", "source": "partner" | "chat", "added_at" }]
+DELETE /v1/weak-topics/USER_ID     body { "topic": "..." } removes one; no body clears the list
 
 ## Your data
 GET /v1/usage?days=30       messages, tokens and cost per day

@@ -24,15 +24,22 @@ or mobile app code.
 // Stream the answer as it is written
 for await (const text of kito.stream('Explain fractions', { user: 'student_42' })) process.stdout.write(text);
 
-// Keep a conversation going
-await kito.ask([
-  { role: 'user', content: 'What is a noun?' },
-  { role: 'assistant', content: 'A noun names a person, place or thing.' },
-  { role: 'user', content: 'Give me three examples.' },
-], { user: { id: 'student_42', email: 'ada@example.com', name: 'Ada' }, context: 'Grade 4 English, lesson: parts of speech' });
+// Keep a conversation going: give it a session id and Kito remembers the rest
+const turn = await kito.ask("I'm weak in photosynthesis, teach me", {
+  user: { id: 'student_42', email: 'ada@example.com', name: 'Ada' },
+  session: 'sess_abc',
+  level: 'JAMB',
+});
+turn.reply;             // Kito teaches one step and asks a check question
+turn.suggested_topics;  // ['Chloroplast structure', 'Light-dependent reactions']
+turn.weak_topics;       // ['photosynthesis'] remembered for this student
+await kito.ask('It happens in the chloroplast?', { user: 'student_42', session: 'sess_abc' });
+
+await kito.session('sess_abc');        // the saved messages
+await kito.weakTopics('student_42');   // what this student finds hard
 
 // Drop-in chat widget: make a token on your server, put it in your page
-const { token } = await kito.createSession({ id: 'student_42', name: 'Ada' });
+const { token } = await kito.createWidgetToken({ id: 'student_42', name: 'Ada' });
 // <script src="https://api.learnrithm.com/widget.js" data-token="TOKEN"></script>
 
 // Your numbers
