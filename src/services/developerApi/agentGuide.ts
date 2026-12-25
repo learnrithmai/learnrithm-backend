@@ -83,6 +83,12 @@ GET /v1/courses?user=ID          that student's courses, newest first
 POST /v1/courses/ID/progress     { "lesson_id": "m1l1", "completed"?: true, "answer"?: "B" | 1 | "option text" }  marks the lesson done; with "answer" the check question is scored and counts toward mastery
 DELETE /v1/courses/ID
 
+## Webhooks (optional; saves polling)
+Set one https address in the dashboard (Webhooks page). Learnrithm POSTs JSON events to it:
+  { "id": "evt_...", "type": "course.ready" | "course.failed" | "credits.added" | "credits.low" | "credits.exhausted" | "ping", "created_at": ISO_TIME, "data": {...} }
+Headers: webhook-id, webhook-timestamp (unix seconds), webhook-signature: "v1," + base64(HMAC_SHA256(key, id + "." + timestamp + "." + raw_body)), where key = base64-decode of the signing secret without its "whsec_" prefix.
+Verify the signature on the RAW body and reject timestamps older than 5 minutes. Answer 2xx within 5 seconds. Failed deliveries are retried after 5 s and 30 s with the same webhook-id, so make handling idempotent. Everything in an event can also be read from the API.
+
 ## Your data
 GET /v1/usage?days=30       messages, tokens and cost per day
 GET /v1/logs?limit=50&user=ID&before=ISO_TIME   every request, newest first

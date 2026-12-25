@@ -9,6 +9,8 @@ const alerts = vi.hoisted(() => ({ sendAlert: vi.fn() }));
 vi.mock('@/services/monitoring/alerts', () => alerts);
 vi.mock('@/utils/paystackUtils', () => ({ paystackService: { initializeTransaction: vi.fn(), verifyTransaction: vi.fn() } }));
 vi.mock('@/config/db/prisma', () => ({ default: {}, prisma: {} }));
+const mail = vi.hoisted(() => ({ sendVerificationEmail: vi.fn(async () => undefined), sendPasswordResetEmail: vi.fn(async () => undefined), dashboardUrl: () => 'https://developers.learnrithm.com' }));
+vi.mock('@/services/developerApi/emails', () => mail);
 
 import { createDeveloperRouter } from '@/routes/developers';
 import { resetGuards } from '@/services/developerApi/guard';
@@ -29,6 +31,9 @@ const get = (path: string, token: string) => request(app).get(`/developers/dashb
 async function account(over: Record<string, unknown> = {}) {
   const res = await post('/signup', signupBody(over));
   expect(res.status).toBe(201);
+  // Confirm the email, as the developer would from the link, so keys and payments are open.
+  const link = mail.sendVerificationEmail.mock.calls.at(-1) as unknown as [string, string, string];
+  expect((await post('/verify-email', { token: link[2] })).status).toBe(200);
   return { token: res.body.token as string, partnerId: res.body.partner.id as string, email: res.body.account.email as string };
 }
 

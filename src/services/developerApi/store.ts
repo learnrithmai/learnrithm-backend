@@ -29,7 +29,25 @@ export interface Partner {
   /** Keep message text in request logs (off = metadata only). */
   logContent: boolean;
   widgetColor: string | null;
+  /** Where events are sent (https), and the signing secret, encrypted (see webhooks.ts). */
+  webhookUrl?: string | null;
+  webhookSecret?: string | null;
   createdAt: number;
+}
+
+/** The outcome of sending one event to a partner's webhook. */
+export interface WebhookDelivery {
+  _id: string;
+  partnerId: string;
+  eventId: string;
+  type: string;
+  url: string;
+  status: 'delivered' | 'failed';
+  httpStatus: number | null;
+  attempts: number;
+  ms: number;
+  error: string | null;
+  at: number;
 }
 
 export interface ApiKey {
@@ -141,6 +159,18 @@ export interface DevAccount {
   partnerId: string;
   createdAt: number;
   lastLoginAt: number | null;
+  /** When the address was confirmed. Null: not yet. Missing: an account from before confirmation existed (treated as confirmed). */
+  emailVerifiedAt?: number | null;
+}
+
+/** A one-time link sent by email. Only the SHA-256 of the token is stored. */
+export interface EmailToken {
+  _id: string;
+  accountId: string;
+  kind: 'verify' | 'reset';
+  createdAt: number;
+  expiresAt: number;
+  usedAt: number | null;
 }
 
 export interface DashSession {
@@ -297,6 +327,8 @@ export interface Colls {
   mastery: Coll;
   attempts: Coll;
   courses: Coll;
+  emailTokens: Coll;
+  webhookDeliveries: Coll;
 }
 
 export class DevStore {
@@ -462,7 +494,7 @@ export class DevStore {
   getAccount(id: string): Promise<DevAccount | null> {
     return this.c.accounts.findOne({ _id: id }) as Promise<DevAccount | null>;
   }
-  async updateAccount(id: string, patch: Partial<Pick<DevAccount, 'passwordHash' | 'lastLoginAt' | 'name'>>): Promise<void> {
+  async updateAccount(id: string, patch: Partial<Pick<DevAccount, 'passwordHash' | 'lastLoginAt' | 'name' | 'emailVerifiedAt'>>): Promise<void> {
     await this.c.accounts.findAndModify({ _id: id }, { $set: patch });
   }
   async createSession(session: DashSession): Promise<void> {
@@ -537,6 +569,8 @@ const NAMES: Record<keyof Colls, string> = {
   mastery: 'devapi_mastery',
   attempts: 'devapi_attempts',
   courses: 'devapi_courses',
+  emailTokens: 'devapi_email_tokens',
+  webhookDeliveries: 'devapi_webhook_deliveries',
 };
 
 function build(make: (name: string) => Coll): DevStore {

@@ -7,6 +7,7 @@
  * provider retry or a second verify never credits twice. Amounts are taken
  * from what the provider says was PAID, never from the request.
  */
+import { emitWebhook } from './webhooks';
 import { paystackService } from '@/utils/paystackUtils';
 import logger from '@/utils/chalkLogger';
 import { escapeHtml } from '@/services/telegramBot';
@@ -19,6 +20,7 @@ export const CREDIT_PURPOSE = 'developer_credits';
 
 
 function announce(partner: Partner, amountMicros: number, provider: string): void {
+  emitWebhook(partner._id, 'credits.added', { amount_usd: microsToUsd(amountMicros), provider: provider.toLowerCase() });
   sendAlert(`💳 <b>Developer API top-up</b>\n<b>${escapeHtml(partner.name)}</b> added $${microsToUsd(amountMicros).toFixed(2)} via ${provider}.`, 'recovery');
 }
 

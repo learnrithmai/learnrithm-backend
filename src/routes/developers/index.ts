@@ -25,11 +25,12 @@ import { asyncWrapper } from '@/middleware/asyncWrapper';
 import { requireAdminKey } from '@/middleware/requireAdminKey';
 import { developerApiAuth } from '@/middleware/auth/developerApiAuth';
 import { getClientIp } from '@/utils/clientIp';
-import { DASH_PREFIX, changePassword, login, logout, resolveSession, signup } from '@/services/developerApi/accounts';
+import { DASH_PREFIX, changePassword, isEmailVerified, login, logout, requestPasswordReset, requireVerifiedEmail, resendVerification, resetPassword, resolveSession, signup, verifyEmail } from '@/services/developerApi/accounts';
+import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, setWebhook, webhookView } from '@/services/developerApi/webhooks';
 import { createCheckout, reconcilePendingTopups, settlePaystackTopup } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
 import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
-import { DevApiError, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
+import { DevApiError, HOLD, holdFunds, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
 import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
 import { MAX_QUESTIONS, generateQuestions, gradeAttempt, questionView, readDocument } from '@/services/developerApi/questions';
@@ -200,7 +201,9 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
 
   requireFunds(partner);
   const release = takeSlot(partner._id);
+  let releaseHold: () => Promise<void> = async () => undefined;
   try {
+    releaseHold = await holdFunds(partner, HOLD.chat());
     await reserveMessage(partner, endUser.id);
     if (!body.stream) {
       const out = await completeChat(ctx);
@@ -226,6 +229,7 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
     }
     res.end();
   } finally {
+    await releaseHold();
     release();
   }
 });
@@ -420,7 +424,7 @@ interface Dash {
   sessionId: string;
 }
 const dashOf = (res: Response): Dash => res.locals.dash as Dash;
-const accountView = (a: DevAccount) => ({ id: a._id, email: a.email, name: a.name, created_at: iso(a.createdAt) });
+const accountView = (a: DevAccount) => ({ id: a._id, email: a.email, name: a.name, email_verified: isEmailVerified(a), created_at: iso(a.createdAt) });
 
 const dashAuth = asyncWrapper(async (req: Request, res: Response, next: NextFunction) => {
   if (!developerApiEnabled()) throw new DevApiError(503, 'service_unavailable', 'The developer API is temporarily unavailable.');
@@ -468,7 +472,57 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
     }),
   );
 
+  // Links from email. The token in the link is the proof; no sign-in is needed.
+  dash.post(
+    '/verify-email',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { token } = z.object({ token: z.string().min(1).max(200) }).strict().parse(req.body);
+      res.json({ verified: true, email: (await verifyEmail(token, getClientIp(req))).email });
+    }),
+  );
+  dash.post(
+    '/password/forgot',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { email } = z.object({ email: z.string().trim().email().max(254) }).strict().parse(req.body);
+      await requestPasswordReset(email, getClientIp(req));
+      // The same answer whether or not the email has an account.
+      res.json({ ok: true, message: 'If that email has an account, a reset link is on its way.' });
+    }),
+  );
+  dash.post(
+    '/password/reset',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const body = z.object({ token: z.string().min(1).max(200), password }).strict().parse(req.body);
+      res.json(await resetPassword(body.token, body.password, getClientIp(req)));
+    }),
+  );
+
   dash.use(dashAuth);
+  dash.post(
+    '/verify-email/resend',
+    asyncWrapper(async (_req: Request, res: Response) => {
+      await resendVerification(dashOf(res).account);
+      res.json({ ok: true });
+    }),
+  );
+  dash.get('/webhook', asyncWrapper(async (_req, res) => void res.json({ ...webhookView(dashOf(res).partner), deliveries: await listDeliveries(dashOf(res).partner._id) })));
+  dash.post(
+    '/webhook',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { url } = z.object({ url: z.string().min(1).max(500) }).strict().parse(req.body);
+      requireVerifiedEmail(dashOf(res).account);
+      res.json(await setWebhook(dashOf(res).partner, url));
+    }),
+  );
+  dash.post('/webhook/rotate', asyncWrapper(async (_req, res) => void res.json(await rotateWebhookSecret(dashOf(res).partner))));
+  dash.post('/webhook/test', asyncWrapper(async (_req, res) => void res.json(await sendTestWebhook(dashOf(res).partner))));
+  dash.delete(
+    '/webhook',
+    asyncWrapper(async (_req: Request, res: Response) => {
+      await removeWebhook(dashOf(res).partner);
+      res.json({ removed: true });
+    }),
+  );
   dash.post('/logout', asyncWrapper(async (_req, res) => {
     await logout(dashOf(res).sessionId);
     res.json({ ok: true });
@@ -499,6 +553,7 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
     '/billing/checkout',
     asyncWrapper(async (req: Request, res: Response) => {
       const { amount_usd } = z.object({ amount_usd: z.number() }).strict().parse(req.body);
+      requireVerifiedEmail(dashOf(res).account);
       res.json(await createCheckout(dashOf(res).partner, amount_usd));
     }),
   );
@@ -507,7 +562,8 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
   dash.post(
     '/keys',
     asyncWrapper(async (req: Request, res: Response) => {
-      const { partner } = dashOf(res);
+      const { partner, account } = dashOf(res);
+      requireVerifiedEmail(account);
       const now = Date.now();
       const active = (await devStore().listKeys(partner._id)).filter((k) => !k.revokedAt && (!k.expiresAt || k.expiresAt > now));
       if (active.length >= DEV_LIMITS.maxActiveKeys) throw new DevApiError(400, 'too_many_keys', `You can have up to ${DEV_LIMITS.maxActiveKeys} active keys. Revoke one first.`);
@@ -637,7 +693,8 @@ export function createDeveloperRouter(): Router {
       const file = (req as Request & { file?: Express.Multer.File }).file;
       const source = await readDocument({ file, text: body.text, filename: body.filename });
       // Funds and the slot were taken by uploadGate, before the file was read.
-      {
+      const releaseHold = await holdFunds(partner, HOLD.questions());
+      try {
         await reserveMessage(partner, body.user.id);
         const out = await generateQuestions({ partner, keyId, via, endUserId: body.user.id }, { ...source, count: body.num_questions, difficulty: body.difficulty, level: body.level, topic: body.topic });
         res.status(201).json({
@@ -649,6 +706,8 @@ export function createDeveloperRouter(): Router {
           usage: out.billed.usage,
           cost_usd: out.billed.cost_usd,
         });
+      } finally {
+        await releaseHold();
       }
     }),
   );

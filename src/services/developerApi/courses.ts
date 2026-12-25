@@ -14,10 +14,11 @@
 import { z } from 'zod';
 import openaiService from '@/services/openai/openaiService';
 import logger from '@/utils/chalkLogger';
-import { DevApiError } from './guard';
+import { DevApiError, HOLD, holdFunds } from './guard';
 import { recordEvidence } from './learning';
 import { recordAction, resolveAnswer, type ActionContext } from './questions';
 import { devStore, newId, type Course, type CourseLesson, type Partner } from './store';
+import { emitWebhook } from './webhooks';
 
 export const COURSE_LIMITS = { maxModules: 8, maxLessonsPerModule: 5, sourceChars: 24_000 };
 const STALE_MS = 6 * 60_000;
@@ -118,18 +119,23 @@ async function save(course: Course, set: Partial<Course>): Promise<void> {
   await devStore().colls.courses.findAndModify({ _id }, { $set: rest });
 }
 
-/** True while the partner can still pay (free accounts always can). Reads the balance fresh. */
-async function hasFunds(partner: Partner): Promise<boolean> {
-  if (partner.billingMode !== 'credits') return true;
-  const fresh = (await devStore().colls.partners.findOne({ _id: partner._id })) as Partner | null;
-  return !!fresh && fresh.enabled !== false && fresh.balanceMicros > 0;
-}
-
 /** Writes the course. Never throws: the outcome is saved on the course. `done` always runs (it frees the partner's slot). */
 export async function runCourseBuild(ctx: ActionContext, course: Course, input: CourseInput, done: () => void): Promise<void> {
-  const fail = (code: string, message: string) => save(course, { status: 'failed', error: { code, message } });
+  const fail = async (code: string, message: string) => {
+    await save(course, { status: 'failed', error: { code, message } });
+    emitWebhook(course.partnerId, 'course.failed', { course_id: course._id, user_id: course.endUserId, error: { code, message } });
+  };
+  // Each model call sets aside its worst-case cost first, so a course cannot spend credits the account does not have.
+  let outOfFunds = false;
   const call = async (system: string, ask: string, maxTokens: number, label: string) => {
     const startedAt = Date.now();
+    let releaseHold: () => Promise<void>;
+    try {
+      releaseHold = await holdFunds(ctx.partner, HOLD.courseStep());
+    } catch {
+      outOfFunds = true;
+      return null;
+    }
     try {
       const result = await openaiService.chatCompletion(
         [
@@ -145,8 +151,11 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
     } catch (error) {
       await recordAction(ctx, { kind: 'course', promptChars: system.length + ask.length, outputChars: 0, input: label, output: '', startedAt, error: error instanceof Error ? error.message : String(error) });
       return null;
+    } finally {
+      await releaseHold();
     }
   };
+  const NO_FUNDS = 'The account ran out of API credits while the course was being written. Add credits and create it again.';
 
   try {
     const notes = input.notes ? input.notes.slice(0, COURSE_LIMITS.sourceChars) : '';
@@ -164,6 +173,7 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
     const outline = rawOutline.safeParse(
       await call(OUTLINE_PROMPT, [`Plan exactly ${input.modules} modules with ${input.lessonsPerModule} lessons each.`, about, notes ? `Notes:\n${quote(notes)}` : ''].filter(Boolean).join('\n'), 1800, `Course outline: ${input.topic ?? 'from notes'}`),
     );
+    if (outOfFunds) return void (await fail('insufficient_credits', NO_FUNDS));
     if (!outline.success) return void (await fail('upstream_error', 'The course could not be planned right now. Please try again.'));
     const modules = outline.data.modules.slice(0, input.modules).map((m, mi) => ({
       id: `m${mi + 1}`,
@@ -177,7 +187,6 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
     // 2. Lessons, one module per call, saved as each finishes so progress shows while polling.
     const plan = modules.map((m, i) => `${i + 1}. ${m.title}: ${m.lessons.map((l) => l.title).join('; ')}`).join('\n');
     for (const module of modules) {
-      if (!(await hasFunds(ctx.partner))) return void (await fail('insufficient_credits', 'The account ran out of API credits while the course was being written. Add credits and create it again.'));
       const ask = [
         `Course: ${JSON.stringify(course.title)}.`,
         about,
@@ -189,10 +198,11 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
         .join('\n');
       let written: unknown[] = [];
       // One retry: a module with no lessons would leave a hole in the course.
-      for (let attempt = 0; attempt < 2 && !written.length; attempt++) {
+      for (let attempt = 0; attempt < 2 && !written.length && !outOfFunds; attempt++) {
         const out = (await call(LESSON_PROMPT, ask, Math.min(module.lessons.length * 900 + 300, 6000), `Course lessons: ${module.title}`)) as { lessons?: unknown[] } | null;
         written = Array.isArray(out?.lessons) ? out.lessons : [];
       }
+      if (outOfFunds) return void (await fail('insufficient_credits', NO_FUNDS));
       module.lessons.forEach((lesson, i) => {
         const parsed = rawLesson.safeParse(written[i]);
         if (!parsed.success) return;
@@ -210,6 +220,7 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
     // Lessons that could not be written are dropped so a ready course has no empty lessons.
     const kept = modules.map((m) => ({ ...m, lessons: m.lessons.filter((l) => l.content) })).filter((m) => m.lessons.length);
     await save(course, { status: 'ready', modules: kept, lessonsTotal: course.lessonsReady });
+    emitWebhook(course.partnerId, 'course.ready', { course_id: course._id, user_id: course.endUserId, title: course.title, lessons_total: course.lessonsTotal });
   } catch (error) {
     logger.error('DeveloperApi', `course ${course._id} failed: ${error instanceof Error ? error.message : String(error)}`);
     await fail('upstream_error', 'The course could not be written right now. Please try again.').catch(() => undefined);

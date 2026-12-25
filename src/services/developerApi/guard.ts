@@ -7,8 +7,9 @@
 import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { sendAlert } from '@/services/monitoring/alerts';
 import { escapeHtml } from '@/services/telegramBot';
-import { DEV_LIMITS, globalDailyMessageCap, microsToUsd } from './config';
+import { DEV_LIMITS, costMicros, globalDailyMessageCap, microsToUsd } from './config';
 import { dayOf, devStore, type Partner } from './store';
+import { emitBalanceWebhook } from './webhooks';
 
 const perKey = new RateLimiterMemory({ keyPrefix: 'dev_key', points: DEV_LIMITS.requestsPerMinutePerKey, duration: 60 });
 const perSession = new RateLimiterMemory({ keyPrefix: 'dev_sess', points: DEV_LIMITS.requestsPerMinutePerSession, duration: 60 });
@@ -122,6 +123,42 @@ export function requireFunds(partner: Partner): void {
   if (partner.billingMode === 'credits' && partner.balanceMicros <= 0) {
     throw new DevApiError(402, 'insufficient_credits', 'This account is out of API credits. Add credits to continue.');
   }
+}
+
+/** The most one call of each kind can cost, in micro-dollars, at the current token prices. */
+export const HOLD = {
+  chat: () => costMicros(16_000, DEV_LIMITS.maxMaxTokens),
+  questions: () => costMicros(8_000, 8_000),
+  courseStep: () => costMicros(9_000, 6_000),
+};
+
+/**
+ * Sets aside the most this call can cost before the model is called, so
+ * requests running at the same moment cannot spend the same credits twice and
+ * take the balance below zero. The real cost is charged when the call ends
+ * (chat `settle`, `recordAction`); the returned function then gives the hold
+ * back. Free accounts hold nothing.
+ */
+export async function holdFunds(partner: Partner, holdMicros: number): Promise<() => Promise<void>> {
+  if (partner.billingMode !== 'credits' || holdMicros <= 0) return async () => undefined;
+  const store = devStore();
+  const after = await store.adjustBalance(partner._id, -holdMicros);
+  if (after === null || after < 0) {
+    if (after !== null) await store.adjustBalance(partner._id, holdMicros);
+    throw new DevApiError(402, 'insufficient_credits', 'This account does not have enough API credits for this request. Add credits to continue.');
+  }
+  let released = false;
+  return async () => {
+    if (released) return;
+    released = true;
+    try {
+      const balance = await store.adjustBalance(partner._id, holdMicros);
+      // The true balance, now that nothing is set aside for this call.
+      if (balance !== null) emitBalanceWebhook(partner._id, balance);
+    } catch {
+      // The hold stays taken; the nightly reading of the ledger against the balance would show it.
+    }
+  };
 }
 
 export function alertLowBalance(partner: Partner, balanceMicros: number, now = Date.now()): void {

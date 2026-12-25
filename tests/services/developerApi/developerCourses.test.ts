@@ -69,13 +69,15 @@ describe('courses', () => {
   it('charges credits for every call and stops when they run out', async () => {
     await request(app).patch(`/developers/admin/partners/${partnerId}`).set(ADMIN).send({ billingMode: 'credits' });
     expect((await request(app).post('/developers/v1/courses').set(A()).send({ user: 'stu_1', topic: 'Algebra' })).status).toBe(402);
-    // Enough for the outline only: the first lesson call is never made.
-    await store.adjustBalance(partnerId, 500);
+    // Enough to set aside one call's worst case, but not a second after the outline is paid for.
+    await store.adjustBalance(partnerId, 14_000);
     const res = await request(app).post('/developers/v1/courses').set(A()).send({ user: 'stu_1', topic: 'Algebra', num_modules: 2, lessons_per_module: 2 });
     expect(res.status).toBe(202);
     const course = await ready(res.body.course_id);
     expect(course).toMatchObject({ status: 'failed', error: { code: 'insufficient_credits' } });
     expect(ai.chatCompletion).toHaveBeenCalledTimes(1);
+    // Only the outline was charged, and the holds were all given back.
+    expect((await store.getPartner(partnerId))!.balanceMicros).toBe(13_000);
   });
 
   it('builds from saved notes and refuses another build for the same student meanwhile', async () => {

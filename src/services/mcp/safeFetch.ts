@@ -80,7 +80,8 @@ export class SafeFetchError extends Error {
 
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void;
 
-function publicOnlyLookup(hostname: string, options: dns.LookupOptions, callback: LookupCallback): void {
+/** A dns.lookup that fails unless every address the name resolves to is public. Also used for developer webhooks. */
+export function publicOnlyLookup(hostname: string, options: dns.LookupOptions, callback: LookupCallback): void {
   dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
     if (err) return callback(err, []);
     if (addresses.length === 0 || addresses.some((entry) => !isPublicAddress(entry.address))) {
