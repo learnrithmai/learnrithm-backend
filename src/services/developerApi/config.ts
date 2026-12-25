@@ -78,7 +78,7 @@ export function signupTrialUsd(): number {
 }
 /** Where a new developer books an onboarding call with the founder. Empty turns the invitation off. */
 export function onboardingCallUrl(): string {
-  return (process.env.DEVELOPER_ONBOARDING_CALL_URL ?? 'https://learnrithmai.neetocal.com/developers').trim();
+  return (process.env.DEVELOPER_ONBOARDING_CALL_URL ?? 'https://meetings.learnrithm.com/developers').trim();
 }
 /** Who the welcome email is from. Replies go to this address. */
 export function founderIdentity(): { name: string; firstName: string; from: string; email: string } {

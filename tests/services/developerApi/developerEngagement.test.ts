@@ -250,13 +250,13 @@ describe('welcome email from the founder', () => {
     const welcome = mails()[1];
     expect(welcome).toMatchObject({ to: 'ada@brightpath.test', subject: 'Welcome to Learnrithm AI, Ada', from: 'Peter Okafor <peter@learnrithm.com>', replyTo: 'peter@learnrithm.com' });
     expect(welcome.text).toContain("I'm Peter, the founder of Learnrithm AI");
-    expect(welcome.text).toContain('https://learnrithmai.neetocal.com/developers');
+    expect(welcome.text).toContain('https://meetings.learnrithm.com/developers');
     expect(welcome.text).toContain('weekdays between 9 and 11pm West Africa Time');
     expect(welcome.text).toContain('https://developers.learnrithm.com/docs');
     expect(welcome.text).toContain('Peter Okafor\nFounder, Learnrithm AI');
     // A company name is text, never markup.
     expect(welcome.html).toContain('BrightPath &lt;b&gt;Ltd&lt;/b&gt;');
-    expect(welcome.html).toContain('<a href="https://learnrithmai.neetocal.com/developers"');
+    expect(welcome.html).toContain('<a href="https://meetings.learnrithm.com/developers"');
 
     // Resetting the password later does not send it again.
     await post('/password/forgot', { email: 'ada@brightpath.test' });
