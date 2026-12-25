@@ -252,7 +252,11 @@ export function questionView(q: LearnQuestion) {
 }
 
 // ── Scoring ─────────────────────────────────────────────────────────────────
-export async function gradeAttempt(partnerId: string, endUserId: string, answers: Array<{ question_id: string; answer: unknown }>) {
+/**
+ * Scores answers and records them as evidence. A student can normally answer only the questions made from their own
+ * notes; `allowed` (an assignment's question ids) lets them answer those of the partner's questions instead.
+ */
+export async function gradeAttempt(partnerId: string, endUserId: string, answers: Array<{ question_id: string; answer: unknown }>, allowed?: Set<string>) {
   const store = devStore();
   const now = Date.now();
   const attemptId = newId('att');
@@ -264,7 +268,7 @@ export async function gradeAttempt(partnerId: string, endUserId: string, answers
     seen.add(item.question_id);
     const q = (await store.colls.questions.findOne({ _id: item.question_id })) as LearnQuestion | null;
     // A question of another partner or another student is simply not found.
-    if (!q || q.partnerId !== partnerId || q.endUserId !== endUserId) throw new DevApiError(404, 'question_not_found', `No such question for this user: ${String(item.question_id).slice(0, 60)}`);
+    if (!q || q.partnerId !== partnerId || (allowed ? !allowed.has(q._id) : q.endUserId !== endUserId)) throw new DevApiError(404, 'question_not_found', `No such question for this user: ${String(item.question_id).slice(0, 60)}`);
     documentId = documentId ?? q.documentId;
     const chosen = resolveAnswer(q.options, item.answer);
     results.push({ q, chosen, correct: chosen === q.answerIndex });

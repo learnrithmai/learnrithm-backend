@@ -111,6 +111,12 @@ const m = await kito.mastery('student_42');
 | `GET /v1/courses?user=ID` | A student's courses |
 | `POST /v1/courses/ID/progress` | `{ lesson_id, completed?, answer? }` marks a lesson done; `answer` scores the check question into mastery |
 | `DELETE /v1/courses/ID` | Delete a course |
+| `GET /v1/users/ID/streak` | Days in a row the student has studied; `at_risk` when today is not counted yet |
+| `POST /v1/users/ID/streak/check-in` | Count today for learning done elsewhere; optional `timezone` |
+| `POST /v1/assignments` | Give a document's questions to up to 500 students, with an optional `due_at` |
+| `GET /v1/assignments/ID`, `GET /v1/assignments?user=ID` | Status and score per student |
+| `POST /v1/assignments/ID/submissions` | A student's answers, once; feeds mastery |
+| `GET /v1/users/ID/notifications`, `GET /v1/notifications` | What is worth telling a student now. The partner sends it |
 
 Mastery is not a quiz percentage. One right answer is about 0.55 (it might be
 a guess), cramming in one sitting is capped, "mastered" needs correct answers

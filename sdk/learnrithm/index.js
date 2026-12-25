@@ -176,6 +176,37 @@ class Learnrithm {
   async deleteCourse(courseId) {
     return (await this._request('DELETE', '/courses/' + encodeURIComponent(courseId))).json();
   }
+  /** Days in a row this student has studied. Counted automatically from chats, answers and lessons. */
+  async streak(userId) {
+    return (await this._request('GET', '/users/' + encodeURIComponent(userId) + '/streak')).json();
+  }
+  /** Count today for learning that happened outside Learnrithm. options.timezone is an IANA name such as "Africa/Lagos". */
+  async checkInStreak(userId, options) {
+    return (await this._request('POST', '/users/' + encodeURIComponent(userId) + '/streak/check-in', options || {})).json();
+  }
+  /** Give the questions of a document to a list of students: { title, document_id, user_ids, due_at?, instructions?, num_questions? }. */
+  async createAssignment(assignment) {
+    return (await this._request('POST', '/assignments', assignment)).json();
+  }
+  /** One assignment with its questions and each student's status and score. */
+  async assignment(assignmentId) {
+    return (await this._request('GET', '/assignments/' + encodeURIComponent(assignmentId))).json();
+  }
+  /** All assignments, or one student's when userId is given. */
+  async assignments(userId) {
+    return (await this._request('GET', '/assignments' + (userId ? '?user=' + encodeURIComponent(userId) : ''))).json();
+  }
+  /** Hand in a student's answers: [{ question_id, answer }]. Once per student. */
+  async submitAssignment(assignmentId, user, answers) {
+    return (await this._request('POST', '/assignments/' + encodeURIComponent(assignmentId) + '/submissions', { user, answers })).json();
+  }
+  async deleteAssignment(assignmentId) {
+    return (await this._request('DELETE', '/assignments/' + encodeURIComponent(assignmentId))).json();
+  }
+  /** What is worth telling a student now (or, with no userId, every student who has something). You send it; we only work it out. */
+  async notifications(userId) {
+    return (await this._request('GET', userId ? '/users/' + encodeURIComponent(userId) + '/notifications' : '/notifications')).json();
+  }
 
   /** Messages, tokens and cost per day. */
   async usage(options) {

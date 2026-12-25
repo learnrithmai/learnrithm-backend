@@ -15,6 +15,7 @@
 import { z } from 'zod';
 import openaiService, { type ChatMessage, type OpenAIUsage } from '@/services/openai/openaiService';
 import logger from '@/utils/chalkLogger';
+import { touchStreak } from './engagement';
 import { DEV_LIMITS, costMicros } from './config';
 import { DevApiError, alertLowBalance } from './guard';
 import { dayOf, devStore, newId, type ChatSession, type Partner, type RequestLog, type WeakTopic } from './store';
@@ -314,6 +315,8 @@ export async function settle(
       store.insertLog(log),
       store.bumpDaily(ctx.partner._id, dayOf(now), inc),
       store.recordEndUser(ctx.partner._id, ctx.endUser.id, ctx.endUser, { messages: 1, ...inc }, now),
+      // A question the tutor answered counts as studying today.
+      ...(result.error ? [] : [touchStreak(ctx.partner._id, ctx.endUser.id, { now })]),
     ]);
     if (ctx.partner.billingMode === 'credits' && cost > 0) {
       const balance = await store.adjustBalance(ctx.partner._id, -cost);

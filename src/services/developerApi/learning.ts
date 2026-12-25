@@ -11,6 +11,7 @@
  * partner + the partner's own student id.
  */
 import crypto from 'node:crypto';
+import { touchStreak } from './engagement';
 import { DEV_LIMITS } from './config';
 import { mergeWeakTopics } from './chat';
 import { estimate as estimateMastery, type MasteryEstimate } from './masteryModel';
@@ -127,6 +128,8 @@ export async function recordEvidence(partnerId: string, endUserId: string, input
     snapshots.push(snap);
   }
   await syncWeakTopics(partnerId, endUserId, snapshots, now);
+  // Answering now counts toward the streak; results imported with an older time do not.
+  if (inputs.some((input) => !input.at || now - input.at < 3_600_000)) await touchStreak(partnerId, endUserId, { now });
   return snapshots;
 }
 

@@ -10,7 +10,7 @@ vi.mock('@/services/monitoring/alerts', () => ({ sendAlert: vi.fn() }));
 vi.mock('@/utils/paystackUtils', () => ({ paystackService: { initializeTransaction: vi.fn(), verifyTransaction: vi.fn() } }));
 vi.mock('@/config/db/prisma', () => ({ default: {}, prisma: {} }));
 vi.mock('@/services/fileService', () => ({ extractTextFromFile: vi.fn() }));
-const mail = vi.hoisted(() => ({ sendVerificationEmail: vi.fn(async () => undefined), sendPasswordResetEmail: vi.fn(async () => undefined), dashboardUrl: () => 'https://developers.learnrithm.com' }));
+const mail = vi.hoisted(() => ({ sendVerificationEmail: vi.fn(async () => undefined), sendPasswordResetEmail: vi.fn(async () => undefined), sendWelcomeEmail: vi.fn(async () => undefined), dashboardUrl: () => 'https://developers.learnrithm.com' }));
 vi.mock('@/services/developerApi/emails', () => mail);
 
 import { createDeveloperRouter } from '@/routes/developers';

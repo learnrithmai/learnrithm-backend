@@ -76,6 +76,16 @@ export function signupEnabled(): boolean {
 export function signupTrialUsd(): number {
   return Math.min(num('DEVELOPER_SIGNUP_TRIAL_USD', 0), 50);
 }
+/** Where a new developer books an onboarding call with the founder. Empty turns the invitation off. */
+export function onboardingCallUrl(): string {
+  return (process.env.DEVELOPER_ONBOARDING_CALL_URL ?? 'https://learnrithmai.neetocal.com/developers').trim();
+}
+/** Who the welcome email is from. Replies go to this address. */
+export function founderIdentity(): { name: string; firstName: string; from: string; email: string } {
+  const email = (process.env.DEVELOPER_FOUNDER_EMAIL || 'peter@learnrithm.com').trim();
+  const name = (process.env.DEVELOPER_FOUNDER_NAME || 'Peter Okafor').trim();
+  return { name, firstName: name.split(' ')[0], email, from: `${name} <${email}>` };
+}
 /** Sites allowed to call the dashboard API from a browser. */
 export function dashboardOrigins(): string[] {
   return (process.env.DEVELOPER_DASHBOARD_ORIGINS || 'https://developers.learnrithm.com')

@@ -35,6 +35,47 @@ export interface Partner {
   createdAt: number;
 }
 
+/** Days in a row a student has done some learning. */
+export interface Streak {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  /** IANA zone the days are counted in. */
+  timezone: string;
+  current: number;
+  longest: number;
+  /** YYYY-MM-DD of the last active day, in `timezone`. */
+  lastDay: string;
+  activeDays: number;
+  updatedAt: number;
+}
+
+/** Questions from a document, given to a list of students. */
+export interface Assignment {
+  _id: string;
+  partnerId: string;
+  title: string;
+  instructions: string | null;
+  documentId: string;
+  topic: string;
+  questionIds: string[];
+  userIds: string[];
+  dueAt: number | null;
+  createdAt: number;
+}
+export interface AssignmentSubmission {
+  _id: string;
+  assignmentId: string;
+  partnerId: string;
+  endUserId: string;
+  score: number;
+  total: number;
+  percent: number;
+  late: boolean;
+  submittedAt: number;
+  attemptId: string | null;
+}
+
 /** The outcome of sending one event to a partner's webhook. */
 export interface WebhookDelivery {
   _id: string;
@@ -329,6 +370,9 @@ export interface Colls {
   courses: Coll;
   emailTokens: Coll;
   webhookDeliveries: Coll;
+  streaks: Coll;
+  assignments: Coll;
+  assignmentSubmissions: Coll;
 }
 
 export class DevStore {
@@ -571,6 +615,9 @@ const NAMES: Record<keyof Colls, string> = {
   courses: 'devapi_courses',
   emailTokens: 'devapi_email_tokens',
   webhookDeliveries: 'devapi_webhook_deliveries',
+  streaks: 'devapi_streaks',
+  assignments: 'devapi_assignments',
+  assignmentSubmissions: 'devapi_assignment_submissions',
 };
 
 function build(make: (name: string) => Coll): DevStore {

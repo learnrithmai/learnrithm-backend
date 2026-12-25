@@ -43,6 +43,24 @@ export interface ConceptMastery {
   trend: 'improving' | 'stable' | 'declining';
   status: 'mastered' | 'learning' | 'struggling';
 }
+export interface Streak {
+  user_id: string;
+  current: number;
+  longest: number;
+  active_today: boolean;
+  at_risk: boolean;
+  last_active_day: string | null;
+  active_days: number;
+  timezone: string;
+}
+export interface StudentNotification {
+  id: string;
+  type: 'assignment_overdue' | 'assignment_due' | 'streak_at_risk' | 'review_due' | 'struggling' | 'course_ready' | 'course_continue';
+  priority: 'high' | 'normal' | 'low';
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+}
 export interface CourseSummary {
   course_id: string;
   user_id: string;
@@ -101,6 +119,15 @@ export declare class Learnrithm {
   courses(userId?: string): Promise<{ courses: CourseSummary[] }>;
   completeLesson(courseId: string, lessonId: string, options?: { user?: string; completed?: boolean; answer?: string | number }): Promise<any>;
   deleteCourse(courseId: string): Promise<{ deleted: boolean }>;
+  streak(userId: string): Promise<Streak>;
+  checkInStreak(userId: string, options?: { timezone?: string }): Promise<Streak>;
+  createAssignment(assignment: { title: string; document_id: string; user_ids: string[]; due_at?: string; instructions?: string; num_questions?: number }): Promise<any>;
+  assignment(assignmentId: string): Promise<any>;
+  assignments(userId?: string): Promise<{ assignments: any[] }>;
+  submitAssignment(assignmentId: string, user: string, answers: Array<{ question_id: string; answer: string | number }>): Promise<any>;
+  deleteAssignment(assignmentId: string): Promise<{ deleted: boolean }>;
+  notifications(userId: string): Promise<{ user_id: string; notifications: StudentNotification[] }>;
+  notifications(): Promise<{ students_checked: number; students: Array<{ user_id: string; name: string | null; email: string | null; notifications: StudentNotification[] }> }>;
   usage(options?: { days?: number }): Promise<any>;
   logs(options?: { limit?: number; before?: string; user?: string }): Promise<any>;
   users(options?: { limit?: number; offset?: number; sort?: 'recent' | 'cost' | 'messages' }): Promise<any>;

@@ -17,7 +17,7 @@ import { escapeHtml } from '@/services/telegramBot';
 import { sendAlert } from '@/services/monitoring/alerts';
 import { DEV_LIMITS, signupEnabled, signupTrialUsd } from './config';
 import { DevApiError } from './guard';
-import { sendPasswordResetEmail, sendVerificationEmail } from './emails';
+import { sendPasswordResetEmail, sendVerificationEmail, sendWelcomeEmail } from './emails';
 import { devStore, newId, type DevAccount, type EmailToken, type Partner } from './store';
 
 export const DASH_PREFIX = 'lrn_dash_';
@@ -162,6 +162,11 @@ export async function verifyEmail(token: string, ip: string): Promise<DevAccount
   const account = await redeemEmailToken(token, 'verify', ip);
   const emailVerifiedAt = Date.now();
   await devStore().updateAccount(account._id, { emailVerifiedAt });
+  // The address is now known to be theirs: this is when the founder's welcome goes out, once.
+  if (!isEmailVerified(account)) {
+    const partner = await devStore().getPartner(account.partnerId);
+    void sendWelcomeEmail(account.email, account.name, partner?.name ?? 'your app');
+  }
   return { ...account, emailVerifiedAt };
 }
 

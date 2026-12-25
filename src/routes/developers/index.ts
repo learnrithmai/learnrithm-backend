@@ -34,6 +34,7 @@ import { DevApiError, HOLD, holdFunds, requireFunds, reserveMessage, takeSlot } 
 import { generateKey, mintSession } from '@/services/developerApi/keys';
 import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
 import { MAX_QUESTIONS, generateQuestions, gradeAttempt, questionView, readDocument } from '@/services/developerApi/questions';
+import { ASSIGNMENT_LIMITS, assignmentDetail, assignmentFor, checkInStreak, createAssignment, deleteAssignment, getStreak, listAssignments, notificationsFor, notificationsForAll, submitAssignment } from '@/services/developerApi/engagement';
 import { COURSE_LIMITS, activeBuild, courseFor, courseSummary, courseView, createCourse, listCourses, recordLessonProgress, runCourseBuild } from '@/services/developerApi/courses';
 import { dayOf, devStore, newId, type ApiKey, type DevAccount, type EndUser, type LearnDocument, type LearnQuestion, type Partner, type RequestLog } from '@/services/developerApi/store';
 import { AGENT_GUIDE } from '@/services/developerApi/agentGuide';
@@ -288,6 +289,16 @@ const progressBody = z.object({
   completed: z.boolean().default(true),
   answer: z.union([z.string().max(400), z.number()]).optional(),
 });
+const assignmentBody = z
+  .object({
+    title: z.string().trim().min(1).max(160),
+    instructions: z.string().trim().max(2000).optional(),
+    document_id: z.string().trim().min(1).max(80),
+    user_ids: z.array(endUserSchema.shape.id).min(1).max(ASSIGNMENT_LIMITS.maxStudents),
+    due_at: z.string().datetime({ offset: true }).optional(),
+    num_questions: z.number().int().min(1).max(ASSIGNMENT_LIMITS.maxQuestions).optional(),
+  })
+  .strict();
 const attemptBody = z.object({
   user: userField,
   answers: z.array(z.object({ question_id: z.string().min(1).max(80), answer: z.union([z.string().max(400), z.number()]) })).min(1).max(100),
@@ -820,6 +831,64 @@ export function createDeveloperRouter(): Router {
     asyncWrapper(async (req: Request, res: Response) => {
       const course = await courseFor(auth(req).partner, String(req.params.courseId));
       await devStore().colls.courses.deleteMany({ _id: course._id });
+      res.json({ deleted: true });
+    }),
+  );
+  // Streaks: counted automatically from activity; check-in is for learning that happened outside Learnrithm.
+  v1.get('/users/:userId/streak', secret, asyncWrapper(async (req, res) => void res.json(await getStreak(auth(req).partner._id, String(req.params.userId)))));
+  v1.post(
+    '/users/:userId/streak/check-in',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const userId = endUserSchema.shape.id.parse(String(req.params.userId));
+      const { timezone } = z.object({ timezone: z.string().trim().min(1).max(64).optional() }).strict().parse(req.body ?? {});
+      res.json(await checkInStreak(auth(req).partner._id, userId, timezone));
+    }),
+  );
+  // What is worth telling a student now. The partner sends it through its own channels.
+  v1.get('/users/:userId/notifications', secret, asyncWrapper(async (req, res) => void res.json({ user_id: String(req.params.userId), notifications: await notificationsFor(auth(req).partner._id, String(req.params.userId)) })));
+  v1.get('/notifications', secret, asyncWrapper(async (req, res) => void res.json(await notificationsForAll(auth(req).partner._id, intParam(req.query.limit, 50, 1, 100)))));
+
+  // Assignments: questions from a document, given to a list of students.
+  v1.post(
+    '/assignments',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const body = assignmentBody.parse(req.body);
+      const dueAt = body.due_at ? Date.parse(body.due_at) : null;
+      const doc = await documentFor(partner, body.document_id);
+      const created = await createAssignment(partner._id, doc, { title: body.title, instructions: body.instructions, documentId: doc._id, userIds: body.user_ids, dueAt, numQuestions: body.num_questions });
+      res.status(201).json(await assignmentDetail(created));
+    }),
+  );
+  v1.get(
+    '/assignments',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const user = typeof req.query.user === 'string' ? req.query.user : typeof req.query.user_id === 'string' ? req.query.user_id : null;
+      res.json({ assignments: await listAssignments(auth(req).partner._id, user, intParam(req.query.limit, 50, 1, 100)) });
+    }),
+  );
+  v1.get('/assignments/:assignmentId', secret, asyncWrapper(async (req, res) => void res.json(await assignmentDetail(await assignmentFor(auth(req).partner._id, String(req.params.assignmentId))))));
+  v1.post(
+    '/assignments/:assignmentId/submissions',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const assignment = await assignmentFor(auth(req).partner._id, String(req.params.assignmentId));
+      const body = attemptBody.parse(withUser(req.body));
+      res.json(await submitAssignment(assignment, body.user.id, body.answers));
+    }),
+  );
+  v1.delete(
+    '/assignments/:assignmentId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const assignment = await assignmentFor(auth(req).partner._id, String(req.params.assignmentId));
+      await deleteAssignment(assignment);
       res.json({ deleted: true });
     }),
   );

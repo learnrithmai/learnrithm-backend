@@ -83,9 +83,29 @@ GET /v1/courses?user=ID          that student's courses, newest first
 POST /v1/courses/ID/progress     { "lesson_id": "m1l1", "completed"?: true, "answer"?: "B" | 1 | "option text" }  marks the lesson done; with "answer" the check question is scored and counts toward mastery
 DELETE /v1/courses/ID
 
+## Streaks
+GET /v1/users/ID/streak                -> { "current", "longest", "active_today", "at_risk", "last_active_day", "active_days", "timezone" }
+POST /v1/users/ID/streak/check-in      body { "timezone"?: "Africa/Lagos" }  counts today for learning done outside Learnrithm, and sets the student's time zone
+A streak grows by itself when the student chats with Kito, answers questions or checks, or you report results. "at_risk": active yesterday, not yet today.
+
+## Assignments
+POST /v1/assignments   { "title": "...", "document_id": "doc_...", "user_ids": ["a", "b"] (1-500), "due_at"?: ISO_TIME, "instructions"?: "...", "num_questions"?: 1-30 }
+  -> 201 { "assignment_id": "asg_...", "questions": [...], "students": [{ "user_id", "status": "assigned" | "overdue" | "submitted" | "submitted_late", "score", "percent", "submitted_at" }], "submitted", "average_percent", "due_at", "past_due" }
+  The questions are those of the document (create them first with POST /v1/documents).
+GET /v1/assignments/ID                 the same, with every student's status
+GET /v1/assignments?user=ID            one student's assignments, each with "student": { "status", "score", "percent" }
+POST /v1/assignments/ID/submissions    { "user": "a", "answers": [{ "question_id", "answer" }] }  once per student (409 already_submitted); unanswered questions count as wrong; feeds mastery
+DELETE /v1/assignments/ID
+
+## Notifications (you send them; we work out what to say)
+GET /v1/users/ID/notifications   -> { "notifications": [{ "id", "type", "priority": "high" | "normal" | "low", "title", "body", "data" }] }
+  types: assignment_overdue, assignment_due (within 48 h), streak_at_risk, review_due, struggling, course_ready, course_continue
+GET /v1/notifications?limit=50   the same for your most recently active students, in one call (for a daily job)
+"id" stays the same while the reason stays the same, so store the ids you have sent and skip repeats. Learnrithm never contacts your students itself.
+
 ## Webhooks (optional; saves polling)
 Set one https address in the dashboard (Webhooks page). Learnrithm POSTs JSON events to it:
-  { "id": "evt_...", "type": "course.ready" | "course.failed" | "credits.added" | "credits.low" | "credits.exhausted" | "ping", "created_at": ISO_TIME, "data": {...} }
+  { "id": "evt_...", "type": "course.ready" | "course.failed" | "assignment.submitted" | "streak.milestone" | "credits.added" | "credits.low" | "credits.exhausted" | "ping", "created_at": ISO_TIME, "data": {...} }
 Headers: webhook-id, webhook-timestamp (unix seconds), webhook-signature: "v1," + base64(HMAC_SHA256(key, id + "." + timestamp + "." + raw_body)), where key = base64-decode of the signing secret without its "whsec_" prefix.
 Verify the signature on the RAW body and reject timestamps older than 5 minutes. Answer 2xx within 5 seconds. Failed deliveries are retried after 5 s and 30 s with the same webhook-id, so make handling idempotent. Everything in an event can also be read from the API.
 

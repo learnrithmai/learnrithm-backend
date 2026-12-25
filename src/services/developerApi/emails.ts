@@ -6,7 +6,7 @@
 import { sendEmail } from '@/utils/emailUtils';
 import logger from '@/utils/chalkLogger';
 import { escapeHtml } from '@/services/telegramBot';
-import { dashboardOrigins } from './config';
+import { dashboardOrigins, founderIdentity, onboardingCallUrl, publicApiUrl } from './config';
 
 export function dashboardUrl(): string {
   return dashboardOrigins()[0] || 'https://developers.learnrithm.com';
@@ -22,11 +22,11 @@ function layout(heading: string, body: string, button: { label: string; url: str
 </div>`;
 }
 
-async function send(to: string, subject: string, html: string, text: string, link: string): Promise<void> {
+async function send(to: string, subject: string, html: string, text: string, link: string, sender?: { from: string; replyTo: string }): Promise<void> {
   // Outside production there is usually no mail server: the link is logged so the flow can still be completed.
   if (process.env.NODE_ENV !== 'production') logger.info('DeveloperApi', `DEV email link for ${to}: ${link}`);
   try {
-    await sendEmail({ to, subject, html, text }, { kind: 'essential' });
+    await sendEmail({ to, subject, html, text, ...(sender ?? {}) }, { kind: 'essential' });
   } catch (error) {
     logger.error('DeveloperApi', `email "${subject}" not sent: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -44,4 +44,31 @@ export function sendPasswordResetEmail(to: string, name: string, token: string):
   const body = `Hi ${name}, we received a request to reset the password for your Learnrithm AI for Developers account.`;
   const note = 'This link works for one hour and only once. If you did not ask for it, ignore this email: your password stays the same.';
   return send(to, 'Reset your Learnrithm AI for Developers password', layout('Reset your password', body, { label: 'Choose a new password', url }, note), `${body}\n\n${url}\n\n${note}`, url);
+}
+
+/**
+ * A personal note from the founder, sent once, when a developer confirms
+ * their email. Written as a plain letter (no banner, no buttons) and sent
+ * from the founder's own address, so a reply reaches a person.
+ */
+export function sendWelcomeEmail(to: string, name: string, company: string): Promise<void> {
+  const founder = founderIdentity();
+  const first = name.trim().split(/\s+/)[0] || 'there';
+  const call = onboardingCallUrl();
+  const dash = dashboardUrl();
+  const paragraphs = [
+    `Hi ${first},`,
+    `I'm ${founder.firstName}, the founder of Learnrithm AI. I saw that you just set up a developer account for ${company}, and I wanted to thank you myself.`,
+    `We built this so that any learning app can give its students a patient tutor without having to build one from scratch. Kito explains, sets questions from a student's own notes, writes courses, and keeps track of what each student has actually learned and what they are about to forget.`,
+    `Here is the quickest way in:`,
+    `1. Create an API key: ${dash}/#keys\n2. Send your first question (examples in Node, Python, PHP, Java, Go, C#, C++ and Ruby): ${dash}/docs\n3. Building with an AI coding assistant? Give it this page: ${publicApiUrl()}/llms.txt`,
+    ...(call ? [`I would also like to help you get set up in person. Pick a 30-minute slot and we will go through what you are building and get your first integration working together: ${call}\nI take these calls on weekdays between 9 and 11pm West Africa Time. The page shows the times in your own time zone.`] : []),
+    `If anything is confusing, or something you need is missing, just reply to this email. It comes straight to me.`,
+    `${founder.name}\nFounder, Learnrithm AI`,
+  ];
+  const text = paragraphs.join('\n\n');
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#0a0910;max-width:560px">${paragraphs
+    .map((p) => `<p style="margin:0 0 16px">${escapeHtml(p).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" style="color:#0269e0">$1</a>').replace(/\n/g, '<br>')}</p>`)
+    .join('')}</div>`;
+  return send(to, `Welcome to Learnrithm AI, ${first}`, html, text, call || dash, { from: founder.from, replyTo: founder.email });
 }

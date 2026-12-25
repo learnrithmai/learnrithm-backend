@@ -55,6 +55,12 @@ const { course_id } = await kito.createCourse('student_42', { topic: 'Quadratic 
 const course = await kito.course(course_id);          // poll until course.status === 'ready'
 await kito.completeLesson(course_id, 'm1l1', { answer: 'B' });
 
+// Streaks, assignments and what to tell each student
+await kito.streak('student_42');                       // { current: 6, at_risk: true, ... }
+const hw = await kito.createAssignment({ title: 'Week 3 homework', document_id, user_ids: ['student_42', 'student_43'], due_at: '2027-01-15T17:00:00Z' });
+await kito.submitAssignment(hw.assignment_id, 'student_42', [{ question_id: 'q_19ab', answer: 'B' }]);
+const { notifications } = await kito.notifications('student_42');   // send these with your own push or email
+
 await kito.insights();  // across all your students: hardest concepts, who needs help
 
 // Drop-in chat widget: make a token on your server, put it in your page
