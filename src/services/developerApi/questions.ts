@@ -14,7 +14,7 @@ import { z } from 'zod';
 import openaiService, { type OpenAIUsage } from '@/services/openai/openaiService';
 import { extractTextFromFile } from '@/services/fileService';
 import logger from '@/utils/chalkLogger';
-import { costMicros } from './config';
+import { costMicros, tutorModel } from './config';
 import { DevApiError, alertLowBalance } from './guard';
 import { recordEvidence, studentMastery } from './learning';
 import { dayOf, devStore, newId, type Attempt, type LearnDocument, type LearnQuestion, type Partner, type RequestLog } from './store';
@@ -212,7 +212,7 @@ export async function generateQuestions(ctx: ActionContext, input: GenerateInput
   let content = '';
   let usage: OpenAIUsage | undefined;
   try {
-    const result = await openaiService.chatCompletion(messages, { maxTokens: Math.min(input.count * 230 + 400, 8000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' });
+    const result = await openaiService.chatCompletion(messages, { model: tutorModel(), maxTokens: Math.min(input.count * 230 + 400, 8000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' });
     content = result.content;
     usage = result.usage;
   } catch (error) {

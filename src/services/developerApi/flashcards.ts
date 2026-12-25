@@ -12,6 +12,7 @@
  */
 import { z } from 'zod';
 import openaiService from '@/services/openai/openaiService';
+import { tutorModel } from './config';
 import { DevApiError, HOLD, holdFunds } from './guard';
 import { recordEvidence, studentMastery } from './learning';
 import { recordAction, type ActionContext } from './questions';
@@ -71,7 +72,7 @@ export async function generateDeck(ctx: ActionContext, input: DeckInput) {
           { role: 'system', content: CARD_PROMPT },
           { role: 'user', content: ask },
         ],
-        { maxTokens: Math.min(input.count * 120 + 300, 5000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' },
+        { model: tutorModel(), maxTokens: Math.min(input.count * 120 + 300, 5000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' },
       );
       parsed = parseJson(result.content);
       billed = await recordAction(ctx, { kind: 'flashcards', usage: result.usage, promptChars: CARD_PROMPT.length + ask.length, outputChars: result.content.length, input: label, output: `${Array.isArray(parsed?.cards) ? parsed.cards.length : 0} cards`, startedAt });
@@ -176,7 +177,7 @@ export function imageType(buffer: Buffer): 'image/jpeg' | 'image/png' | 'image/w
 export function visionModel(): string | undefined {
   const named = process.env.DEVELOPER_API_VISION_MODEL?.trim();
   if (named) return named;
-  return /deepseek/i.test(process.env.OPENAI_BASE_URL ?? '') ? 'deepseek-flash' : undefined;
+  return /deepseek/i.test(process.env.OPENAI_BASE_URL ?? '') ? 'deepseek-flash' : tutorModel();
 }
 
 const SNAP_PROMPT = [

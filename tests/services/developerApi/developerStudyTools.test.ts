@@ -324,3 +324,22 @@ describe('study plans', () => {
     expect((await api().delete(`/developers/v1/study-plans/${fromDoc.body.plan_id}`).set(A())).body).toEqual({ deleted: true });
   });
 });
+
+describe('which model answers', () => {
+  const saved = { base: process.env.OPENAI_BASE_URL, named: process.env.DEVELOPER_API_MODEL };
+  afterEach(() => {
+    process.env.OPENAI_BASE_URL = saved.base;
+    if (saved.named === undefined) delete process.env.DEVELOPER_API_MODEL;
+    else process.env.DEVELOPER_API_MODEL = saved.named;
+  });
+  it('is the cheapest DeepSeek model on DeepSeek, the named one when set, else the main model', async () => {
+    const { tutorModel } = await import('@/services/developerApi/config');
+    delete process.env.DEVELOPER_API_MODEL;
+    process.env.OPENAI_BASE_URL = 'https://api.deepseek.com/v1';
+    expect(tutorModel()).toBe('deepseek-flash');
+    process.env.OPENAI_BASE_URL = 'https://api.openai.com/v1';
+    expect(tutorModel()).toBeUndefined();
+    process.env.DEVELOPER_API_MODEL = ' some-model ';
+    expect(tutorModel()).toBe('some-model');
+  });
+});

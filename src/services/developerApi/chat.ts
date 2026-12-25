@@ -16,7 +16,7 @@ import { z } from 'zod';
 import openaiService, { type ChatMessage, type OpenAIUsage } from '@/services/openai/openaiService';
 import logger from '@/utils/chalkLogger';
 import { touchStreak } from './engagement';
-import { DEV_LIMITS, costMicros } from './config';
+import { DEV_LIMITS, costMicros, tutorModel } from './config';
 import { DevApiError, alertLowBalance } from './guard';
 import { dayOf, devStore, newId, type ChatSession, type Partner, type RequestLog, type WeakTopic } from './store';
 
@@ -355,7 +355,7 @@ const maxTokens = (ctx: ChatContext) => (ctx.body.max_tokens ?? DEV_LIMITS.defau
 export async function completeChat(ctx: ChatContext): Promise<ChatOutcome> {
   const startedAt = Date.now();
   try {
-    const result = await openaiService.chatCompletion(ctx.messages, { maxTokens: maxTokens(ctx), temperature: 0.6, timeoutMs: 45000 });
+    const result = await openaiService.chatCompletion(ctx.messages, { model: tutorModel(), maxTokens: maxTokens(ctx), temperature: 0.6, timeoutMs: 45000 });
     return await settle(ctx, { content: result.content, usage: result.usage, model: MODEL_NAME }, startedAt, false);
   } catch (error) {
     await settle(ctx, { content: '', model: MODEL_NAME, error: error instanceof Error ? error.message : String(error) }, startedAt, false);
@@ -390,7 +390,7 @@ export function streamChat(ctx: ChatContext, onToken: (token: string) => void): 
           );
         },
       },
-      { maxTokens: maxTokens(ctx), temperature: 0.6, includeUsage: true },
+      { model: tutorModel(), maxTokens: maxTokens(ctx), temperature: 0.6, includeUsage: true },
     );
   });
 }

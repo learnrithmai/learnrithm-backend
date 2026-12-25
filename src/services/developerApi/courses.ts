@@ -14,6 +14,7 @@
 import { z } from 'zod';
 import openaiService from '@/services/openai/openaiService';
 import logger from '@/utils/chalkLogger';
+import { tutorModel } from './config';
 import { DevApiError, HOLD, holdFunds } from './guard';
 import { recordEvidence } from './learning';
 import { recordAction, resolveAnswer, type ActionContext } from './questions';
@@ -142,7 +143,7 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
           { role: 'system', content: system },
           { role: 'user', content: ask },
         ],
-        { maxTokens, temperature: 0.5, timeoutMs: 120000, responseFormat: 'json' },
+        { model: tutorModel(), maxTokens, temperature: 0.5, timeoutMs: 120000, responseFormat: 'json' },
       );
       const billed = await recordAction(ctx, { kind: 'course', usage: result.usage, promptChars: system.length + ask.length, outputChars: result.content.length, input: label, output: `${result.content.length} characters`, startedAt });
       course.totalTokens += billed.usage.total_tokens;

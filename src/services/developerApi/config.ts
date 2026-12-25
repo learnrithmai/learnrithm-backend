@@ -114,3 +114,14 @@ export function fundingProviderFor(country: string | null | undefined): 'paystac
   const african = !!country && AFRICA.has(country.trim().toUpperCase());
   return african && ngnPerUsd() > 0 ? 'paystack' : 'polar';
 }
+
+/**
+ * The model that answers Developer API calls. DEVELOPER_API_MODEL names one; otherwise, on DeepSeek, it is
+ * `deepseek-flash`, the cheapest model there, whatever the apps themselves run on (OPENAI_MODEL). On any other
+ * provider it is undefined, which means the main model.
+ */
+export function tutorModel(): string | undefined {
+  const named = process.env.DEVELOPER_API_MODEL?.trim();
+  if (named) return named;
+  return /deepseek/i.test(process.env.OPENAI_BASE_URL ?? '') ? 'deepseek-flash' : undefined;
+}
