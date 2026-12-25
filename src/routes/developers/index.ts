@@ -1,0 +1,451 @@
+/**
+ * Learnrithm AI for Developers: the public API other apps call.
+ *
+ *   POST /developers/v1/chat              Kito tutor reply (JSON or SSE stream)
+ *   POST /developers/v1/sessions          one-hour end-user token for the widget
+ *   GET  /developers/v1/usage             tokens, messages and cost per day
+ *   GET  /developers/v1/logs              request logs
+ *   GET  /developers/v1/users[/:id]       per end user: email, name, messages, tokens, cost
+ *   GET  /developers/v1/balance           API credits + recent top-ups
+ *   POST /developers/v1/billing/checkout  add credits (Paystack in Africa, Polar elsewhere)
+ *   /developers/admin/*                   partners, keys, grants (x-admin-key)
+ *   /developers/widget.js, /widget/frame  the embeddable chat widget
+ *
+ * Mounted in server.ts BEFORE the browser-oriented middleware (CORS whitelist,
+ * origin filter, per-IP limiter): callers are partner servers with bearer
+ * keys. The router sends NO CORS headers on purpose, so no other site's
+ * browser code can call it; it brings its own body parser and limits.
+ * Storage is outside the shared Prisma schema (services/developerApi/store).
+ */
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
+import { ZodError, z } from 'zod';
+import { asyncWrapper } from '@/middleware/asyncWrapper';
+import { requireAdminKey } from '@/middleware/requireAdminKey';
+import { developerApiAuth } from '@/middleware/auth/developerApiAuth';
+import { createCheckout, reconcilePendingTopups, settlePaystackTopup } from '@/services/developerApi/billing';
+import { buildMessages, chatBodySchema, completeChat, endUserSchema, streamChat, type ChatContext } from '@/services/developerApi/chat';
+import { DEV_LIMITS, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
+import { DevApiError, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
+import { generateKey, mintSession } from '@/services/developerApi/keys';
+import { dayOf, devStore, newId, type ApiKey, type EndUser, type Partner, type RequestLog } from '@/services/developerApi/store';
+import { AGENT_GUIDE } from '@/services/developerApi/agentGuide';
+import { DEMO_HTML, FRAME_HTML, FRAME_JS, WIDGET_JS, kitoSvg } from '@/services/developerApi/widget';
+
+const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
+
+function auth(req: Request) {
+  if (!req.devAuth) throw new DevApiError(401, 'invalid_api_key', 'Missing or invalid API key.');
+  return req.devAuth;
+}
+
+// ── Views (what partners see; never hashes or internal fields) ──────────────
+function partnerView(p: Partner) {
+  return {
+    id: p._id,
+    name: p.name,
+    email: p.email,
+    country: p.country,
+    enabled: p.enabled,
+    billing_mode: p.billingMode,
+    balance_usd: microsToUsd(p.balanceMicros),
+    daily_message_cap: p.dailyMessageCap,
+    per_user_daily_cap: p.perUserDailyCap,
+    allowed_origins: p.allowedOrigins,
+    ip_allowlist: p.ipAllowlist,
+    log_content: p.logContent,
+    widget_color: p.widgetColor,
+    created_at: iso(p.createdAt),
+  };
+}
+function keyView(k: ApiKey) {
+  const now = Date.now();
+  return {
+    id: k._id,
+    name: k.name,
+    key: k.display,
+    status: k.revokedAt ? 'revoked' : k.expiresAt && k.expiresAt <= now ? 'expired' : 'active',
+    created_at: iso(k.createdAt),
+    expires_at: iso(k.expiresAt),
+    last_used_at: iso(k.lastUsedAt),
+  };
+}
+function logView(l: RequestLog) {
+  return {
+    id: l._id,
+    at: iso(l.at),
+    user_id: l.endUserId,
+    model: l.model,
+    prompt_tokens: l.promptTokens,
+    completion_tokens: l.completionTokens,
+    total_tokens: l.totalTokens,
+    cost_usd: microsToUsd(l.costMicros),
+    latency_ms: l.latencyMs,
+    status: l.status,
+    error: l.error,
+    stream: l.stream,
+    source: l.via === 'session' ? 'widget' : 'api',
+    input: l.input,
+    output: l.output,
+  };
+}
+function userView(u: EndUser) {
+  return {
+    id: u.endUserId,
+    email: u.email,
+    name: u.name,
+    messages: u.messages,
+    prompt_tokens: u.promptTokens,
+    completion_tokens: u.completionTokens,
+    total_tokens: u.promptTokens + u.completionTokens,
+    cost_usd: microsToUsd(u.costMicros),
+    first_seen_at: iso(u.firstSeenAt),
+    last_seen_at: iso(u.lastSeenAt),
+  };
+}
+
+const intParam = (value: unknown, fallback: number, min: number, max: number) => {
+  const n = Number.parseInt(String(value ?? ''), 10);
+  return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : fallback;
+};
+
+// ── Read handlers, shared by the partner routes and the admin routes ────────
+async function usageFor(partner: Partner, req: Request) {
+  const days = intParam(req.query.days, 30, 1, 365);
+  const since = dayOf(Date.now() - (days - 1) * 86_400_000);
+  const rows = await devStore().listDaily(partner._id, since);
+  const total = { messages: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_usd: 0 };
+  let costMicros = 0;
+  const daily = rows.map((r) => {
+    const p = r.promptTokens ?? 0;
+    const c = r.completionTokens ?? 0;
+    total.messages += r.messages ?? 0;
+    total.prompt_tokens += p;
+    total.completion_tokens += c;
+    costMicros += r.costMicros ?? 0;
+    return { day: r.day, messages: r.messages ?? 0, prompt_tokens: p, completion_tokens: c, total_tokens: p + c, cost_usd: microsToUsd(r.costMicros ?? 0) };
+  });
+  total.total_tokens = total.prompt_tokens + total.completion_tokens;
+  total.cost_usd = microsToUsd(costMicros);
+  const today = daily.find((d) => d.day === dayOf(Date.now()));
+  return {
+    days,
+    total,
+    today: { messages: today?.messages ?? 0, daily_message_cap: partner.dailyMessageCap },
+    daily,
+  };
+}
+async function logsFor(partner: Partner, req: Request) {
+  const limit = intParam(req.query.limit, 50, 1, 200);
+  const before = req.query.before ? Date.parse(String(req.query.before)) : undefined;
+  const logs = await devStore().listLogs(partner._id, {
+    limit,
+    before: before && Number.isFinite(before) ? before : undefined,
+    endUserId: typeof req.query.user === 'string' ? req.query.user : undefined,
+  });
+  return {
+    logs: logs.map(logView),
+    // Pass as ?before= for the next page.
+    next_before: logs.length === limit ? iso(logs[logs.length - 1].at) : null,
+  };
+}
+async function usersFor(partner: Partner, req: Request) {
+  const limit = intParam(req.query.limit, 50, 1, 200);
+  const offset = intParam(req.query.offset, 0, 0, 100_000);
+  const sort = req.query.sort === 'cost' || req.query.sort === 'messages' ? req.query.sort : 'recent';
+  const users = await devStore().listEndUsers(partner._id, { limit, skip: offset, sort });
+  return { users: users.map(userView), next_offset: users.length === limit ? offset + limit : null };
+}
+async function balanceFor(partner: Partner) {
+  await reconcilePendingTopups(partner._id);
+  const fresh = (await devStore().getPartner(partner._id)) ?? partner;
+  const ledger = await devStore().listLedger(partner._id, 20);
+  return {
+    billing_mode: fresh.billingMode,
+    balance_usd: microsToUsd(fresh.balanceMicros),
+    funding_provider: fundingProviderFor(fresh.country),
+    transactions: ledger.map((e) => ({ id: e._id, type: e.type, amount_usd: microsToUsd(e.amountMicros), provider: e.provider, note: e.note, at: iso(e.at) })),
+  };
+}
+
+// ── Chat ────────────────────────────────────────────────────────────────────
+/** Accepts the short form too: { message: "…", user: "student_42" }. */
+function normalizeChatBody(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const body = { ...(raw as Record<string, unknown>) };
+  if (typeof body.message === 'string' && body.messages === undefined) body.messages = [{ role: 'user', content: body.message }];
+  if (typeof body.user === 'string') body.user = { id: body.user };
+  delete body.message;
+  return body;
+}
+
+const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
+  const { partner, keyId, via, session } = auth(req);
+  const body = chatBodySchema.parse(normalizeChatBody(req.body));
+  // A session is bound to one end user; a secret-key call names its own.
+  const endUser = session ? { id: session.endUserId, email: session.email, name: session.name } : body.user;
+  if (!endUser) throw new DevApiError(400, 'user_required', 'Send "user": an id for the student (any stable string from your app).');
+  const ctx: ChatContext = { partner, keyId, via, endUser, body, messages: buildMessages(body) };
+
+  requireFunds(partner);
+  const release = takeSlot(partner._id);
+  try {
+    await reserveMessage(partner, endUser.id);
+    if (!body.stream) {
+      const out = await completeChat(ctx);
+      res.json({ id: out.id, reply: out.content, model: out.model, usage: out.usage, cost_usd: out.cost_usd });
+      return;
+    }
+    res.status(200).set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    const send = (event: Record<string, unknown>) => {
+      if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    try {
+      const out = await streamChat(ctx, (text) => send({ type: 'delta', text }));
+      send({ type: 'done', id: out.id, model: out.model, usage: out.usage, cost_usd: out.cost_usd });
+    } catch (error) {
+      const e = error instanceof DevApiError ? error : new DevApiError(502, 'upstream_error', 'The tutor could not answer right now. Please try again.');
+      send({ type: 'error', code: e.code, message: e.message });
+    }
+    res.end();
+  } finally {
+    release();
+  }
+});
+
+const sessionBody = z.object({ user: z.union([endUserSchema, z.string().transform((id) => ({ id }))]).pipe(endUserSchema) });
+
+// ── Admin bodies ────────────────────────────────────────────────────────────
+const origin = z.string().trim().url().transform((u) => new URL(u).origin);
+const partnerPatch = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    email: z.string().trim().email().nullable(),
+    country: z.string().trim().length(2).toUpperCase().nullable(),
+    enabled: z.boolean(),
+    billingMode: z.enum(['free', 'credits']),
+    dailyMessageCap: z.number().int().min(0).max(1_000_000),
+    perUserDailyCap: z.number().int().min(0).max(100_000),
+    allowedOrigins: z.array(origin).max(20),
+    ipAllowlist: z.array(z.string().trim().ip()).max(50),
+    logContent: z.boolean(),
+    widgetColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable(),
+  })
+  .partial()
+  .strict();
+const partnerCreate = partnerPatch.required({ name: true });
+const keyCreate = z
+  .object({
+    name: z.string().trim().min(1).max(80).default('Default key'),
+    /** Auto-expiry: days from now, or an exact time. Omit for a key that never expires. */
+    expires_in_days: z.number().int().min(1).max(3650).optional(),
+    expires_at: z.string().datetime().optional(),
+  })
+  .strict();
+const grantBody = z.object({ amount_usd: z.number().min(-10_000).max(10_000), note: z.string().trim().max(200).optional() }).strict();
+
+async function partnerParam(req: Request): Promise<Partner> {
+  const partner = await devStore().getPartner(String(req.params.id));
+  if (!partner) throw new DevApiError(404, 'not_found', 'No such partner.');
+  return partner;
+}
+
+async function issueKey(partnerId: string, input: z.infer<typeof keyCreate>) {
+  const now = Date.now();
+  const expiresAt = input.expires_at ? Date.parse(input.expires_at) : input.expires_in_days ? now + input.expires_in_days * 86_400_000 : null;
+  if (expiresAt !== null && expiresAt <= now) throw new DevApiError(400, 'invalid_request', 'expires_at must be in the future.');
+  const { key, hash, display } = generateKey();
+  const stored = await devStore().createKey({ _id: newId('dk'), partnerId, name: input.name, hash, display, createdAt: now, expiresAt });
+  // The only time the full key leaves the server.
+  return { ...keyView(stored), key, note: 'Store this key now. It cannot be shown again.' };
+}
+
+const page = (title: string, body: string) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px system-ui;margin:15vh auto;max-width:420px;padding:0 20px;text-align:center;color:#1c1917"><h1 style="font-size:22px">${title}</h1><p style="color:#57534e">${body}</p>`;
+
+export function createDeveloperRouter(): Router {
+  const router = Router();
+  const json = express.json({ limit: '64kb' });
+
+  // ── Widget + docs (public, static) ────────────────────────────────────────
+  router.get('/developers/widget.js', (_req, res) => {
+    res.set({ 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'Cross-Origin-Resource-Policy': 'cross-origin' });
+    res.send(WIDGET_JS);
+  });
+  router.get('/developers/widget/frame.js', (_req, res) => {
+    res.set({ 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+    res.send(FRAME_JS);
+  });
+  // The Kito mascot: the head is the launcher on the partner's page.
+  for (const [file, part] of [['kito.svg', 'full'], ['kito-head.svg', 'head']] as const) {
+    router.get(`/developers/widget/${file}`, (_req, res) => {
+      res.set({ 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400', 'Cross-Origin-Resource-Policy': 'cross-origin' });
+      res.send(kitoSvg(part));
+    });
+  }
+  router.get(
+    '/developers/widget/frame',
+    asyncWrapper(async (req: Request, res: Response) => {
+      // Only the partner's registered sites (and our own demo page) may embed the chat frame.
+      const partner = typeof req.query.p === 'string' ? await devStore().getPartner(req.query.p) : null;
+      const ancestors = partner?.enabled && partner.allowedOrigins.length ? `'self' ${partner.allowedOrigins.join(' ')}` : "'self'";
+      res.removeHeader('X-Frame-Options');
+      res.set({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${ancestors}`,
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'Referrer-Policy': 'no-referrer',
+      });
+      res.send(FRAME_HTML);
+    }),
+  );
+  router.get('/developers/demo', (_req, res) => {
+    res.set({
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; frame-src 'self'; connect-src 'self'",
+    });
+    res.send(DEMO_HTML);
+  });
+  router.get('/developers/llms.txt', (_req, res) => {
+    res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+    res.send(AGENT_GUIDE);
+  });
+
+  // ── Funding return pages ──────────────────────────────────────────────────
+  router.get(
+    '/developers/billing/paystack/callback',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const reference = String(req.query.reference ?? req.query.trxref ?? '');
+      const outcome = reference ? await settlePaystackTopup(reference) : 'unknown';
+      const ok = outcome === 'credited' || outcome === 'already_credited';
+      res
+        .status(ok ? 200 : 400)
+        .type('html')
+        .send(ok ? page('Credits added', 'Your API credits are in your account. You can close this tab.') : page('Payment not confirmed', 'We could not confirm this payment. If you were charged, your credits will appear shortly.'));
+    }),
+  );
+  router.get('/developers/billing/done', (_req, res) => {
+    res.type('html').send(page('Payment received', 'Your API credits will appear in your account within a minute. You can close this tab.'));
+  });
+
+  // ── Partner API ───────────────────────────────────────────────────────────
+  const v1 = Router();
+  v1.post('/chat', json, developerApiAuth({ allowSession: true }), chatHandler);
+
+  const secret = developerApiAuth();
+  v1.post(
+    '/sessions',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner, keyId } = auth(req);
+      const { user } = sessionBody.parse(req.body);
+      const session = mintSession({ partnerId: partner._id, keyId, endUserId: user.id, email: user.email ?? null, name: user.name ?? null });
+      res.json({ token: session.token, expires_at: iso(session.expiresAt), expires_in: DEV_LIMITS.sessionTtlSec, partner_id: partner._id });
+    }),
+  );
+  v1.get('/me', secret, asyncWrapper(async (req, res) => void res.json(partnerView(auth(req).partner))));
+  v1.get('/usage', secret, asyncWrapper(async (req, res) => void res.json(await usageFor(auth(req).partner, req))));
+  v1.get('/logs', secret, asyncWrapper(async (req, res) => void res.json(await logsFor(auth(req).partner, req))));
+  v1.get('/users', secret, asyncWrapper(async (req, res) => void res.json(await usersFor(auth(req).partner, req))));
+  v1.get(
+    '/users/:userId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const user = await devStore().getEndUser(partner._id, String(req.params.userId));
+      if (!user) throw new DevApiError(404, 'not_found', 'No such user.');
+      const logs = await devStore().listLogs(partner._id, { endUserId: user.endUserId, limit: 20 });
+      res.json({ ...userView(user), recent_logs: logs.map(logView) });
+    }),
+  );
+  v1.get('/balance', secret, asyncWrapper(async (req, res) => void res.json(await balanceFor(auth(req).partner))));
+  v1.post(
+    '/billing/checkout',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { amount_usd } = z.object({ amount_usd: z.number() }).strict().parse(req.body);
+      res.json(await createCheckout(auth(req).partner, amount_usd));
+    }),
+  );
+  router.use('/developers/v1', v1);
+
+  // ── Admin (x-admin-key) ───────────────────────────────────────────────────
+  const admin = Router();
+  admin.use(requireAdminKey, json);
+  admin.get('/partners', asyncWrapper(async (_req, res) => void res.json({ partners: (await devStore().listPartners()).map(partnerView) })));
+  admin.post(
+    '/partners',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { key: keyInput, ...fields } = (req.body ?? {}) as Record<string, unknown>;
+      const keyOptions = keyCreate.parse(keyInput ?? {});
+      const partner = await devStore().createPartner(partnerCreate.parse(fields));
+      // A first key comes with the account, so onboarding is one call.
+      res.status(201).json({ partner: partnerView(partner), api_key: await issueKey(partner._id, keyOptions) });
+    }),
+  );
+  admin.get('/partners/:id', asyncWrapper(async (req, res) => void res.json(partnerView(await partnerParam(req)))));
+  admin.patch(
+    '/partners/:id',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const partner = await partnerParam(req);
+      const updated = await devStore().updatePartner(partner._id, partnerPatch.parse(req.body));
+      res.json(partnerView(updated ?? partner));
+    }),
+  );
+  admin.get('/partners/:id/keys', asyncWrapper(async (req, res) => void res.json({ keys: (await devStore().listKeys((await partnerParam(req))._id)).map(keyView) })));
+  admin.post('/partners/:id/keys', asyncWrapper(async (req, res) => void res.status(201).json(await issueKey((await partnerParam(req))._id, keyCreate.parse(req.body ?? {})))));
+  admin.delete(
+    '/keys/:keyId',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const key = await devStore().revokeKey(String(req.params.keyId));
+      if (!key) throw new DevApiError(404, 'not_found', 'No such key.');
+      res.json(keyView(key));
+    }),
+  );
+  admin.post(
+    '/partners/:id/credits',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const partner = await partnerParam(req);
+      const { amount_usd, note } = grantBody.parse(req.body);
+      await devStore().credit({ _id: newId('grant'), partnerId: partner._id, type: 'grant', amountMicros: Math.round(amount_usd * 1_000_000), provider: 'admin', note: note ?? null, at: Date.now() });
+      res.json(await balanceFor(partner));
+    }),
+  );
+  admin.get('/partners/:id/usage', asyncWrapper(async (req, res) => void res.json(await usageFor(await partnerParam(req), req))));
+  admin.get('/partners/:id/logs', asyncWrapper(async (req, res) => void res.json(await logsFor(await partnerParam(req), req))));
+  admin.get('/partners/:id/users', asyncWrapper(async (req, res) => void res.json(await usersFor(await partnerParam(req), req))));
+  admin.get('/partners/:id/balance', asyncWrapper(async (req, res) => void res.json(await balanceFor(await partnerParam(req)))));
+  router.use('/developers/admin', admin);
+
+  // ── Errors: one JSON shape; unexpected ones go on to the app's handler ────
+  router.use('/developers', (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    if (err instanceof DevApiError) {
+      if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
+      res.status(err.status).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    if (err instanceof ZodError) {
+      const first = err.issues[0];
+      res.status(400).json({ error: { code: 'invalid_request', message: `${first.path.join('.') || 'body'}: ${first.message}` } });
+      return;
+    }
+    const status = (err as { status?: number; type?: string })?.status;
+    if (status === 400 || status === 413) {
+      res.status(status).json({ error: { code: 'invalid_request', message: status === 413 ? 'Request body is too large.' : 'Request body is not valid JSON.' } });
+      return;
+    }
+    next(err);
+  });
+
+  return router;
+}

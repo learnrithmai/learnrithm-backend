@@ -36,6 +36,7 @@ import paystackRoutes from "@routes/api/v2/paystack";
 import revenuecatRoutes from "./routes/webhooks/revenuecat";
 import telegramWebhookRoutes from "./routes/webhooks/telegram";
 import { createMcpProtocolRouter } from "./routes/mcp";
+import { createDeveloperRouter } from "./routes/developers";
 import { errorHandler } from "./middleware/errorHandler";
 import {
   sentryUserContextMiddleware,
@@ -110,6 +111,11 @@ app.use(morganErrorHandler);
 // origin whitelist, bot filter, per-IP limiter and GET dedup must not apply.
 // The router brings its own CORS, body parsing and per-learner limits.
 app.use(createMcpProtocolRouter());
+
+// Learnrithm AI for Developers (/developers/*): partner servers call it with
+// bearer API keys, so it sits before the browser middleware for the same
+// reason as MCP. It sends no CORS headers and brings its own limits.
+app.use(createDeveloperRouter());
 
 // Web app browser-error beacons: own CORS (web origins only), 16KB cap, per-IP
 // + global limits, always 204. Before the global middleware for the same

@@ -1,0 +1,329 @@
+/**
+ * Developer API data access: partners, API keys, usage counters, request
+ * logs, end users and the credit ledger. All logic is written against `Coll`
+ * (collections.ts), so tests run it on the in-memory implementation.
+ *
+ * Money is kept in micro-dollars (1 USD = 1,000,000) as integers.
+ */
+import crypto from 'node:crypto';
+import { MemoryColl, MongoColl, type Coll, type Doc } from './collections';
+
+export type BillingMode = 'free' | 'credits';
+
+export interface Partner {
+  _id: string;
+  name: string;
+  email: string | null;
+  /** ISO country code; decides the funding provider (Paystack in Africa, Polar elsewhere). */
+  country: string | null;
+  enabled: boolean;
+  /** free: we cover the cost, bounded by caps. credits: each request is paid from the balance. */
+  billingMode: BillingMode;
+  balanceMicros: number;
+  dailyMessageCap: number;
+  perUserDailyCap: number;
+  /** Sites allowed to embed the widget (empty = none). */
+  allowedOrigins: string[];
+  /** When set, secret keys work only from these IPs. */
+  ipAllowlist: string[];
+  /** Keep message text in request logs (off = metadata only). */
+  logContent: boolean;
+  widgetColor: string | null;
+  createdAt: number;
+}
+
+export interface ApiKey {
+  _id: string;
+  partnerId: string;
+  name: string;
+  hash: string;
+  /** What the dashboard shows: "lrn_live_AbCd…wXyZ". */
+  display: string;
+  createdAt: number;
+  expiresAt: number | null;
+  revokedAt: number | null;
+  lastUsedAt: number | null;
+}
+
+export interface RequestLog {
+  _id: string;
+  partnerId: string;
+  keyId: string;
+  endUserId: string;
+  at: number;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costMicros: number;
+  latencyMs: number;
+  status: 'ok' | 'error';
+  error: string | null;
+  stream: boolean;
+  via: 'key' | 'session';
+  input: string | null;
+  output: string | null;
+}
+
+export interface EndUser {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  email: string | null;
+  name: string | null;
+  messages: number;
+  promptTokens: number;
+  completionTokens: number;
+  costMicros: number;
+  firstSeenAt: number;
+  lastSeenAt: number;
+}
+
+export interface DailyUsage {
+  _id: string;
+  partnerId: string;
+  day: string;
+  messages: number;
+  promptTokens: number;
+  completionTokens: number;
+  costMicros: number;
+}
+
+export interface LedgerEntry {
+  _id: string;
+  partnerId: string;
+  type: 'topup' | 'grant';
+  amountMicros: number;
+  provider: 'paystack' | 'polar' | 'admin';
+  note: string | null;
+  at: number;
+}
+
+export interface PendingTopup {
+  _id: string;
+  partnerId: string;
+  provider: 'paystack' | 'polar';
+  creditMicros: number;
+  /** Amount we asked the provider to charge, in its minor units. */
+  expectedMinor: number;
+  status: 'pending' | 'credited' | 'failed';
+  at: number;
+}
+
+export const LOG_RETENTION_MS = 30 * 24 * 3_600_000;
+const PRUNE_EVERY_MS = 3_600_000;
+
+export function newId(prefix: string): string {
+  return `${prefix}_${crypto.randomBytes(12).toString('hex')}`;
+}
+
+export function dayOf(now: number): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+interface Colls {
+  partners: Coll;
+  keys: Coll;
+  daily: Coll;
+  userDaily: Coll;
+  logs: Coll;
+  endUsers: Coll;
+  ledger: Coll;
+  topups: Coll;
+}
+
+export class DevStore {
+  private lastPrune = 0;
+  constructor(private readonly c: Colls) {}
+
+  // ── Partners ──────────────────────────────────────────────────────────────
+  async createPartner(input: Partial<Partner> & { name: string }, now = Date.now()): Promise<Partner> {
+    const partner: Partner = {
+      _id: newId('dp'),
+      name: input.name,
+      email: input.email ?? null,
+      country: input.country ?? null,
+      enabled: input.enabled ?? true,
+      billingMode: input.billingMode ?? 'free',
+      balanceMicros: 0,
+      dailyMessageCap: input.dailyMessageCap ?? 2000,
+      perUserDailyCap: input.perUserDailyCap ?? 50,
+      allowedOrigins: input.allowedOrigins ?? [],
+      ipAllowlist: input.ipAllowlist ?? [],
+      logContent: input.logContent ?? true,
+      widgetColor: input.widgetColor ?? null,
+      createdAt: now,
+    };
+    await this.c.partners.insert(partner);
+    return partner;
+  }
+  getPartner(id: string): Promise<Partner | null> {
+    return this.c.partners.findOne({ _id: id }) as Promise<Partner | null>;
+  }
+  listPartners(): Promise<Partner[]> {
+    return this.c.partners.find({}, { sort: { createdAt: -1 }, limit: 500 }) as Promise<Partner[]>;
+  }
+  updatePartner(id: string, patch: Partial<Omit<Partner, '_id' | 'balanceMicros' | 'createdAt'>>): Promise<Partner | null> {
+    return this.c.partners.findAndModify({ _id: id }, { $set: patch }) as Promise<Partner | null>;
+  }
+  /** Atomic balance change; returns the balance after it (null for an unknown partner). */
+  async adjustBalance(id: string, deltaMicros: number): Promise<number | null> {
+    const doc = await this.c.partners.findAndModify({ _id: id }, { $inc: { balanceMicros: Math.round(deltaMicros) } });
+    return doc ? (doc.balanceMicros as number) : null;
+  }
+
+  // ── Keys ──────────────────────────────────────────────────────────────────
+  async createKey(key: Omit<ApiKey, 'revokedAt' | 'lastUsedAt'>): Promise<ApiKey> {
+    const doc: ApiKey = { ...key, revokedAt: null, lastUsedAt: null };
+    await this.c.keys.insert(doc);
+    return doc;
+  }
+  findKeyByHash(hash: string): Promise<ApiKey | null> {
+    return this.c.keys.findOne({ hash }) as Promise<ApiKey | null>;
+  }
+  getKey(id: string): Promise<ApiKey | null> {
+    return this.c.keys.findOne({ _id: id }) as Promise<ApiKey | null>;
+  }
+  listKeys(partnerId: string): Promise<ApiKey[]> {
+    return this.c.keys.find({ partnerId }, { sort: { createdAt: -1 }, limit: 200 }) as Promise<ApiKey[]>;
+  }
+  revokeKey(id: string, now = Date.now()): Promise<ApiKey | null> {
+    return this.c.keys.findAndModify({ _id: id }, { $set: { revokedAt: now } }) as Promise<ApiKey | null>;
+  }
+  async touchKey(id: string, now = Date.now()): Promise<void> {
+    await this.c.keys.findAndModify({ _id: id }, { $set: { lastUsedAt: now } });
+  }
+
+  // ── Counters ──────────────────────────────────────────────────────────────
+  /** Adds to a partner's (or `global`) day counter and returns the totals after it. */
+  async bumpDaily(partnerId: string, day: string, inc: Partial<Record<'messages' | 'promptTokens' | 'completionTokens' | 'costMicros', number>>): Promise<DailyUsage> {
+    return (await this.c.daily.findAndModify(
+      { _id: `${partnerId}:${day}` },
+      { $inc: inc as Record<string, number>, $setOnInsert: { partnerId, day } },
+      true,
+    )) as DailyUsage;
+  }
+  /** Adds to one end user's message count for the day and returns the count after it. */
+  async bumpUserDaily(partnerId: string, endUserId: string, day: string, by: number): Promise<number> {
+    const doc = await this.c.userDaily.findAndModify(
+      { _id: `${partnerId}:${day}:${endUserId}` },
+      { $inc: { messages: by }, $setOnInsert: { partnerId, day } },
+      true,
+    );
+    return (doc?.messages as number) ?? 0;
+  }
+  listDaily(partnerId: string, sinceDay: string): Promise<DailyUsage[]> {
+    return this.c.daily.find({ partnerId, day: { $gte: sinceDay } }, { sort: { day: 1 }, limit: 400 }) as Promise<DailyUsage[]>;
+  }
+
+  // ── Logs and end users ────────────────────────────────────────────────────
+  async insertLog(log: RequestLog): Promise<void> {
+    await this.c.logs.insert(log);
+    if (log.at - this.lastPrune > PRUNE_EVERY_MS) {
+      this.lastPrune = log.at;
+      const cutoff = log.at - LOG_RETENTION_MS;
+      void this.c.logs.deleteMany({ at: { $lt: cutoff } }).catch(() => undefined);
+      void this.c.userDaily.deleteMany({ day: { $lt: dayOf(cutoff) } }).catch(() => undefined);
+    }
+  }
+  listLogs(partnerId: string, opts: { before?: number; limit?: number; endUserId?: string } = {}): Promise<RequestLog[]> {
+    const filter: Record<string, unknown> = { partnerId };
+    if (opts.before) filter.at = { $lt: opts.before };
+    if (opts.endUserId) filter.endUserId = opts.endUserId;
+    return this.c.logs.find(filter, { sort: { at: -1 }, limit: opts.limit ?? 50 }) as Promise<RequestLog[]>;
+  }
+  async recordEndUser(
+    partnerId: string,
+    endUserId: string,
+    profile: { email?: string | null; name?: string | null },
+    inc: { messages: number; promptTokens: number; completionTokens: number; costMicros: number },
+    now = Date.now(),
+  ): Promise<void> {
+    const set: Record<string, unknown> = { lastSeenAt: now };
+    if (profile.email) set.email = profile.email;
+    if (profile.name) set.name = profile.name;
+    await this.c.endUsers.findAndModify(
+      { _id: `${partnerId}:${endUserId}` },
+      { $set: set, $inc: inc, $setOnInsert: { partnerId, endUserId, firstSeenAt: now } },
+      true,
+    );
+  }
+  async listEndUsers(partnerId: string, opts: { limit?: number; skip?: number; sort?: 'recent' | 'cost' | 'messages' } = {}): Promise<EndUser[]> {
+    const sort: Record<string, 1 | -1> = { [opts.sort === 'cost' ? 'costMicros' : opts.sort === 'messages' ? 'messages' : 'lastSeenAt']: -1 };
+    const rows = await this.c.endUsers.find({ partnerId }, { sort, limit: opts.limit ?? 50, skip: opts.skip ?? 0 });
+    return rows.map(fillEndUser);
+  }
+  async getEndUser(partnerId: string, endUserId: string): Promise<EndUser | null> {
+    const row = await this.c.endUsers.findOne({ _id: `${partnerId}:${endUserId}` });
+    return row ? fillEndUser(row) : null;
+  }
+
+  // ── Credits ───────────────────────────────────────────────────────────────
+  /**
+   * Credits the balance once per ledger id (the payment reference). Returns
+   * false when that id was already credited, so provider retries are harmless.
+   */
+  async credit(entry: LedgerEntry): Promise<boolean> {
+    if (!(await this.c.ledger.insert(entry))) return false;
+    await this.adjustBalance(entry.partnerId, entry.amountMicros);
+    return true;
+  }
+  listLedger(partnerId: string, limit = 50): Promise<LedgerEntry[]> {
+    return this.c.ledger.find({ partnerId }, { sort: { at: -1 }, limit }) as Promise<LedgerEntry[]>;
+  }
+  async createTopup(topup: PendingTopup): Promise<void> {
+    await this.c.topups.insert(topup);
+  }
+  getTopup(reference: string): Promise<PendingTopup | null> {
+    return this.c.topups.findOne({ _id: reference }) as Promise<PendingTopup | null>;
+  }
+  listPendingTopups(partnerId: string, limit = 5): Promise<PendingTopup[]> {
+    return this.c.topups.find({ partnerId, status: 'pending' }, { sort: { at: -1 }, limit }) as Promise<PendingTopup[]>;
+  }
+  async setTopupStatus(reference: string, status: PendingTopup['status']): Promise<void> {
+    await this.c.topups.findAndModify({ _id: reference }, { $set: { status } });
+  }
+}
+
+function fillEndUser(row: Doc): EndUser {
+  return {
+    email: null,
+    name: null,
+    messages: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    costMicros: 0,
+    ...row,
+  } as EndUser;
+}
+
+const NAMES: Record<keyof Colls, string> = {
+  partners: 'devapi_partners',
+  keys: 'devapi_keys',
+  daily: 'devapi_usage_daily',
+  userDaily: 'devapi_user_daily',
+  logs: 'devapi_logs',
+  endUsers: 'devapi_end_users',
+  ledger: 'devapi_ledger',
+  topups: 'devapi_topups',
+};
+
+function build(make: (name: string) => Coll): DevStore {
+  const c = {} as Colls;
+  for (const key of Object.keys(NAMES) as Array<keyof Colls>) c[key] = make(NAMES[key]);
+  return new DevStore(c);
+}
+
+export function createMemoryStore(): DevStore {
+  return build(() => new MemoryColl());
+}
+
+let active: DevStore | null = null;
+export function devStore(): DevStore {
+  if (!active) active = build((name) => new MongoColl(name));
+  return active;
+}
+/** Tests swap in a memory store. */
+export function setDevStore(store: DevStore | null): void {
+  active = store;
+}

@@ -67,6 +67,11 @@ export const FORWARD_ENV: readonly string[] = [
   "META_COMPLETE_REGISTRATION_EVENT_ID", "META_PURCHASE_EVENT_ID", "META_INITIATE_CHECKOUT_EVENT_ID",
   "TIKTOK_PIXEL_ID", "TIKTOK_ACCESS_TOKEN",
   "APPSFLYER_API_TOKEN", "APPSFLYER_APP_ID",
+  // Developer API (/developers): master switch, global daily cap, token prices
+  // (USD per 1M), Paystack naira rate and the Polar product for credit top-ups.
+  "DEVELOPER_API_ENABLED", "DEVELOPER_API_GLOBAL_DAILY_MESSAGES",
+  "DEVELOPER_API_PRICE_INPUT_PER_M", "DEVELOPER_API_PRICE_OUTPUT_PER_M",
+  "DEVELOPER_CREDITS_NGN_PER_USD", "DEVELOPER_CREDITS_POLAR_PRODUCT_ID",
   // Telegram founder signup notifications
   "TELEGRAM_BOT_TOKEN", "TELEGRAM_SIGNUP_CHAT_ID", "TELEGRAM_WEBHOOK_SECRET",
   // Production alerts chat (falls back to TELEGRAM_SIGNUP_CHAT_ID)

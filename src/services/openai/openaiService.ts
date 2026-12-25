@@ -509,12 +509,15 @@ class OpenAIService {
       model?: string;
       temperature?: number;
       maxTokens?: number;
+      /** Ask the provider for token usage on the final chunk (passed to onDone). */
+      includeUsage?: boolean;
     } = {},
   ): Promise<void> {
     const {
       model = this.model,
       temperature = openaiConfig.temperature,
       maxTokens = openaiConfig.maxTokens,
+      includeUsage = false,
     } = options;
 
     // Same completion-cap clamp as chatCompletion (streaming path).
@@ -527,6 +530,7 @@ class OpenAIService {
         max_completion_tokens: safeMaxTokens,
         stream: true,
       };
+      if (includeUsage) streamParams.stream_options = { include_usage: true };
 
       // Same gpt-5 reasoning gate as chatCompletion (streaming path).
       if (/gpt-5/.test(model)) {
@@ -541,6 +545,7 @@ class OpenAIService {
       const stream = await openai.chat.completions.create(streamParams);
 
       let fullText = "";
+      let usage: OpenAIUsage | undefined;
 
       // Wrap callbacks with monitoring
       const monitoredCallbacks = monitorAIStreaming(
@@ -548,10 +553,11 @@ class OpenAIService {
         'stream_chat',
         callbacks.onToken,
         callbacks.onError,
-        () => callbacks.onDone(fullText)
+        () => callbacks.onDone(fullText, usage)
       );
 
       for await (const chunk of stream as unknown as AsyncIterable<OpenAI.ChatCompletionChunk>) {
+        if (chunk.usage) usage = chunk.usage as OpenAIUsage;
         const delta = chunk.choices[0]?.delta?.content;
         if (delta) {
           fullText += delta;

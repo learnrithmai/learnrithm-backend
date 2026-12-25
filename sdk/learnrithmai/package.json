@@ -1,0 +1,14 @@
+{
+  "name": "learnrithmai",
+  "version": "0.1.0",
+  "description": "Add the Learnrithm AI tutor (Kito) to your app in three lines.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "import": "./index.mjs", "require": "./index.js" }
+  },
+  "files": ["index.js", "index.mjs", "index.d.ts", "README.md"],
+  "engines": { "node": ">=18" },
+  "keywords": ["learnrithm", "ai", "tutor", "education", "edtech", "chatbot"],
+  "license": "MIT"
+}

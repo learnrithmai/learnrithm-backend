@@ -7,6 +7,7 @@ import { claimWebhookEvent, markWebhookEventProcessed } from '@/utils/webhookEve
 import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
 import { sendPlanStartedEmail } from '@/services/email/planStartedEmail';
 import { grantCredits, hasLedgerEntry } from '@/services/avatar/creditService';
+import { handlePolarCreditOrder } from '@/services/developerApi/billing';
 import { buildPolarOrderInvoice } from '@/utils/webhookInvoiceUtils';
 
 interface PolarWebhookEvent {
@@ -104,6 +105,10 @@ async function handleOrderPaid(event: PolarWebhookEvent): Promise<void> {
     log.info('Processing order.paid');
 
     const data = event.data;
+    // Developer API credit top-ups belong to a partner account, not a learner:
+    // credit the partner's balance (idempotent per order) and stop, so they
+    // never grant subscription entitlements or referral commissions.
+    if (await handlePolarCreditOrder(data as unknown as Record<string, unknown>)) return;
     const email = getUserEmail(data);
     const productName = getProductName(data);
     // Commission/alert base: NET amount (`amount`, tax-exclusive) falling back

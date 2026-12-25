@@ -81,6 +81,14 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
 - `GET /api/v2/quiz/results/:id` backs the web quiz result page that MCP quiz links open.
 - Tests: `tests/services/mcp/` (end-to-end over supertest with an in-memory Prisma fake).
 
+**Developer API** (`src/services/developerApi/`, "Learnrithm AI for Developers": other apps call the Kito tutor from their servers):
+- Router `src/routes/developers/index.ts` is mounted in `server.ts` right after the MCP router, before CORS/origin filter/per-IP limiter, and sends **no CORS headers** on purpose. Keep both.
+- Data lives in `devapi_*` Mongo collections reached with `prisma.$runCommandRaw` (`collections.ts`, `store.ts`), **not** in `prisma/schema.prisma`. Tests use the in-memory `Coll` (`createMemoryStore()` + `setDevStore()`).
+- Two credentials (`keys.ts`): secret keys `lrn_live_…` (stored as SHA-256, refused when the request has an `Origin` header) and one-hour, one-student session tokens `lrn_sess_…` for the widget iframe. Auth is `middleware/auth/developerApiAuth.ts`.
+- Every chat goes through `guard.ts` (`requireFunds` → `takeSlot` → `reserveMessage`) and `chat.ts` `settle()`, which writes the log, per-student and per-day totals and charges credits. Don't add a model call that skips them.
+- Top-ups (`billing.ts`): Paystack for African partners, Polar elsewhere; the Polar branch is the first thing in `handleOrderPaid`. Crediting is idempotent on the payment reference.
+- Admin routes are `/developers/admin/*` (`x-admin-key`); `scripts/developer-partner.ts` creates a partner + key. npm client: `sdk/learnrithmai/`. Docs: `docs/developer-api/README.md`, design in `docs/superpowers/specs/2026-12-25-developer-api-design.md`.
+
 **Path aliases** (tsconfig + vitest): `@/`, `@controllers/`, `@middleware/`, `@routes/`, `@utils/`, `@services/`, `@config/`, `@validations/`.
 
 ## Testing
