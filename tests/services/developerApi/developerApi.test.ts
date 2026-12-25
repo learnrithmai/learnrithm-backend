@@ -18,7 +18,7 @@ vi.mock('@/utils/paystackUtils', () => ({ paystackService: paystack }));
 vi.mock('@/config/db/prisma', () => ({ default: {}, prisma: {} }));
 
 import { createDeveloperRouter } from '@/routes/developers';
-import { handlePolarCreditOrder } from '@/services/developerApi/billing';
+import { handlePaystackCreditCharge, handlePolarCreditOrder } from '@/services/developerApi/billing';
 import { resetGuards } from '@/services/developerApi/guard';
 import { generateKey, looksLikeKey, mintSession, verifySession } from '@/services/developerApi/keys';
 import { createMemoryStore, dayOf, setDevStore, type DevStore } from '@/services/developerApi/store';
@@ -305,6 +305,48 @@ describe('credits', () => {
     expect((await request(app).get('/developers/billing/paystack/callback').query({ reference: 'made_up' })).status).toBe(400);
   });
 
+  it('credits a Paystack top-up from the webhook, once, even if the browser never comes back', async () => {
+    process.env.DEVELOPER_CREDITS_NGN_PER_USD = '1600';
+    const { id, key } = await newPartner({ billingMode: 'credits', country: 'NG' });
+    paystack.initializeTransaction.mockImplementation(async (p: any) => ({ status: true, data: { authorization_url: 'https://paystack.test/pay', reference: p.reference } }));
+    const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 3.5 });
+    const init = paystack.initializeTransaction.mock.calls[0][0];
+    expect(init.amount).toBe(560_000); // ₦5,600 in kobo
+    paystack.verifyTransaction.mockResolvedValue({ status: true, data: { status: 'success', amount: 560_000, metadata: init.metadata } });
+
+    // The app's own payments are not ours: the webhook goes on to treat them as before.
+    expect(await handlePaystackCreditCharge({ reference: 'sub_123', metadata: { planType: 'monthly' } })).toBe(false);
+    expect(await handlePaystackCreditCharge({ reference: 'sub_123', metadata: null })).toBe(false);
+
+    // Paystack sends metadata as an object, or as text on some channels. Either way it is ours, and it stops here.
+    expect(await handlePaystackCreditCharge({ reference: checkout.body.reference, metadata: JSON.stringify(init.metadata) })).toBe(true);
+    expect((await store.getPartner(id))!.balanceMicros).toBe(3_500_000);
+    expect(await handlePaystackCreditCharge({ reference: checkout.body.reference, metadata: init.metadata })).toBe(true);
+    await request(app).get('/developers/billing/paystack/callback').query({ reference: checkout.body.reference });
+    expect((await store.getPartner(id))!.balanceMicros).toBe(3_500_000);
+
+    // A forged event for a top-up that Paystack says was not paid is ours, but credits nothing.
+    const unpaid = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 50 });
+    paystack.verifyTransaction.mockResolvedValue({ status: true, data: { status: 'abandoned', amount: 0, metadata: {} } });
+    expect(await handlePaystackCreditCharge({ reference: unpaid.body.reference, metadata: { purpose: 'developer_credits', partnerId: id } })).toBe(true);
+    expect(await handlePaystackCreditCharge({ reference: 'devcr_made_up', metadata: {} })).toBe(true);
+    expect((await store.getPartner(id))!.balanceMicros).toBe(3_500_000);
+  });
+
+  it('has no dollar minimum on Paystack beyond what Paystack itself accepts', async () => {
+    process.env.DEVELOPER_CREDITS_NGN_PER_USD = '1600';
+    const { key } = await newPartner({ billingMode: 'credits', country: 'NG' });
+    paystack.initializeTransaction.mockImplementation(async (p: any) => ({ status: true, data: { authorization_url: 'https://paystack.test/pay', reference: p.reference } }));
+    const balance = await request(app).get('/developers/v1/balance').set(bearer(key));
+    expect(balance.body).toMatchObject({ funding_provider: 'paystack', min_topup_usd: 0.07, max_topup_usd: 5000 }); // ₦100 at 1600
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 0.07 })).status).toBe(200);
+    expect(paystack.initializeTransaction.mock.calls[0][0].amount).toBe(11_200); // ₦112
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 0.5 })).status).toBe(200);
+    for (const amount_usd of [0.06, 0, -1, 5001]) {
+      expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd })).body.error.code, String(amount_usd)).toBe('invalid_amount');
+    }
+  });
+
   it('sends African partners to Polar while no naira rate is set', async () => {
     process.env.POLAR_API_KEY = 'polar_test';
     process.env.POLAR_CREDIT_PACK_PRODUCTS = JSON.stringify({ 10: 'prod_pack_10' });
@@ -330,7 +372,7 @@ describe('credits', () => {
 
   it('rejects out-of-range top-ups', async () => {
     const { key } = await newPartner();
-    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 1 })).body.error.code).toBe('invalid_amount');
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 0.99 })).body.error.code).toBe('invalid_amount');
     expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 1e9 })).status).toBe(400);
   });
 

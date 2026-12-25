@@ -27,7 +27,10 @@ export const DEV_LIMITS = {
   dashSessionTtlSec: 7 * 86_400,
   maxActiveKeys: 10,
   minPasswordChars: 10,
-  minTopupUsd: 5,
+  /** Polar: under a dollar the card fee eats most of the payment. */
+  minTopupUsd: 1,
+  /** Paystack: the smallest charge we send, in naira (Paystack itself refuses under ₦50). */
+  minTopupNgn: 100,
   maxTopupUsd: 5000,
 } as const;
 
@@ -124,4 +127,15 @@ export function tutorModel(): string | undefined {
   const named = process.env.DEVELOPER_API_MODEL?.trim();
   if (named) return named;
   return /deepseek/i.test(process.env.OPENAI_BASE_URL ?? '') ? 'deepseek-flash' : undefined;
+}
+
+/**
+ * The smallest top-up for a provider, in US dollars. Paystack has no dollar minimum of ours: it is whatever
+ * ₦{minTopupNgn} comes to at the current rate, rounded up to a cent, so a developer can add what they have.
+ */
+export function minTopupUsdFor(provider: 'paystack' | 'polar'): number {
+  if (provider !== 'paystack') return DEV_LIMITS.minTopupUsd;
+  const rate = ngnPerUsd();
+  if (!rate) return DEV_LIMITS.minTopupUsd;
+  return Math.max(0.01, Math.ceil((DEV_LIMITS.minTopupNgn / rate) * 100) / 100);
 }

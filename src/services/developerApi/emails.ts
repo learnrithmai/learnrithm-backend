@@ -72,3 +72,48 @@ export function sendWelcomeEmail(to: string, name: string, company: string): Pro
     .join('')}</div>`;
   return send(to, `Welcome to Learnrithm AI, ${first}`, html, text, call || dash, { from: founder.from, replyTo: founder.email });
 }
+
+const money = (usd: number): string => `$${usd.toFixed(2)}`;
+
+/** The wording of the credits letter, kept apart from sending so it can be read and tested. */
+export function creditsLetter(input: { name: string; company: string; amountUsd: number; balanceUsd: number; kind: 'gift' | 'payment'; note?: string | null }): { subject: string; paragraphs: string[] } {
+  const founder = founderIdentity();
+  const given = input.name.trim().split(/\s+/)[0] || '';
+  const first = given || 'there';
+  const company = input.company.trim() || 'your';
+  const whose = company === 'your' ? 'your' : `${company}'s`;
+  const amount = money(input.amountUsd);
+  const note = (input.note ?? '').trim();
+  const opening =
+    input.kind === 'gift'
+      ? [
+          `I've just added ${amount} in credits to ${whose} Learnrithm AI account. It is on me, and it is ready to use right now: there is nothing you need to do.`,
+          ...(note && !/^credit/i.test(note) ? [`Why: ${note}`] : []),
+        ]
+      : [`Thank you. Your payment came through, and ${amount} in credits is now in ${whose} Learnrithm AI account, ready to use.`];
+  const paragraphs = [
+    `Hi ${first},`,
+    ...opening,
+    `Your balance is now ${money(input.balanceUsd)}. You can see it, and every call it pays for, here: ${dashboardUrl()}/#billing`,
+    input.kind === 'gift'
+      ? `I am really glad you are building with us. Each student who gets a patient explanation inside your app is the reason we made this, and it matters to me that you chose us for it.`
+      : `It means a lot that you are putting your own money behind what we built. I do not take that lightly, and I want every dollar of it to turn into students who understand something they did not before.`,
+    `If you get stuck, or there is something you wish the API did, reply to this email. It comes straight to me, and I read every one.`,
+    `${founder.name}\nFounder, Learnrithm AI`,
+  ];
+  return { subject: input.kind === 'gift' ? `${given ? `${given}, ` : ''}I added ${amount} to your Learnrithm AI account` : `Thank you${given ? `, ${given}` : ''}: ${amount} in credits is ready`, paragraphs };
+}
+
+/**
+ * A short personal note from the founder when credits land on an account: a gift from us, or a payment of theirs.
+ * Same plain-letter form and sender as the welcome email, so a reply reaches a person.
+ */
+export function sendCreditsEmail(to: string, input: Parameters<typeof creditsLetter>[0]): Promise<void> {
+  const founder = founderIdentity();
+  const { subject, paragraphs } = creditsLetter(input);
+  const text = paragraphs.join('\n\n');
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#0a0910;max-width:560px">${paragraphs
+    .map((p) => `<p style="margin:0 0 16px">${escapeHtml(p).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" style="color:#0269e0">$1</a>').replace(/\n/g, '<br>')}</p>`)
+    .join('')}</div>`;
+  return send(to, subject, html, text, `${dashboardUrl()}/#billing`, { from: founder.from, replyTo: founder.email });
+}

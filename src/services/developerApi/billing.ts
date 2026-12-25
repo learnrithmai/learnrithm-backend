@@ -8,19 +8,35 @@
  * from what the provider says was PAID, never from the request.
  */
 import { emitWebhook } from './webhooks';
+import { sendCreditsEmail } from './emails';
 import { paystackService } from '@/utils/paystackUtils';
 import logger from '@/utils/chalkLogger';
 import { escapeHtml } from '@/services/telegramBot';
 import { sendAlert } from '@/services/monitoring/alerts';
-import { DEV_LIMITS, fundingProviderFor, microsToUsd, ngnPerUsd, polarCreditsProductId, publicApiUrl } from './config';
+import { DEV_LIMITS, fundingProviderFor, microsToUsd, minTopupUsdFor, ngnPerUsd, polarCreditsProductId, publicApiUrl } from './config';
 import { DevApiError } from './guard';
 import { devStore, newId, type Partner } from './store';
 
 export const CREDIT_PURPOSE = 'developer_credits';
 
 
+/**
+ * Tells the account's owner by email that credits landed. Never awaited on a payment path and never throws:
+ * the credits are already in the account whatever happens to the email.
+ */
+export function thankForCredits(partnerId: string, amountMicros: number, kind: 'gift' | 'payment', note?: string | null): void {
+  void (async () => {
+    const store = devStore();
+    const [partner, account] = await Promise.all([store.getPartner(partnerId), store.accountForPartner(partnerId)]);
+    const to = account?.email ?? partner?.email;
+    if (!partner || !to || amountMicros <= 0) return;
+    await sendCreditsEmail(to, { name: account?.name ?? partner.name, company: partner.name, amountUsd: microsToUsd(amountMicros), balanceUsd: Math.max(0, microsToUsd(partner.balanceMicros)), kind, note });
+  })().catch((error) => logger.error('DeveloperApi', `credits email not sent: ${error instanceof Error ? error.message : String(error)}`));
+}
+
 function announce(partner: Partner, amountMicros: number, provider: string): void {
   emitWebhook(partner._id, 'credits.added', { amount_usd: microsToUsd(amountMicros), provider: provider.toLowerCase() });
+  thankForCredits(partner._id, amountMicros, 'payment');
   sendAlert(`💳 <b>Developer API top-up</b>\n<b>${escapeHtml(partner.name)}</b> added $${microsToUsd(amountMicros).toFixed(2)} via ${provider}.`, 'recovery');
 }
 
@@ -52,6 +68,7 @@ export async function applyConfiguredGrants(raw = process.env.DEVELOPER_CREDIT_G
     const fresh = await store.credit({ _id: `grant:config:${label}:${partner._id}`, partnerId: partner._id, type: 'grant', amountMicros: Math.round(usd * 1_000_000), provider: 'admin', note: `Credit: ${label}`, at: Date.now() });
     if (fresh) {
       applied += 1;
+      thankForCredits(partner._id, Math.round(usd * 1_000_000), 'gift');
       sendAlert(`🎁 <b>Developer API</b>\n<b>${escapeHtml(partner.name)}</b> was given $${usd.toFixed(2)} in credits by configuration (${escapeHtml(label)}).`, 'recovery');
     }
   }
@@ -66,8 +83,9 @@ export interface CheckoutResult {
 }
 
 export async function createCheckout(partner: Partner, amountUsd: number, provider = fundingProviderFor(partner.country)): Promise<CheckoutResult> {
-  if (!Number.isFinite(amountUsd) || amountUsd < DEV_LIMITS.minTopupUsd || amountUsd > DEV_LIMITS.maxTopupUsd) {
-    throw new DevApiError(400, 'invalid_amount', `amount_usd must be between ${DEV_LIMITS.minTopupUsd} and ${DEV_LIMITS.maxTopupUsd}.`);
+  const min = minTopupUsdFor(provider);
+  if (!Number.isFinite(amountUsd) || amountUsd < min || amountUsd > DEV_LIMITS.maxTopupUsd) {
+    throw new DevApiError(400, 'invalid_amount', `amount_usd must be between ${min} and ${DEV_LIMITS.maxTopupUsd}.`);
   }
   if (!partner.email) throw new DevApiError(400, 'billing_email_missing', 'This account has no billing email. Contact Learnrithm support.');
   const cents = Math.round(amountUsd * 100);
@@ -151,6 +169,31 @@ export async function settlePaystackTopup(reference: string): Promise<'credited'
   const partner = await store.getPartner(topup.partnerId);
   if (partner) announce(partner, topup.creditMicros, 'Paystack');
   return 'credited';
+}
+
+/**
+ * Paystack webhook (`charge.success`): credits a developer top-up as soon as Paystack reports it, whether or not
+ * the payer's browser comes back. True when the charge is a developer top-up, so the caller stops there and it is
+ * never treated as a learner's payment. The payload only tells us which reference to look at: the amount and the
+ * account come from Paystack's own verify answer and our pending row (settlePaystackTopup).
+ */
+export async function handlePaystackCreditCharge(data: { reference?: unknown; metadata?: unknown }): Promise<boolean> {
+  let meta = data?.metadata as unknown;
+  if (typeof meta === 'string') {
+    try {
+      meta = JSON.parse(meta);
+    } catch {
+      meta = null;
+    }
+  }
+  const reference = typeof data?.reference === 'string' ? data.reference : '';
+  const ours = (meta as Record<string, unknown> | null)?.purpose === CREDIT_PURPOSE || reference.startsWith('devcr_');
+  if (!ours) return false;
+  const outcome = reference ? await settlePaystackTopup(reference) : 'unknown';
+  if (outcome !== 'credited' && outcome !== 'already_credited') {
+    logger.error('DeveloperApi', `Paystack webhook for top-up ${reference || '(no reference)'}: ${outcome}; NOT credited`);
+  }
+  return true;
 }
 
 /** Picks up payments whose browser never came back to the callback. Best effort. */

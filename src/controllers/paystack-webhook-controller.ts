@@ -14,6 +14,7 @@ import { notifyWelcomePro } from '@/services/oneSignalService';
 import { applyUserEntitlement } from '@/utils/paymentUtils';
 import { notifyTelegramPurchase } from '@/services/telegramPurchaseNotifier';
 import { sendPlanStartedEmail } from '@/services/email/planStartedEmail';
+import { handlePaystackCreditCharge } from '@/services/developerApi/billing';
 import {
   buildPaystackChargeInvoice,
   isPaystackSubscriptionPayment,
@@ -966,6 +967,9 @@ async function processWebhookEvent(webhookData: PaystackWebhookBody): Promise<vo
         // no such event, and routing it here double-created subscriptions/
         // invoices alongside charge.success for the same payment. Removed;
         // unknown events now fall to default and are logged.
+        // Developer API credit top-ups belong to a partner account, not a learner:
+        // credit the partner's balance (idempotent per reference) and stop.
+        if (await handlePaystackCreditCharge(data as unknown as { reference?: unknown; metadata?: unknown })) break;
         await handlePaymentSuccess(data);
         break;
 

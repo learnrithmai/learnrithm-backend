@@ -343,3 +343,25 @@ describe('which model answers', () => {
     expect(tutorModel()).toBe('some-model');
   });
 });
+
+describe('the letter a developer gets when credits land', () => {
+  it('reads as a personal note for a gift and for a payment, with the real figures', async () => {
+    const { creditsLetter } = await import('@/services/developerApi/emails');
+    const gift = creditsLetter({ name: 'Ada Obi', company: 'Passify', amountUsd: 10, balanceUsd: 12.5, kind: 'gift', note: 'For the launch week' });
+    expect(gift.subject).toBe('Ada, I added $10.00 to your Learnrithm AI account');
+    const text = gift.paragraphs.join('\n\n');
+    expect(text).toContain('Hi Ada,');
+    expect(text).toContain("added $10.00 in credits to Passify's Learnrithm AI account");
+    expect(text).toContain('Why: For the launch week');
+    expect(text).toContain('Your balance is now $12.50');
+    expect(text).toContain('reply to this email');
+    expect(text).toMatch(/Founder, Learnrithm AI$/);
+
+    const paid = creditsLetter({ name: '', company: 'Passify', amountUsd: 0.07, balanceUsd: 0.07, kind: 'payment' });
+    expect(paid.subject).toBe('Thank you: $0.07 in credits is ready');
+    expect(paid.paragraphs.join(' ')).toContain('Your payment came through');
+    expect(paid.paragraphs.join(' ')).not.toContain('on me');
+    // The default ledger note is not a reason, so it is left out.
+    expect(creditsLetter({ name: 'Ada', company: 'Passify', amountUsd: 5, balanceUsd: 5, kind: 'gift', note: 'Credit from Learnrithm' }).paragraphs.join(' ')).not.toContain('Why:');
+  });
+});

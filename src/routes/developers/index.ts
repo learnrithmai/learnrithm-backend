@@ -27,9 +27,9 @@ import { developerApiAuth } from '@/middleware/auth/developerApiAuth';
 import { getClientIp } from '@/utils/clientIp';
 import { DASH_PREFIX, changePassword, isEmailVerified, login, logout, requestPasswordReset, requireVerifiedEmail, resendVerification, resetPassword, resolveSession, signup, verifyEmail } from '@/services/developerApi/accounts';
 import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, setWebhook, webhookView } from '@/services/developerApi/webhooks';
-import { applyConfiguredGrants, createCheckout, reconcilePendingTopups, settlePaystackTopup } from '@/services/developerApi/billing';
+import { applyConfiguredGrants, createCheckout, reconcilePendingTopups, settlePaystackTopup, thankForCredits } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
-import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
+import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd, minTopupUsdFor } from '@/services/developerApi/config';
 import { DevApiError, HOLD, holdFunds, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
 import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
@@ -177,6 +177,8 @@ async function balanceFor(partner: Partner) {
     billing_mode: fresh.billingMode,
     balance_usd: microsToUsd(fresh.balanceMicros),
     funding_provider: fundingProviderFor(fresh.country),
+    min_topup_usd: minTopupUsdFor(fundingProviderFor(fresh.country)),
+    max_topup_usd: DEV_LIMITS.maxTopupUsd,
     transactions: ledger.map((e) => ({ id: e._id, type: e.type, amount_usd: microsToUsd(e.amountMicros), provider: e.provider, note: e.note, at: iso(e.at) })),
   };
 }
@@ -1234,6 +1236,7 @@ export function createDeveloperRouter(): Router {
       const partner = await partnerParam(req);
       const { amount_usd, note } = grantBody.parse(req.body);
       await devStore().credit({ _id: newId('grant'), partnerId: partner._id, type: 'grant', amountMicros: Math.round(amount_usd * 1_000_000), provider: 'admin', note: note ?? null, at: Date.now() });
+      if (amount_usd > 0) thankForCredits(partner._id, Math.round(amount_usd * 1_000_000), 'gift', note);
       res.json(await balanceFor(partner));
     }),
   );

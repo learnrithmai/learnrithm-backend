@@ -623,6 +623,10 @@ export class DevStore {
   getAccount(id: string): Promise<DevAccount | null> {
     return this.c.accounts.findOne({ _id: id }) as Promise<DevAccount | null>;
   }
+  /** The sign-in account of a partner (the first one created), for emails about the account. */
+  async accountForPartner(partnerId: string): Promise<DevAccount | null> {
+    return ((await this.c.accounts.find({ partnerId }, { sort: { createdAt: 1 }, limit: 1 }))[0] as DevAccount | undefined) ?? null;
+  }
   async updateAccount(id: string, patch: Partial<Pick<DevAccount, 'passwordHash' | 'lastLoginAt' | 'name' | 'emailVerifiedAt'>>): Promise<void> {
     await this.c.accounts.findAndModify({ _id: id }, { $set: patch });
   }
