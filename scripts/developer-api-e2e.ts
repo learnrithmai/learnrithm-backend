@@ -79,7 +79,7 @@ async function main() {
   check('weak topic picked up from what the student said', c1.b.weak_topics?.includes('Calvin cycle'));
   check('the model was told the exam level', /JAMB/.test(seen[0].messages[0].content));
   await call('POST', '/v1/chat', { user_id: U, session_id: 'sess_abc', message: 'In the stroma?' }, K);
-  check('second turn sent the saved history and the remembered weak topic', seen[1].messages.length === 4 && /Calvin cycle/.test(seen[1].messages[0].content), `messages sent: ${seen[1].messages.length}`);
+  check('second turn sent the saved history and the remembered weak topic', seen[1].messages.length === 5 && seen[1].messages[4].role === 'system' && /Calvin cycle/.test(seen[1].messages[0].content), `messages sent: ${seen[1].messages.length}`);
   const hist = await call('GET', '/v1/sessions/sess_abc', undefined, K);
   check('session history has 4 messages, none with markers', hist.b.messages?.length === 4 && !/NEXT_TOPICS/.test(hist.t));
   const sres = await fetch(B + '/v1/chat', { method: 'POST', headers: { ...K, 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: U, message: 'again', stream: true }) });

@@ -79,7 +79,11 @@ describe('chat extras', () => {
       { role: 'user', content: 'What is a noun?' },
       { role: 'assistant', content: 'A noun names a thing. Can you give one?' },
       { role: 'user', content: 'dog' },
+      // Later turns end with a reminder, so the model keeps adding its closing lines.
+      { role: 'system', content: expect.stringContaining('NEXT_TOPICS:') },
     ]);
+    // The first turn has no earlier replies, so it gets no reminder.
+    expect(sentToModel(0).map((m: { role: string }) => m.role)).toEqual(['system', 'user']);
 
     const history = await request(app).get('/developers/v1/sessions/sess_abc').set(A());
     expect(history.body.user_id).toBe('stu_1');

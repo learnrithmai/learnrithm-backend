@@ -44,6 +44,8 @@ const TRAILER_RULES = [
   `${WEAK_MARK} only if the student said they struggle with or are weak in something: those topics, separated by " | " (leave this line out otherwise)`,
 ].join('\n');
 
+const TRAILER_REMINDER = `Your earlier replies above are shown with their closing lines removed. End this reply, as every reply, with the ${NEXT_MARK} line (and the ${WEAK_MARK} line if it applies), each on its own line at the very end.`;
+
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 export const endUserSchema = z.object({
@@ -222,7 +224,11 @@ export async function prepareChat(base: Pick<ChatContext, 'partner' | 'keyId' | 
   // The model expects the conversation to open with the student.
   while (history.length && history[0].role !== 'user') history.shift();
 
-  return { ...base, session, weakTopics, messages: [{ role: 'system', content: systemPrompt(body, weakTopics) }, ...history, ...fresh] };
+  const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(body, weakTopics) }, ...history, ...fresh];
+  // Earlier replies are stored without their closing lines, and a model that sees its own past replies
+  // ending without them stops adding them (seen with the live model: suggestions on the first turn, none after).
+  if (messages.some((m) => m.role === 'assistant')) messages.push({ role: 'system', content: TRAILER_REMINDER });
+  return { ...base, session, weakTopics, messages };
 }
 
 /** Rough token count for providers that return no usage (≈4 characters a token). */

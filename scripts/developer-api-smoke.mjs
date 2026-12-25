@@ -79,6 +79,8 @@ for await (const chunk of streamRes.body) {
 if (done?.cost_usd) spent += done.cost_usd;
 check('streamed answer arrives, remembers the conversation, and never shows the marker lines', done?.type === 'done' && shown.length > 20 && !HIDDEN.test(shown), `streamed: ${short(shown)}${done?.type === 'error' ? `\n      error: ${done.code} ${done.message}` : ''}`);
 
+check('a later turn in the same conversation still gets suggested topics', Array.isArray(done?.suggested_topics) && done.suggested_topics.length > 0, `suggested: ${JSON.stringify(done?.suggested_topics)}`);
+
 // 3. Notes to questions, answers, mastery
 const doc = await call('POST', '/v1/documents', { user: USER, text: NOTES, num_questions: 5, difficulty: 'mixed', level: 'WAEC' });
 const questions = doc.body?.questions ?? [];
