@@ -38,6 +38,20 @@ await kito.ask('It happens in the chloroplast?', { user: 'student_42', session: 
 await kito.session('sess_abc');        // the saved messages
 await kito.weakTopics('student_42');   // what this student finds hard
 
+// Notes in, practice questions out (PDF, DOCX, TXT or MD, or plain text)
+const set = await kito.createQuestions({ file: fs.readFileSync('notes.pdf'), filename: 'notes.pdf' }, { user: 'student_42', questions: 10, level: 'JAMB' });
+const result = await kito.submitAnswers('student_42', [{ question_id: set.questions[0].id, answer: 'B' }]);
+result.score; result.results[0].explanation;
+
+// Results from your own tests count too
+await kito.recordResults('student_42', [{ concept: 'Quadratic equations', correct: false, choices: 4 }]);
+
+// The learning engine: what the student has learned, still remembers, and should do next
+const m = await kito.mastery('student_42');
+m.next_step;      // { concept: 'Calvin cycle', action: 'reteach', difficulty: 'easy', reason: '…' }
+m.review_due;     // learned concepts that are fading and should be practised today
+await kito.insights();  // across all your students: hardest concepts, who needs help
+
 // Drop-in chat widget: make a token on your server, put it in your page
 const { token } = await kito.createWidgetToken({ id: 'student_42', name: 'Ada' });
 // <script src="https://api.learnrithm.com/widget.js" data-token="TOKEN"></script>

@@ -82,6 +82,40 @@ Streaming events: `{"type":"delta","text":"…"}` repeated, then
 for await (const text of kito.stream('Explain fractions', { user: 'student_42' })) process.stdout.write(text);
 ```
 
+## 3b. Notes to questions, scoring, and the learning engine
+
+```js
+// A student's notes become practice questions, each tagged with the concept it tests
+const set = await kito.createQuestions({ file: pdfBuffer, filename: 'notes.pdf' }, { user: 'student_42', questions: 10, level: 'JAMB' });
+
+// Score their answers: explanations come back, and mastery is updated
+const result = await kito.submitAnswers('student_42', [{ question_id: set.questions[0].id, answer: 'B' }]);
+
+// Results from your own tests count too
+await kito.recordResults('student_42', [{ concept: 'Quadratic equations', correct: false, choices: 4 }]);
+
+// What the student has learned, still remembers, and should do next
+const m = await kito.mastery('student_42');
+```
+
+| | |
+|---|---|
+| `POST /v1/documents` | Multipart `file` (PDF, DOCX, TXT, MD) or JSON `text`, with `user`, `num_questions` (1–30), `difficulty`, `level`, `topic`. Returns the questions. Only the extracted text is kept, never the file. `POST /v1/upload` is the same |
+| `GET /v1/questions?document_id=ID` | The questions again |
+| `POST /v1/attempts` | `{ user, answers: [{ question_id, answer }] }`. An answer can be a letter, an index or the option text. Returns score, per-question explanation, updated concepts and the next step |
+| `POST /v1/evidence` | Results from your own tests: `{ user, results: [{ concept, correct or score, difficulty?, choices?, at? }] }` |
+| `GET /v1/users/ID/mastery` | Per concept: `mastery`, `learned`, `retention`, `spaced_days`, `next_review_at`, `review_due`, `status`. Plus `summary`, `next_step`, `weak_concepts`, `strengths`, `review_due` |
+| `GET /v1/insights` | All your students: hardest concepts, students needing help, reviews due |
+
+Mastery is not a quiz percentage. One right answer is about 0.55 (it might be
+a guess), cramming in one sitting is capped, "mastered" needs correct answers
+on three separate days, and what is not practised fades until a review brings
+it back. The reasoning and sources are in
+[`learning-engine.md`](learning-engine.md).
+
+Concepts a student keeps getting wrong are added to their weak topics, so
+Kito teaches them in chat without you doing anything.
+
 ## 4. Drop-in widget (no UI work)
 
 On your server, make a one-hour token for the signed-in student:

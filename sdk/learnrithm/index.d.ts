@@ -27,6 +27,32 @@ export interface AskResult {
 export interface WeakTopic { topic: string; source: 'partner' | 'chat'; added_at: string }
 export interface Session { token: string; expires_at: string; expires_in: number; partner_id: string }
 
+export interface Question { id: string; type: 'mcq'; question: string; options: string[]; answer: string; answer_index: number; explanation: string; difficulty: 'easy' | 'medium' | 'hard'; concept: string }
+export interface ConceptMastery {
+  concept: string;
+  /** Learned, capped until practised on 3 separate days, times what is still remembered. */
+  mastery: number;
+  learned: number;
+  retention: number;
+  confidence: number;
+  attempts: number;
+  accuracy_percent: number;
+  spaced_days: number;
+  next_review_at: string;
+  review_due: boolean;
+  trend: 'improving' | 'stable' | 'declining';
+  status: 'mastered' | 'learning' | 'struggling';
+}
+export interface Mastery {
+  user_id: string;
+  summary: Record<string, number | string>;
+  next_step: { concept: string; action: string; difficulty: string; reason: string } | null;
+  weak_concepts: string[];
+  strengths: string[];
+  review_due: string[];
+  concepts: ConceptMastery[];
+}
+
 export declare class LearnrithmError extends Error {
   code: string;
   status: number;
@@ -43,6 +69,15 @@ export declare class Learnrithm {
   endSession(id: string): Promise<{ deleted: boolean }>;
   weakTopics(userId: string): Promise<{ user_id: string; weak_topics: WeakTopic[] }>;
   clearWeakTopics(userId: string, topic?: string): Promise<{ user_id: string; weak_topics: WeakTopic[] }>;
+  createQuestions(
+    source: { text: string; filename?: string } | { file: Uint8Array | Blob; filename: string },
+    options: { user: string | EndUser; questions?: number; difficulty?: 'easy' | 'medium' | 'hard' | 'mixed'; level?: string; topic?: string },
+  ): Promise<{ document_id: string; topic: string; questions: Question[]; [key: string]: unknown }>;
+  questions(documentId: string): Promise<{ document_id: string; questions: Question[] }>;
+  submitAnswers(user: string | EndUser, answers: Array<{ question_id: string; answer: string | number }>): Promise<any>;
+  recordResults(user: string | EndUser, results: Array<{ concept: string; subject?: string; correct?: boolean; score?: number; difficulty?: 'easy' | 'medium' | 'hard'; choices?: number; at?: string }>): Promise<any>;
+  mastery(userId: string): Promise<Mastery>;
+  insights(): Promise<any>;
   usage(options?: { days?: number }): Promise<any>;
   logs(options?: { limit?: number; before?: string; user?: string }): Promise<any>;
   users(options?: { limit?: number; offset?: number; sort?: 'recent' | 'cost' | 'messages' }): Promise<any>;

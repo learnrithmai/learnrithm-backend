@@ -57,6 +57,20 @@ DELETE /v1/sessions/SESSION_ID     forget it
 GET /v1/weak-topics/USER_ID        topics this student finds hard: [{ "topic", "source": "partner" | "chat", "added_at" }]
 DELETE /v1/weak-topics/USER_ID     body { "topic": "..." } removes one; no body clears the list
 
+## Notes to questions, scoring, mastery
+POST /v1/documents   multipart: file (PDF, DOCX, TXT, MD) + user_id + num_questions (1-30, default 10) + difficulty (easy|medium|hard|mixed) + level + topic
+                     or JSON: { "user": "...", "text": "the notes", "num_questions": 10 }
+  -> { "document_id", "topic", "extracted_text_preview", "questions": [{ "id", "type": "mcq", "question", "options": [4], "answer", "answer_index", "explanation", "difficulty", "concept" }] }
+  Only the extracted text is kept, never the file. POST /v1/upload is the same endpoint.
+GET /v1/questions?document_id=ID     the questions again
+POST /v1/attempts    { "user": "...", "answers": [{ "question_id": "q_...", "answer": "B" | 1 | "option text" }] }
+  -> { "score", "total", "percent", "feedback", "results": [{ "question_id", "correct", "your_answer", "correct_answer", "explanation", "concept" }], "concepts": [...], "weak_concepts": [...], "next_step": {...} }
+POST /v1/evidence    results from YOUR OWN tests: { "user": "...", "results": [{ "concept": "Quadratic equations", "correct": true, "difficulty"?: "easy|medium|hard", "choices"?: 4, "at"?: ISO_TIME }] }
+GET /v1/users/ID/mastery   per concept: mastery, learned, retention, spaced_days, next_review_at, review_due, status (mastered|learning|struggling); plus summary, next_step, weak_concepts, strengths, review_due
+GET /v1/insights     all your students: hardest_concepts, students_needing_help, reviews_due
+
+How mastery works: "learned" allows for lucky guesses and careless slips (one right answer is about 0.55, three in a row about 0.96). "retention" falls over time and falls more slowly after spaced successes. "mastered" needs correct answers on 3 separate days. next_review_at is when retention is predicted to reach 90%.
+
 ## Your data
 GET /v1/usage?days=30       messages, tokens and cost per day
 GET /v1/logs?limit=50&user=ID&before=ISO_TIME   every request, newest first

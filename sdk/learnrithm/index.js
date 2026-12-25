@@ -47,8 +47,8 @@ class Learnrithm {
   async _request(method, path, body) {
     const res = await fetch(this.baseUrl + '/v1' + path, {
       method,
-      headers: { Authorization: 'Bearer ' + this.apiKey, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { Authorization: 'Bearer ' + this.apiKey, ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
+      body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
     });
     if (!res.ok) {
       let error = {};
@@ -114,6 +114,48 @@ class Learnrithm {
   /** Remove one weak topic (pass `topic`), or clear the student's list. */
   async clearWeakTopics(userId, topic) {
     return (await this._request('DELETE', '/weak-topics/' + encodeURIComponent(userId), topic ? { topic } : {})).json();
+  }
+
+  /**
+   * Turn a student's notes into practice questions. `source` is { text } or
+   * { file, filename } where file is a Buffer, Blob or Uint8Array (PDF, DOCX, TXT, MD).
+   * Options: user (required), questions (default 10), difficulty, level, topic.
+   */
+  async createQuestions(source, options) {
+    const o = options || {};
+    const user = typeof o.user === 'string' ? o.user : o.user && o.user.id;
+    if (source && source.file) {
+      const form = new FormData();
+      form.append('user_id', user || '');
+      if (o.questions) form.append('num_questions', String(o.questions));
+      if (o.difficulty) form.append('difficulty', o.difficulty);
+      if (o.level) form.append('level', o.level);
+      if (o.topic) form.append('topic', o.topic);
+      const blob = source.file instanceof Blob ? source.file : new Blob([source.file]);
+      form.append('file', blob, source.filename || 'notes.pdf');
+      return (await this._request('POST', '/documents', form)).json();
+    }
+    return (await this._request('POST', '/documents', { user: o.user, text: source && source.text, filename: source && source.filename, num_questions: o.questions, difficulty: o.difficulty, level: o.level, topic: o.topic })).json();
+  }
+  /** The questions written for a document. */
+  async questions(documentId) {
+    return (await this._request('GET', '/questions?document_id=' + encodeURIComponent(documentId))).json();
+  }
+  /** Score a student's answers: [{ question_id, answer }]. Returns score, explanations and updated mastery. */
+  async submitAnswers(user, answers) {
+    return (await this._request('POST', '/attempts', { user, answers })).json();
+  }
+  /** Report results from YOUR OWN tests: [{ concept, correct | score, difficulty?, choices?, at? }]. */
+  async recordResults(user, results) {
+    return (await this._request('POST', '/evidence', { user, results })).json();
+  }
+  /** What a student has learned, still remembers, and should do next. */
+  async mastery(userId) {
+    return (await this._request('GET', '/users/' + encodeURIComponent(userId) + '/mastery')).json();
+  }
+  /** Across all your students: hardest concepts, who needs help, reviews due. */
+  async insights() {
+    return (await this._request('GET', '/insights')).json();
   }
 
   /** Messages, tokens and cost per day. */
