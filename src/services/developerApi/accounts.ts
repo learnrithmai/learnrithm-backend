@@ -77,7 +77,7 @@ export interface SignupInput {
   password: string;
   name: string;
   company: string;
-  country?: string | null;
+  country: string;
 }
 
 export async function signup(input: SignupInput, ip: string): Promise<{ account: DevAccount; partner: Partner; session: { token: string; expires_at: string } }> {
@@ -92,7 +92,7 @@ export async function signup(input: SignupInput, ip: string): Promise<{ account:
   const partner = await store.createPartner({
     name: input.company,
     email,
-    country: input.country ?? null,
+    country: input.country,
     billingMode: 'credits',
     dailyMessageCap: 1000,
     perUserDailyCap: 50,
@@ -108,7 +108,7 @@ export async function signup(input: SignupInput, ip: string): Promise<{ account:
   if (trial > 0) {
     await store.credit({ _id: newId('grant'), partnerId: partner._id, type: 'grant', amountMicros: Math.round(trial * 1_000_000), provider: 'admin', note: 'Welcome credit', at: now });
   }
-  sendAlert(`🧩 <b>Developer API</b>\nNew developer sign-up: <b>${escapeHtml(input.company)}</b> (${escapeHtml(email)}${input.country ? `, ${escapeHtml(input.country)}` : ''}).`);
+  sendAlert(`🧩 <b>Developer API</b>\nNew developer sign-up: <b>${escapeHtml(input.company)}</b> (${escapeHtml(email)}, ${escapeHtml(input.country)}).`);
   return { account, partner: (await store.getPartner(partner._id)) ?? partner, session: await startSession(account, now) };
 }
 

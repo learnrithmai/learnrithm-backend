@@ -88,7 +88,7 @@ npm run dev:prisma:reset:force  # DESTRUCTIVE — full local DB reset
 - Every chat goes through `guard.ts` (`requireFunds` → `takeSlot` → `reserveMessage`) and `chat.ts` `settle()`, which writes the log, per-student and per-day totals and charges credits. Don't add a model call that skips them.
 - Top-ups (`billing.ts`): Paystack for African partners, Polar elsewhere; the Polar branch is the first thing in `handleOrderPaid`. Crediting is idempotent on the payment reference.
 - Dashboard: a static site in its own repo, `learnrithmai/Learnrithm-Ai-Devs-Platform`, deployed as the Cloudflare Worker `learnrithm-developers` at `developers.learnrithm.com`. It talks to `/developers/dashboard/*`, which has CORS for `DEVELOPER_DASHBOARD_ORIGINS` only. Accounts (`accounts.ts`) use Argon2id; sessions are `lrn_dash_…` bearer tokens stored hashed. Self-serve accounts start on `credits` billing with no balance; caps, billing mode and `enabled` are admin-only.
-- Admin routes are `/developers/admin/*` (`x-admin-key`); `scripts/developer-partner.ts` creates a partner + key. npm client: `sdk/learnrithmai/`. Docs: `docs/developer-api/README.md`, design in `docs/superpowers/specs/2026-12-25-developer-api-design.md`.
+- Admin routes are `/developers/admin/*` (`x-admin-key`); `scripts/developer-partner.ts` creates a partner + key. npm client: `sdk/learnrithm/` (published as `learnrithm`). Docs: `docs/developer-api/README.md`, design in `docs/superpowers/specs/2026-12-25-developer-api-design.md`.
 
 **Path aliases** (tsconfig + vitest): `@/`, `@controllers/`, `@middleware/`, `@routes/`, `@utils/`, `@services/`, `@config/`, `@validations/`.
 

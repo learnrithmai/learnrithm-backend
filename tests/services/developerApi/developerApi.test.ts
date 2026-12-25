@@ -305,6 +305,29 @@ describe('credits', () => {
     expect((await request(app).get('/developers/billing/paystack/callback').query({ reference: 'made_up' })).status).toBe(400);
   });
 
+  it('sends African partners to Polar while no naira rate is set', async () => {
+    process.env.POLAR_API_KEY = 'polar_test';
+    process.env.POLAR_CREDIT_PACK_PRODUCTS = JSON.stringify({ 10: 'prod_pack_10' });
+    delete process.env.DEVELOPER_CREDITS_POLAR_PRODUCT_ID;
+    const { key } = await newPartner({ billingMode: 'credits', country: 'NG' });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ id: 'chk_1', url: 'https://polar.test/pay' }), { status: 201 }));
+    try {
+      const res = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 100 });
+      expect(res.body).toMatchObject({ provider: 'polar', checkout_url: 'https://polar.test/pay', amount_usd: 100 });
+      const sent = JSON.parse(String(fetchMock.mock.calls[0][1]!.body));
+      // Reuses the tutor credit-pack product, at the exact amount asked for.
+      expect(sent.products).toEqual(['prod_pack_10']);
+      expect(sent.prices.prod_pack_10[0]).toMatchObject({ amount_type: 'fixed', price_amount: 10000, price_currency: 'usd' });
+      expect(sent.metadata.purpose).toBe('developer_credits');
+      expect(paystack.initializeTransaction).not.toHaveBeenCalled();
+      expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body.funding_provider).toBe('polar');
+    } finally {
+      fetchMock.mockRestore();
+      delete process.env.POLAR_API_KEY;
+      delete process.env.POLAR_CREDIT_PACK_PRODUCTS;
+    }
+  });
+
   it('rejects out-of-range top-ups', async () => {
     const { key } = await newPartner();
     expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 1 })).body.error.code).toBe('invalid_amount');
@@ -360,6 +383,6 @@ describe('widget', () => {
     expect(loader.headers['cross-origin-resource-policy']).toBe('cross-origin');
     expect(loader.text).not.toContain('innerHTML');
     expect((await request(app).get('/developers/widget/frame.js')).text).not.toContain('innerHTML');
-    expect((await request(app).get('/developers/llms.txt')).text).toContain('npm i learnrithmai');
+    expect((await request(app).get('/developers/llms.txt')).text).toContain('npm i learnrithm');
   });
 });

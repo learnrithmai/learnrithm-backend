@@ -276,7 +276,9 @@ const signupBody = z
     password,
     name: z.string().trim().min(1).max(120),
     company: z.string().trim().min(1).max(120),
-    country: z.string().trim().length(2).toUpperCase().optional(),
+    // Required: it decides the funding provider. The dashboard pre-fills it
+    // from Cloudflare's country for the visitor.
+    country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Choose your country.'),
   })
   .strict();
 const loginBody = z.object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(200) }).strict();

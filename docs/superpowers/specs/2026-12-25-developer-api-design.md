@@ -5,7 +5,7 @@ Date: 2026-12-25 · Partner-facing guide: [`docs/developer-api/README.md`](../..
 ## What it is
 
 An API other edtech apps call from their servers to put the Kito tutor in
-their product, plus a drop-in chat widget and an npm client (`sdk/learnrithmai`).
+their product, plus a drop-in chat widget and an npm client (`sdk/learnrithm`).
 Partners see their tokens, cost, request logs and per-student usage, and can
 buy API credits. Ads are out of scope for now; the widget keeps an empty
 `#ad-slot` for them.
@@ -55,4 +55,4 @@ through Polar (`DEVELOPER_CREDITS_POLAR_PRODUCT_ID`, ad-hoc fixed price).
 
 Self-serve dashboard (separate repo; will need its own login and key
 management endpoints), ads in the widget, content moderation on inputs,
-registration with GitHub secret scanning, publishing `learnrithmai` to npm.
+registration with GitHub secret scanning, publishing `learnrithm` to npm.

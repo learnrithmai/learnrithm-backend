@@ -62,8 +62,12 @@ describe('sign-up and sign-in', () => {
     expect(alerts.sendAlert).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects weak passwords, duplicate emails and closed sign-up', async () => {
+  it('rejects weak passwords, a missing country, duplicate emails and closed sign-up', async () => {
     expect((await post('/signup', signupBody({ password: 'short' }))).status).toBe(400);
+    const noCountry = await post('/signup', signupBody({ country: undefined }));
+    expect(noCountry.status).toBe(400);
+    expect(noCountry.body.error.message).toContain('country');
+    expect((await post('/signup', signupBody({ country: 'Nigeria' }))).status).toBe(400);
     await account();
     expect((await post('/signup', signupBody())).body.error.code).toBe('email_in_use');
     process.env.DEVELOPER_SIGNUP_ENABLED = 'false';

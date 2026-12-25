@@ -1,13 +1,13 @@
-# learnrithmai
+# learnrithm
 
 Add the Learnrithm AI tutor (Kito) to your app.
 
 ```bash
-npm i learnrithmai
+npm i learnrithm
 ```
 
 ```js
-import Learnrithm from 'learnrithmai';
+import Learnrithm from 'learnrithm';
 const kito = new Learnrithm(process.env.LEARNRITHM_API_KEY);
 const { reply } = await kito.ask('What is photosynthesis?', { user: 'student_42' });
 ```

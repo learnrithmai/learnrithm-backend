@@ -86,6 +86,12 @@ export function microsToUsd(micros: number): number {
 const AFRICA = new Set(
   'DZ AO BJ BW BF BI CV CM CF TD KM CG CD CI DJ EG GQ ER SZ ET GA GM GH GN GW KE LS LR LY MG MW ML MR MU MA MZ NA NE NG RW ST SN SC SL SO ZA SS SD TZ TG TN UG ZM ZW'.split(' '),
 );
+/**
+ * Paystack for African partners, Polar for everyone else. Paystack charges in
+ * naira, so it needs DEVELOPER_CREDITS_NGN_PER_USD; until that is set African
+ * partners pay by card through Polar instead, so adding credits always works.
+ */
 export function fundingProviderFor(country: string | null | undefined): 'paystack' | 'polar' {
-  return country && AFRICA.has(country.trim().toUpperCase()) ? 'paystack' : 'polar';
+  const african = !!country && AFRICA.has(country.trim().toUpperCase());
+  return african && ngnPerUsd() > 0 ? 'paystack' : 'polar';
 }

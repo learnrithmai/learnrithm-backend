@@ -1,9 +1,9 @@
 'use strict';
 /**
- * learnrithmai: the Learnrithm AI tutor for your app. Server side only
+ * learnrithm: the Learnrithm AI tutor for your app. Server side only
  * (Node 18+): your API key is a secret and must never reach a browser.
  *
- *   const Learnrithm = require('learnrithmai');
+ *   const Learnrithm = require('learnrithm');
  *   const kito = new Learnrithm(process.env.LEARNRITHM_API_KEY);
  *   const { reply } = await kito.ask('What is photosynthesis?', { user: 'student_42' });
  */
@@ -36,7 +36,7 @@ class Learnrithm {
     this.apiKey = apiKey || process.env.LEARNRITHM_API_KEY;
     if (!this.apiKey) throw new LearnrithmError('Missing API key. Pass it in or set LEARNRITHM_API_KEY.', 'missing_api_key', 0);
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-      throw new LearnrithmError('learnrithmai runs on your server only. Never put your API key in browser code.', 'browser_not_supported', 0);
+      throw new LearnrithmError('learnrithm runs on your server only. Never put your API key in browser code.', 'browser_not_supported', 0);
     }
     this.baseUrl = ((options && options.baseUrl) || DEFAULT_BASE_URL).replace(/\/$/, '');
   }

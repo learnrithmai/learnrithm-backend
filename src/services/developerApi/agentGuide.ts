@@ -12,9 +12,9 @@ Add an AI tutor ("Kito") to any learning app. Base URL: https://backend.learnrit
 - Send "user": a stable id for the student. Usage, cost and limits are tracked per user.
 
 ## Quick start (Node 18+)
-npm i learnrithmai
+npm i learnrithm
 
-import Learnrithm from 'learnrithmai';
+import Learnrithm from 'learnrithm';
 const kito = new Learnrithm(process.env.LEARNRITHM_API_KEY);
 const { reply } = await kito.ask('What is photosynthesis?', { user: 'student_42' });
 
