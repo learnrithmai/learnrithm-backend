@@ -166,6 +166,38 @@ export interface LearnDocument {
   createdAt: number;
 }
 
+export interface CourseLesson {
+  id: string;
+  title: string;
+  concept: string;
+  /** Null until the lesson has been written. */
+  content: string | null;
+  keyPoints: string[];
+  check: { question: string; options: string[]; answerIndex: number; explanation: string } | null;
+}
+
+/** A course written for one student. Built in the background; lessons fill in as modules finish. */
+export interface Course {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  title: string;
+  description: string;
+  topic: string | null;
+  level: string | null;
+  status: 'generating' | 'ready' | 'failed';
+  error: { code: string; message: string } | null;
+  modules: Array<{ id: string; title: string; lessons: CourseLesson[] }>;
+  /** Ids of the lessons the student has finished. */
+  completed: string[];
+  lessonsTotal: number;
+  lessonsReady: number;
+  totalTokens: number;
+  costMicros: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface LearnQuestion {
   _id: string;
   partnerId: string;
@@ -264,6 +296,7 @@ export interface Colls {
   evidence: Coll;
   mastery: Coll;
   attempts: Coll;
+  courses: Coll;
 }
 
 export class DevStore {
@@ -503,6 +536,7 @@ const NAMES: Record<keyof Colls, string> = {
   evidence: 'devapi_evidence',
   mastery: 'devapi_mastery',
   attempts: 'devapi_attempts',
+  courses: 'devapi_courses',
 };
 
 function build(make: (name: string) => Coll): DevStore {

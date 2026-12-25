@@ -106,6 +106,11 @@ const m = await kito.mastery('student_42');
 | `POST /v1/evidence` | Results from your own tests: `{ user, results: [{ concept, correct or score, difficulty?, choices?, at? }] }` |
 | `GET /v1/users/ID/mastery` | Per concept: `mastery`, `learned`, `retention`, `spaced_days`, `next_review_at`, `review_due`, `status`. Plus `summary`, `next_step`, `weak_concepts`, `strengths`, `review_due` |
 | `GET /v1/insights` | All your students: hardest concepts, students needing help, reviews due |
+| `POST /v1/courses` | Have a course written for a student from `topic`, `document_id` or `text`. Answers `202` at once; poll the course |
+| `GET /v1/courses/ID` | The course: `status` (`generating`, `ready`, `failed`), modules, lessons with `content`, `key_points` and a `check` question, and `progress` |
+| `GET /v1/courses?user=ID` | A student's courses |
+| `POST /v1/courses/ID/progress` | `{ lesson_id, completed?, answer? }` marks a lesson done; `answer` scores the check question into mastery |
+| `DELETE /v1/courses/ID` | Delete a course |
 
 Mastery is not a quiz percentage. One right answer is about 0.55 (it might be
 a guess), cramming in one sitting is capped, "mastered" needs correct answers

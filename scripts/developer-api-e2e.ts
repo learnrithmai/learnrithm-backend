@@ -18,6 +18,8 @@ const QUIZ = { topic: 'Photosynthesis', questions: [
   { question: 'Which light does chlorophyll reflect?', options: ['Red', 'Blue', 'Green', 'Violet'], answer_index: 2, explanation: 'It reflects green, which is why leaves look green.', difficulty: 'easy', concept: 'Chlorophyll' },
   { question: 'What does the Calvin cycle fix into glucose?', options: ['Oxygen', 'Water', 'Nitrogen', 'Carbon dioxide'], answer_index: 3, explanation: 'It fixes carbon dioxide.', difficulty: 'hard', concept: 'Calvin cycle' },
 ] };
+const OUTLINE = { title: 'Photosynthesis from scratch', description: 'Light to sugar, step by step.', modules: [1, 2].map((m) => ({ title: `Module ${m}`, lessons: [1, 2].map((l) => ({ title: `Lesson ${m}.${l}`, concept: `Course idea ${m}.${l}` })) })) };
+const LESSONS = { lessons: [1, 2].map((n) => ({ content: `Plants catch light with chlorophyll and store the energy as sugar. Part ${n}. `.repeat(4), key_points: ['Light is the energy source', 'Sugar stores the energy', 'It happens in the chloroplast'], check: { question: `Where is light caught? (${n})`, options: ['Chlorophyll', 'Root hair', 'Bark', 'Pollen'], answer_index: 0, explanation: 'Chlorophyll absorbs the light.' } })) };
 const CHAT = "No problem. The Calvin cycle is the part that builds sugar.\nFirst: where in the chloroplast do you think it happens?\nNEXT_TOPICS: Stroma | Carbon fixation | ATP and NADPH\nWEAK_TOPICS: Calvin cycle";
 const seen: any[] = [];
 
@@ -29,7 +31,8 @@ function fakeModel(): Promise<http.Server> {
       const body = JSON.parse(raw || '{}');
       seen.push(body);
       const wantsJson = body.response_format?.type === 'json_object' || /Reply with JSON only/.test(body.messages?.[0]?.content ?? '');
-      const text = wantsJson ? JSON.stringify(QUIZ) : CHAT;
+      const system = body.messages?.[0]?.content ?? '';
+      const text = /You plan a short course/.test(system) ? JSON.stringify(OUTLINE) : /Write the lessons of one module/.test(system) ? JSON.stringify(LESSONS) : wantsJson ? JSON.stringify(QUIZ) : CHAT;
       const usage = { prompt_tokens: 420, completion_tokens: 180, total_tokens: 600 };
       if (body.stream) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -141,6 +144,26 @@ async function main() {
   const other = await call('POST', '/admin/partners', { name: 'Other' }, { 'x-admin-key': env.ADMIN_API_KEY });
   const K2 = { Authorization: 'Bearer ' + other.b.api_key.key };
   check('another partner sees none of it', (await call('GET', `/v1/users/${U}/mastery`, undefined, K2)).b.summary.concepts_tracked === 0 && (await call('GET', '/v1/sessions/sess_abc', undefined, K2)).s === 404 && (await call('GET', `/v1/questions?document_id=${up1.b.document_id}`, undefined, K2)).s === 404);
+
+  console.log('\n-- 6. Courses: built in the background, polled, lessons completed --');
+  const C = 'course_student';
+  const made = await call('POST', '/v1/courses', { user: { id: C, name: 'Course Student' }, document_id: up1.b.document_id, level: 'WAEC', num_modules: 2, lessons_per_module: 2 }, K);
+  check('course request answers at once with 202 and status generating', made.s === 202 && made.b.status === 'generating' && /^crs_/.test(made.b.course_id ?? ''), `status ${made.s} ${JSON.stringify(made.b.error ?? '')}`);
+  let course: any = null;
+  for (let i = 0; i < 60; i++) { course = (await call('GET', `/v1/courses/${made.b.course_id}`, undefined, K)).b; if (course.status !== 'generating') break; await new Promise((r) => setTimeout(r, 250)); }
+  check('course becomes ready with 2 modules x 2 lessons, each with content and a check question', course.status === 'ready' && course.modules?.length === 2 && course.modules.every((m: any) => m.lessons.length === 2 && m.lessons.every((l: any) => l.content && l.check?.options.length === 4)), `status=${course.status} ${JSON.stringify(course.error ?? '')}`);
+  const outlineCall = seen.find((b) => /You plan a short course/.test(b.messages?.[0]?.content ?? ''));
+  check('the course was planned from the uploaded notes and the exam level', /thylakoid/.test(outlineCall?.messages?.[1]?.content ?? '') && /WAEC/.test(outlineCall?.messages?.[1]?.content ?? ''));
+  check('course cost is the sum of its 3 model calls', course.usage?.total_tokens === 1800 && course.cost_usd > 0, `tokens=${course.usage?.total_tokens}, cost=$${course.cost_usd}`);
+  const p1 = await call('POST', `/v1/courses/${made.b.course_id}/progress`, { user: C, lesson_id: 'm1l1', answer: 'A' }, K);
+  check('finishing a lesson with a right check answer: progress 25% and mastery recorded', p1.b.progress?.percent === 25 && p1.b.check?.correct === true && p1.b.progress.next_lesson_id === 'm1l2', JSON.stringify(p1.b.progress ?? p1.b));
+  const cm = await get(C);
+  check('the lesson check shows up in the student mastery', cm.concepts?.some((x: any) => x.concept === 'Course idea 1.1'), `concepts=${cm.concepts?.map((x: any) => x.concept).join(', ')}`);
+  const again = (await call('GET', `/v1/courses/${made.b.course_id}`, undefined, K)).b;
+  check('progress is saved on the course', again.modules[0].lessons[0].completed === true && again.progress.completed_lessons === 1);
+  check('course list for the student; another partner cannot read it', (await call('GET', `/v1/courses?user=${C}`, undefined, K)).b.courses?.length === 1 && (await call('GET', `/v1/courses/${made.b.course_id}`, undefined, K2)).s === 404);
+  const clog = (await call('GET', `/v1/logs?limit=50&user=${C}`, undefined, K)).b.logs;
+  check('each course model call is in the logs', clog.filter((l: any) => l.kind === 'course').length === 3, `course logs=${clog.filter((l: any) => l.kind === 'course').length}`);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   child.kill(); await mongo.stop(); model.close(); process.exit(fail ? 1 : 0);

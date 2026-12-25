@@ -43,6 +43,24 @@ export interface ConceptMastery {
   trend: 'improving' | 'stable' | 'declining';
   status: 'mastered' | 'learning' | 'struggling';
 }
+export interface CourseSummary {
+  course_id: string;
+  user_id: string;
+  title: string;
+  description: string;
+  status: 'generating' | 'ready' | 'failed';
+  error: { code: string; message: string } | null;
+  generation: { lessons_ready: number; lessons_total: number };
+  progress: { completed_lessons: number; total_lessons: number; percent: number; next_lesson_id: string | null };
+  [key: string]: any;
+}
+export interface Course extends CourseSummary {
+  modules: Array<{
+    id: string;
+    title: string;
+    lessons: Array<{ id: string; title: string; concept: string; ready: boolean; completed: boolean; content: string | null; key_points: string[]; check: { question: string; options: string[]; answer: string; answer_index: number; explanation: string } | null }>;
+  }>;
+}
 export interface Mastery {
   user_id: string;
   summary: Record<string, number | string>;
@@ -78,6 +96,11 @@ export declare class Learnrithm {
   recordResults(user: string | EndUser, results: Array<{ concept: string; subject?: string; correct?: boolean; score?: number; difficulty?: 'easy' | 'medium' | 'hard'; choices?: number; at?: string }>): Promise<any>;
   mastery(userId: string): Promise<Mastery>;
   insights(): Promise<any>;
+  createCourse(user: string | { id: string; name?: string; email?: string }, options: { topic?: string; document_id?: string; text?: string; level?: string; num_modules?: number; lessons_per_module?: number }): Promise<CourseSummary>;
+  course(courseId: string): Promise<Course>;
+  courses(userId?: string): Promise<{ courses: CourseSummary[] }>;
+  completeLesson(courseId: string, lessonId: string, options?: { user?: string; completed?: boolean; answer?: string | number }): Promise<any>;
+  deleteCourse(courseId: string): Promise<{ deleted: boolean }>;
   usage(options?: { days?: number }): Promise<any>;
   logs(options?: { limit?: number; before?: string; user?: string }): Promise<any>;
   users(options?: { limit?: number; offset?: number; sort?: 'recent' | 'cost' | 'messages' }): Promise<any>;

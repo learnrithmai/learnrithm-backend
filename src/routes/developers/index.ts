@@ -33,6 +33,7 @@ import { DevApiError, requireFunds, reserveMessage, takeSlot } from '@/services/
 import { generateKey, mintSession } from '@/services/developerApi/keys';
 import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
 import { MAX_QUESTIONS, generateQuestions, gradeAttempt, questionView, readDocument } from '@/services/developerApi/questions';
+import { COURSE_LIMITS, activeBuild, courseFor, courseSummary, courseView, createCourse, listCourses, recordLessonProgress, runCourseBuild } from '@/services/developerApi/courses';
 import { dayOf, devStore, newId, type ApiKey, type DevAccount, type EndUser, type LearnDocument, type LearnQuestion, type Partner, type RequestLog } from '@/services/developerApi/store';
 import { AGENT_GUIDE } from '@/services/developerApi/agentGuide';
 import { DEMO_HTML, FRAME_HTML, FRAME_JS, WIDGET_JS, kitoSvg } from '@/services/developerApi/widget';
@@ -242,6 +243,23 @@ const documentBody = z.object({
   topic: z.string().trim().min(1).max(120).optional(),
   text: z.string().max(400_000).optional(),
   filename: z.string().trim().max(200).optional(),
+});
+const courseBody = z
+  .object({
+    user: userField,
+    topic: z.string().trim().min(2).max(160).optional(),
+    document_id: z.string().trim().min(1).max(80).optional(),
+    text: z.string().max(60_000).optional(),
+    level: z.string().trim().min(1).max(40).optional(),
+    num_modules: z.coerce.number().int().min(1).max(COURSE_LIMITS.maxModules).default(4),
+    lessons_per_module: z.coerce.number().int().min(1).max(COURSE_LIMITS.maxLessonsPerModule).default(3),
+  })
+  .refine((b) => b.topic || b.document_id || (b.text && b.text.trim().length >= 40), { message: 'Send "topic", "document_id" or "text" (a few sentences of notes).' });
+const progressBody = z.object({
+  user: userField.optional(),
+  lesson_id: z.string().trim().min(1).max(20),
+  completed: z.boolean().default(true),
+  answer: z.union([z.string().max(400), z.number()]).optional(),
 });
 const attemptBody = z.object({
   user: userField,
@@ -649,6 +667,64 @@ export function createDeveloperRouter(): Router {
       );
       await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
       res.json({ recorded: body.results.length, concepts: snapshots.map((s) => ({ concept: s.concept, mastery: s.mastery, learned: s.learned, confidence: s.confidence, attempts: s.attempts, trend: s.trend, next_review_at: iso(s.nextReviewAt) })) });
+    }),
+  );
+  // Courses: written in the background (202), then polled. `/course/generate` is an alias.
+  v1.post(
+    ['/courses', '/course/generate'],
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner, keyId, via } = auth(req);
+      const body = courseBody.parse(withUser(req.body));
+      const notes = body.document_id ? (await documentFor(partner, body.document_id)).text : body.text?.trim() || null;
+      requireFunds(partner);
+      if (await activeBuild(partner._id, body.user.id)) throw new DevApiError(409, 'course_in_progress', 'A course is already being written for this user. Wait for it to finish.');
+      const release = takeSlot(partner._id);
+      let started = false;
+      try {
+        await reserveMessage(partner, body.user.id);
+        await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
+        const ctx = { partner, keyId, via, endUserId: body.user.id };
+        const input = { topic: body.topic ?? null, notes, level: body.level ?? null, modules: body.num_modules, lessonsPerModule: body.lessons_per_module };
+        const course = await createCourse(ctx, input);
+        started = true;
+        // Not awaited: the build carries on after this response and frees the slot when it ends.
+        void runCourseBuild(ctx, course, input, release);
+        res.status(202).json(courseSummary(course));
+      } finally {
+        if (!started) release();
+      }
+    }),
+  );
+  v1.get(
+    '/courses',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const user = typeof req.query.user === 'string' ? req.query.user : typeof req.query.user_id === 'string' ? req.query.user_id : null;
+      res.json({ courses: await listCourses(auth(req).partner._id, user, intParam(req.query.limit, 50, 1, 100)) });
+    }),
+  );
+  v1.get('/courses/:courseId', secret, asyncWrapper(async (req, res) => void res.json(courseView(await courseFor(auth(req).partner, String(req.params.courseId))))));
+  v1.post(
+    '/courses/:courseId/progress',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const course = await courseFor(auth(req).partner, String(req.params.courseId));
+      const body = progressBody.parse(withUser(req.body));
+      // A course belongs to one student; a different user id is a mistake worth catching.
+      if (body.user && body.user.id !== course.endUserId) throw new DevApiError(404, 'course_not_found', 'No such course for this user.');
+      res.json(await recordLessonProgress(course, { lessonId: body.lesson_id, completed: body.completed, answer: body.answer }));
+    }),
+  );
+  v1.delete(
+    '/courses/:courseId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const course = await courseFor(auth(req).partner, String(req.params.courseId));
+      await devStore().colls.courses.deleteMany({ _id: course._id });
+      res.json({ deleted: true });
     }),
   );
   v1.get('/users/:userId/mastery', secret, asyncWrapper(async (req, res) => void res.json(await studentMastery(auth(req).partner._id, String(req.params.userId)))));

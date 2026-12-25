@@ -50,6 +50,11 @@ await kito.recordResults('student_42', [{ concept: 'Quadratic equations', correc
 const m = await kito.mastery('student_42');
 m.next_step;      // { concept: 'Calvin cycle', action: 'reteach', difficulty: 'easy', reason: '…' }
 m.review_due;     // learned concepts that are fading and should be practised today
+// A whole course, written for this student (takes a minute or two)
+const { course_id } = await kito.createCourse('student_42', { topic: 'Quadratic equations', level: 'WAEC' });
+const course = await kito.course(course_id);          // poll until course.status === 'ready'
+await kito.completeLesson(course_id, 'm1l1', { answer: 'B' });
+
 await kito.insights();  // across all your students: hardest concepts, who needs help
 
 // Drop-in chat widget: make a token on your server, put it in your page

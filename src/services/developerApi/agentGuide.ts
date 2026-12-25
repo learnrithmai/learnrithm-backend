@@ -72,6 +72,17 @@ GET /v1/insights     all your students: hardest_concepts, students_needing_help,
 
 How mastery works: "learned" allows for lucky guesses and careless slips (one right answer is about 0.55, three in a row about 0.96). "retention" falls over time and falls more slowly after spaced successes. "mastered" needs correct answers on 3 separate days. next_review_at is when retention is predicted to reach 90%.
 
+## Courses (written in the background)
+POST /v1/courses     { "user": "...", "topic": "Quadratic equations" | "document_id": "doc_..." | "text": "notes", "level"?: "WAEC", "num_modules"?: 1-8 (default 4), "lessons_per_module"?: 1-5 (default 3) }
+  -> 202 { "course_id": "crs_...", "status": "generating", "generation": { "lessons_ready", "lessons_total" }, "progress": {...} }
+  One course per student is written at a time (409 course_in_progress). It takes one to three minutes.
+GET /v1/courses/ID   poll every 3 to 5 seconds until "status" is "ready" or "failed" (then "error" says why). Lessons appear module by module.
+  -> { "course_id", "title", "description", "status", "progress": { "completed_lessons", "total_lessons", "percent", "next_lesson_id" },
+       "modules": [{ "id": "m1", "title", "lessons": [{ "id": "m1l1", "title", "concept", "ready", "completed", "content" (markdown), "key_points": [], "check": { "question", "options": [4], "answer", "answer_index", "explanation" } }] }] }
+GET /v1/courses?user=ID          that student's courses, newest first
+POST /v1/courses/ID/progress     { "lesson_id": "m1l1", "completed"?: true, "answer"?: "B" | 1 | "option text" }  marks the lesson done; with "answer" the check question is scored and counts toward mastery
+DELETE /v1/courses/ID
+
 ## Your data
 GET /v1/usage?days=30       messages, tokens and cost per day
 GET /v1/logs?limit=50&user=ID&before=ISO_TIME   every request, newest first

@@ -157,6 +157,25 @@ class Learnrithm {
   async insights() {
     return (await this._request('GET', '/insights')).json();
   }
+  /** Have a course written for a student from a topic, notes text or a document id. Returns at once; poll course(id) until status is "ready". */
+  async createCourse(user, options) {
+    return (await this._request('POST', '/courses', Object.assign({ user }, options))).json();
+  }
+  /** One course with its modules, lessons and the student's progress. */
+  async course(courseId) {
+    return (await this._request('GET', '/courses/' + encodeURIComponent(courseId))).json();
+  }
+  /** A student's courses, newest first. */
+  async courses(userId) {
+    return (await this._request('GET', '/courses' + (userId ? '?user=' + encodeURIComponent(userId) : ''))).json();
+  }
+  /** Mark a lesson finished. Pass options.answer to score the lesson's check question (counts toward mastery). */
+  async completeLesson(courseId, lessonId, options) {
+    return (await this._request('POST', '/courses/' + encodeURIComponent(courseId) + '/progress', Object.assign({ lesson_id: lessonId }, options))).json();
+  }
+  async deleteCourse(courseId) {
+    return (await this._request('DELETE', '/courses/' + encodeURIComponent(courseId))).json();
+  }
 
   /** Messages, tokens and cost per day. */
   async usage(options) {
