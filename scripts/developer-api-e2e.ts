@@ -18,6 +18,8 @@ const QUIZ = { topic: 'Photosynthesis', questions: [
   { question: 'Which light does chlorophyll reflect?', options: ['Red', 'Blue', 'Green', 'Violet'], answer_index: 2, explanation: 'It reflects green, which is why leaves look green.', difficulty: 'easy', concept: 'Chlorophyll' },
   { question: 'What does the Calvin cycle fix into glucose?', options: ['Oxygen', 'Water', 'Nitrogen', 'Carbon dioxide'], answer_index: 3, explanation: 'It fixes carbon dioxide.', difficulty: 'hard', concept: 'Calvin cycle' },
 ] };
+const CARDS = { title: 'Deck', cards: [{ front: 'Where does photosynthesis happen?', back: 'In the chloroplast.', concept: 'Chloroplast function' }, { front: 'What fixes carbon dioxide?', back: 'The Calvin cycle.', concept: 'Calvin cycle' }] };
+const SNAP = { readable: true, question: 'Solve 2x + 6 = 14', subject: 'Mathematics', concept: 'Linear equations', steps: ['Subtract 6: 2x = 8.', 'Divide by 2: x = 4.'], answer: 'x = 4' };
 const OUTLINE = { title: 'Photosynthesis from scratch', description: 'Light to sugar, step by step.', modules: [1, 2].map((m) => ({ title: `Module ${m}`, lessons: [1, 2].map((l) => ({ title: `Lesson ${m}.${l}`, concept: `Course idea ${m}.${l}` })) })) };
 const LESSONS = { lessons: [1, 2].map((n) => ({ content: `Plants catch light with chlorophyll and store the energy as sugar. Part ${n}. `.repeat(4), key_points: ['Light is the energy source', 'Sugar stores the energy', 'It happens in the chloroplast'], check: { question: `Where is light caught? (${n})`, options: ['Chlorophyll', 'Root hair', 'Bark', 'Pollen'], answer_index: 0, explanation: 'Chlorophyll absorbs the light.' } })) };
 const CHAT = "No problem. The Calvin cycle is the part that builds sugar.\nFirst: where in the chloroplast do you think it happens?\nNEXT_TOPICS: Stroma | Carbon fixation | ATP and NADPH\nWEAK_TOPICS: Calvin cycle";
@@ -32,7 +34,7 @@ function fakeModel(): Promise<http.Server> {
       seen.push(body);
       const wantsJson = body.response_format?.type === 'json_object' || /Reply with JSON only/.test(body.messages?.[0]?.content ?? '');
       const system = body.messages?.[0]?.content ?? '';
-      const text = /You plan a short course/.test(system) ? JSON.stringify(OUTLINE) : /Write the lessons of one module/.test(system) ? JSON.stringify(LESSONS) : wantsJson ? JSON.stringify(QUIZ) : CHAT;
+      const text = /You write flashcards/.test(system) ? JSON.stringify(CARDS) : /sent a photo/.test(system) ? JSON.stringify(SNAP) : /You plan a short course/.test(system) ? JSON.stringify(OUTLINE) : /Write the lessons of one module/.test(system) ? JSON.stringify(LESSONS) : wantsJson ? JSON.stringify(QUIZ) : CHAT;
       const usage = { prompt_tokens: 420, completion_tokens: 180, total_tokens: 600 };
       if (body.stream) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -164,6 +166,37 @@ async function main() {
   check('course list for the student; another partner cannot read it', (await call('GET', `/v1/courses?user=${C}`, undefined, K)).b.courses?.length === 1 && (await call('GET', `/v1/courses/${made.b.course_id}`, undefined, K2)).s === 404);
   const clog = (await call('GET', `/v1/logs?limit=50&user=${C}`, undefined, K)).b.logs;
   check('each course model call is in the logs', clog.filter((l: any) => l.kind === 'course').length === 3, `course logs=${clog.filter((l: any) => l.kind === 'course').length}`);
+
+  console.log('\n-- 7. Flashcards, a photo question, a timed exam and a study plan --');
+  const T = 'tools_student';
+  const deck = await call('POST', '/v1/flashcards', { user: T, document_id: up1.b.document_id, num_cards: 5 }, K);
+  check('flashcards written from the uploaded notes and stored', deck.s === 201 && deck.b.cards?.length === 2 && deck.b.cost_usd > 0, `status ${deck.s} ${JSON.stringify(deck.b.error ?? '')}`);
+  const due1 = await call('GET', `/v1/flashcards/due?user=${T}`, undefined, K);
+  await call('POST', `/v1/flashcards/cards/${deck.b.cards[0].id}/review`, { rating: 'good' }, K);
+  await call('POST', `/v1/flashcards/cards/${deck.b.cards[1].id}/review`, { rating: 'again' }, K);
+  const due2 = await call('GET', `/v1/flashcards/due?user=${T}`, undefined, K);
+  check('new cards are due; after review only the one that was missed is', due1.b.due_total === 2 && due2.b.due_total === 1 && due2.b.cards[0].reason === 'missed_last_time', `before=${due1.b.due_total}, after=${due2.b.due_total} (${due2.b.cards?.[0]?.reason})`);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200_000, 7)]);
+  const photo = new FormData(); photo.set('user_id', T); photo.set('level', 'JSS3'); photo.set('image', new Blob([png], { type: 'image/png' }), 'question.png');
+  const snap = await call('POST', '/v1/snap', photo, K);
+  const snapCall = seen.find((b) => /sent a photo/.test(b.messages?.[0]?.content ?? ''));
+  check('a real multipart photo reaches the model as an image and comes back as steps and an answer', snap.s === 200 && snap.b.answer === 'x = 4' && snap.b.steps?.length === 2 && String(snapCall?.messages?.[1]?.content?.[1]?.image_url?.url).startsWith('data:image/png;base64,'), `status ${snap.s} ${JSON.stringify(snap.b.error ?? '')}`);
+  const notPhoto = new FormData(); notPhoto.set('user_id', T); notPhoto.set('image', new Blob(['<svg onload=alert(1)/>'], { type: 'image/png' }), 'x.png');
+  check('a file that only claims to be a photo is refused', (await call('POST', '/v1/snap', notPhoto, K)).b?.error?.code === 'invalid_image');
+  const paper = await call('POST', '/v1/exams', { user: T, exam: 'JAMB', document_ids: [up1.b.document_id], duration_minutes: 20, pass_percent: 50, shuffle: false }, K);
+  check('exam paper goes out with every question and no answers', paper.s === 201 && paper.b.questions?.length === 4 && !/answer|explanation/.test(paper.t), `status ${paper.s}`);
+  const marked = await call('POST', `/v1/exams/${paper.b.exam_id}/submit`, { answers: [{ question_id: paper.b.questions[0].id, answer: 'A' }, { question_id: paper.b.questions[1].id, answer: 'B' }, { question_id: paper.b.questions[2].id, answer: 'A' }] }, K);
+  check('exam marked out of all questions with a per-topic breakdown; second hand-in refused', marked.b.result?.score === 2 && marked.b.result?.total === 4 && marked.b.result?.unanswered === 1 && marked.b.passed === true && marked.b.result.by_concept?.length === 3 && (await call('POST', `/v1/exams/${paper.b.exam_id}/submit`, { answers: [] }, K)).s === 409, JSON.stringify(marked.b.result ?? marked.b));
+  const examDay = new Date(Date.now() + 21 * day).toISOString().slice(0, 10);
+  const plan = await call('POST', '/v1/study-plans', { user: T, exam: 'JAMB', exam_date: examDay, document_id: up1.b.document_id, topics: ['Respiration'], daily_minutes: 50, rest_days: ['sunday'], timezone: 'Africa/Lagos' }, K);
+  const types = (plan.b.days ?? []).flatMap((d: any) => d.tasks.map((t: any) => t.type));
+  check('study plan stored with spaced returns, revision and a mock exam, and no Sunday', plan.s === 201 && plan.b.topics_total === 4 && types.includes('review') && types.includes('mock_exam') && plan.b.days.every((d: any) => d.weekday !== 'sunday'), `status ${plan.s} ${JSON.stringify(plan.b.error ?? '')} topics=${plan.b.topics_total}`);
+  const today = await call('GET', `/v1/study-plans/${plan.b.plan_id}/today`, undefined, K);
+  const ticked = today.b.tasks?.[0] ? await call('POST', `/v1/study-plans/${plan.b.plan_id}/tasks/${today.b.tasks[0].id}`, { completed: true }, K) : null;
+  check("today's tasks can be read and ticked off, and it survives a re-read", (today.b.rest_day === true && today.b.tasks.length === 0) || (ticked?.b.progress?.tasks_completed === 1 && (await call('GET', `/v1/study-plans/${plan.b.plan_id}`, undefined, K)).b.progress.tasks_completed === 1), JSON.stringify(today.b).slice(0, 160));
+  const streak = await call('GET', `/v1/users/${T}/streak`, undefined, K);
+  check('all of that studying counted as one day on the streak', streak.b.current === 1 && streak.b.active_today === true, JSON.stringify(streak.b));
+  check('another partner sees none of the deck, exam or plan', (await call('GET', `/v1/flashcards/decks/${deck.b.deck_id}`, undefined, K2)).s === 404 && (await call('GET', `/v1/exams/${paper.b.exam_id}`, undefined, K2)).s === 404 && (await call('GET', `/v1/study-plans/${plan.b.plan_id}`, undefined, K2)).s === 404);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   child.kill(); await mongo.stop(); model.close(); process.exit(fail ? 1 : 0);

@@ -55,6 +55,15 @@ const { course_id } = await kito.createCourse('student_42', { topic: 'Quadratic 
 const course = await kito.course(course_id);          // poll until course.status === 'ready'
 await kito.completeLesson(course_id, 'm1l1', { answer: 'B' });
 
+// Flashcards, a photo of a question, a timed exam, a study plan
+const deck = await kito.createFlashcards('student_42', { topic: 'Photosynthesis', num_cards: 12 });
+const { cards } = await kito.dueFlashcards('student_42');
+await kito.reviewFlashcard(cards[0].id, 'good');
+const solved = await kito.snap(await readFile('question.jpg'), { user: 'student_42' });   // { question, steps, answer }
+const paper = await kito.startExam('student_42', { document_ids: [document_id], duration_minutes: 30, exam: 'JAMB' });
+const marked = await kito.submitExam(paper.exam_id, [{ question_id: paper.questions[0].id, answer: 'B' }]);
+const plan = await kito.createStudyPlan('student_42', { exam_date: '2027-05-14', topics: ['Algebra', 'Geometry'], daily_minutes: 60 });
+
 // Streaks, assignments and what to tell each student
 await kito.streak('student_42');                       // { current: 6, at_risk: true, ... }
 const hw = await kito.createAssignment({ title: 'Week 3 homework', document_id, user_ids: ['student_42', 'student_43'], due_at: '2027-01-15T17:00:00Z' });

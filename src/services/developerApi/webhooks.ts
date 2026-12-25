@@ -32,6 +32,7 @@ export const WEBHOOK_EVENTS = {
   'credits.low': 'The balance fell below $1.',
   'credits.exhausted': 'The balance reached zero; requests are being refused.',
   'assignment.submitted': 'A student handed in an assignment.',
+  'exam.submitted': 'A student handed in a timed exam.',
   'streak.milestone': 'A student reached a streak of 3, 7, 14, 30, 60, 100, 200 or 365 days.',
   ping: 'A test event sent from the dashboard.',
 } as const;

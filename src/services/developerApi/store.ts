@@ -35,6 +35,87 @@ export interface Partner {
   createdAt: number;
 }
 
+export interface FlashcardDeck {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  title: string;
+  topic: string | null;
+  level: string | null;
+  cardCount: number;
+  createdAt: number;
+}
+export interface Flashcard {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  deckId: string;
+  order: number;
+  front: string;
+  back: string;
+  concept: string;
+  reviews: number;
+  lastRating: 'again' | 'hard' | 'good' | 'easy' | null;
+  lastReviewedAt: number | null;
+  createdAt: number;
+}
+
+/** A timed paper for one student, drawn from the questions of the partner's documents. */
+export interface Exam {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  title: string;
+  exam: string | null;
+  questionIds: string[];
+  durationMinutes: number;
+  passPercent: number | null;
+  startedAt: number;
+  endsAt: number;
+  submittedAt: number | null;
+  result: {
+    score: number;
+    total: number;
+    percent: number;
+    passed: boolean | null;
+    unanswered: number;
+    timedOut: boolean;
+    timeTakenSec: number;
+    byConcept: Array<{ concept: string; correct: number; total: number; percent: number }>;
+    answers: Array<{ questionId: string; answerIndex: number | null }>;
+  } | null;
+}
+
+export interface StudyTask {
+  id: string;
+  type: 'learn' | 'practise' | 'review' | 'revise' | 'mock_exam';
+  topic: string;
+  minutes: number;
+  reason: string;
+}
+export interface StudyPlanDay {
+  date: string;
+  weekday: string;
+  tasks: StudyTask[];
+}
+/** A day-by-day timetable up to an exam date. */
+export interface StudyPlan {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  title: string;
+  exam: string | null;
+  examDate: string;
+  timezone: string;
+  dailyMinutes: number;
+  restDays: string[];
+  topics: string[];
+  days: StudyPlanDay[];
+  unscheduled: string[];
+  completed: string[];
+  createdAt: number;
+}
+
 /** Days in a row a student has done some learning. */
 export interface Streak {
   _id: string;
@@ -121,7 +202,7 @@ export interface RequestLog {
   stream: boolean;
   via: 'key' | 'session';
   /** What was done. Older rows have none and are chats. */
-  kind?: 'chat' | 'questions' | 'course';
+  kind?: 'chat' | 'questions' | 'course' | 'flashcards' | 'snap';
   input: string | null;
   output: string | null;
 }
@@ -373,6 +454,10 @@ export interface Colls {
   streaks: Coll;
   assignments: Coll;
   assignmentSubmissions: Coll;
+  decks: Coll;
+  flashcards: Coll;
+  exams: Coll;
+  studyPlans: Coll;
 }
 
 export class DevStore {
@@ -618,6 +703,10 @@ const NAMES: Record<keyof Colls, string> = {
   streaks: 'devapi_streaks',
   assignments: 'devapi_assignments',
   assignmentSubmissions: 'devapi_assignment_submissions',
+  decks: 'devapi_decks',
+  flashcards: 'devapi_flashcards',
+  exams: 'devapi_exams',
+  studyPlans: 'devapi_study_plans',
 };
 
 function build(make: (name: string) => Coll): DevStore {

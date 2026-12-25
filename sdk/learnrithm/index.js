@@ -207,6 +207,63 @@ class Learnrithm {
   async notifications(userId) {
     return (await this._request('GET', userId ? '/users/' + encodeURIComponent(userId) + '/notifications' : '/notifications')).json();
   }
+  /** Flashcards written for a student from { topic } | { document_id } | { text }. options: num_cards, level. */
+  async createFlashcards(user, options) {
+    return (await this._request('POST', '/flashcards', Object.assign({ user }, options))).json();
+  }
+  /** The cards this student should see now, most urgent first. options: deck_id, limit. */
+  async dueFlashcards(userId, options) {
+    const o = options || {};
+    return (await this._request('GET', '/flashcards/due?user=' + encodeURIComponent(userId) + (o.deck_id ? '&deck_id=' + encodeURIComponent(o.deck_id) : '') + (o.limit ? '&limit=' + o.limit : ''))).json();
+  }
+  /** Record how well the student recalled a card: 'again' | 'hard' | 'good' | 'easy'. */
+  async reviewFlashcard(cardId, rating) {
+    return (await this._request('POST', '/flashcards/cards/' + encodeURIComponent(cardId) + '/review', { rating })).json();
+  }
+  async flashcardDeck(deckId) {
+    return (await this._request('GET', '/flashcards/decks/' + encodeURIComponent(deckId))).json();
+  }
+  async flashcardDecks(userId) {
+    return (await this._request('GET', '/flashcards' + (userId ? '?user=' + encodeURIComponent(userId) : ''))).json();
+  }
+  /** Explain the question in a photo. image: a Blob, Buffer or Uint8Array (JPEG, PNG or WebP, up to 8 MB). options: user, note, level. */
+  async snap(image, options) {
+    const o = options || {};
+    const form = new FormData();
+    form.append('user_id', typeof o.user === 'string' ? o.user : (o.user && o.user.id) || '');
+    if (o.note) form.append('note', o.note);
+    if (o.level) form.append('level', o.level);
+    form.append('image', image instanceof Blob ? image : new Blob([image]), o.filename || 'question.jpg');
+    return (await this._request('POST', '/snap', form)).json();
+  }
+  /** Start a timed exam: { document_ids, duration_minutes, num_questions?, exam?, pass_percent?, title? }. The questions come back without answers. */
+  async startExam(user, options) {
+    return (await this._request('POST', '/exams', Object.assign({ user }, options))).json();
+  }
+  /** Hand in an exam: [{ question_id, answer }]. Once per exam. Returns the marked paper. */
+  async submitExam(examId, answers) {
+    return (await this._request('POST', '/exams/' + encodeURIComponent(examId) + '/submit', { answers })).json();
+  }
+  async exam(examId) {
+    return (await this._request('GET', '/exams/' + encodeURIComponent(examId))).json();
+  }
+  async exams(userId) {
+    return (await this._request('GET', '/exams' + (userId ? '?user=' + encodeURIComponent(userId) : ''))).json();
+  }
+  /** A day-by-day plan to an exam: { exam_date: 'YYYY-MM-DD', topics?, document_id?, daily_minutes?, rest_days?, timezone?, exam? }. */
+  async createStudyPlan(user, options) {
+    return (await this._request('POST', '/study-plans', Object.assign({ user }, options))).json();
+  }
+  async studyPlan(planId) {
+    return (await this._request('GET', '/study-plans/' + encodeURIComponent(planId))).json();
+  }
+  /** Today's tasks, plus anything from earlier days that was not done. */
+  async studyPlanToday(planId) {
+    return (await this._request('GET', '/study-plans/' + encodeURIComponent(planId) + '/today')).json();
+  }
+  async completeStudyTask(planId, taskId, completed) {
+    return (await this._request('POST', '/study-plans/' + encodeURIComponent(planId) + '/tasks/' + encodeURIComponent(taskId), { completed: completed !== false })).json();
+  }
 
   /** Messages, tokens and cost per day. */
   async usage(options) {

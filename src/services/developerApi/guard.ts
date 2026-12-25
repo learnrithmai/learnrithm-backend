@@ -130,6 +130,9 @@ export const HOLD = {
   chat: () => costMicros(16_000, DEV_LIMITS.maxMaxTokens),
   questions: () => costMicros(8_000, 8_000),
   courseStep: () => costMicros(9_000, 6_000),
+  flashcards: () => costMicros(8_000, 5_000),
+  // A photo is counted by the model as a few thousand input tokens.
+  snap: () => costMicros(8_000, 1_500),
 };
 
 /**

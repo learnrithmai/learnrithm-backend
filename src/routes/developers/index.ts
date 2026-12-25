@@ -35,6 +35,9 @@ import { generateKey, mintSession } from '@/services/developerApi/keys';
 import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
 import { MAX_QUESTIONS, generateQuestions, gradeAttempt, questionView, readDocument } from '@/services/developerApi/questions';
 import { ASSIGNMENT_LIMITS, assignmentDetail, assignmentFor, checkInStreak, createAssignment, deleteAssignment, getStreak, listAssignments, notificationsFor, notificationsForAll, submitAssignment } from '@/services/developerApi/engagement';
+import { FLASHCARD_LIMITS, RATINGS, SNAP_LIMITS, cardView, cardsOf, deckFor, deckView, deleteDeck, dueCards, generateDeck, listDecks, reviewCard, solveSnap } from '@/services/developerApi/flashcards';
+import { EXAM_LIMITS, PLAN_LIMITS, createExam, createPlan, examFor, examView, listExams, listPlans, planFor, planToday, planView, setTaskDone, submitExam } from '@/services/developerApi/examsPlans';
+import { validTimeZone } from '@/services/developerApi/engagement';
 import { COURSE_LIMITS, activeBuild, courseFor, courseSummary, courseView, createCourse, listCourses, recordLessonProgress, runCourseBuild } from '@/services/developerApi/courses';
 import { dayOf, devStore, newId, type ApiKey, type DevAccount, type EndUser, type LearnDocument, type LearnQuestion, type Partner, type RequestLog } from '@/services/developerApi/store';
 import { AGENT_GUIDE } from '@/services/developerApi/agentGuide';
@@ -240,6 +243,8 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
 // in RAM on a server shared with the rest of the app. The cap is far above any
 // set of notes; without one, a single account could exhaust the server's memory.
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: SNAP_LIMITS.maxBytes, files: 1, fields: 10, fieldSize: 10_000, parts: 12 } });
+const bigJson = express.json({ limit: '12mb' });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20, fieldSize: 500_000, parts: 25 } });
 /**
  * Runs before an upload is read: the account must be able to pay and must have
@@ -289,6 +294,49 @@ const progressBody = z.object({
   completed: z.boolean().default(true),
   answer: z.union([z.string().max(400), z.number()]).optional(),
 });
+const deckBody = z
+  .object({
+    user: userField,
+    topic: z.string().trim().min(2).max(160).optional(),
+    document_id: z.string().trim().min(1).max(80).optional(),
+    text: z.string().max(60_000).optional(),
+    level: z.string().trim().min(1).max(40).optional(),
+    num_cards: z.coerce.number().int().min(1).max(FLASHCARD_LIMITS.maxCards).default(12),
+  })
+  .refine((b) => b.topic || b.document_id || (b.text && b.text.trim().length >= 40), { message: 'Send "topic", "document_id" or "text" (a few sentences of notes).' });
+const snapBody = z.object({
+  user: userField,
+  note: z.string().trim().max(500).optional(),
+  level: z.string().trim().min(1).max(40).optional(),
+  image_base64: z.string().max(12_000_000).optional(),
+});
+const examBody = z
+  .object({
+    user: userField,
+    title: z.string().trim().min(1).max(160).optional(),
+    exam: z.string().trim().min(1).max(40).optional(),
+    document_ids: z.array(z.string().trim().min(1).max(80)).min(1).max(EXAM_LIMITS.maxDocuments),
+    num_questions: z.number().int().min(1).max(EXAM_LIMITS.maxQuestions).optional(),
+    duration_minutes: z.number().int().min(1).max(EXAM_LIMITS.maxMinutes),
+    pass_percent: z.number().min(1).max(100).optional(),
+    shuffle: z.boolean().default(true),
+  })
+  .strict();
+const examSubmitBody = z.object({ answers: z.array(z.object({ question_id: z.string().min(1).max(80), answer: z.union([z.string().max(400), z.number()]) })).max(EXAM_LIMITS.maxQuestions) }).strict();
+const weekday = z.enum(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']);
+const planBody = z
+  .object({
+    user: userField,
+    title: z.string().trim().min(1).max(160).optional(),
+    exam: z.string().trim().min(1).max(40).optional(),
+    exam_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'exam_date must look like 2027-05-14').refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'exam_date is not a real date'),
+    topics: z.array(z.string().trim().min(1).max(120)).max(PLAN_LIMITS.maxTopics).default([]),
+    document_id: z.string().trim().min(1).max(80).optional(),
+    daily_minutes: z.number().int().min(15).max(480).default(60),
+    rest_days: z.array(weekday).max(6).default([]),
+    timezone: z.string().trim().min(1).max(64).refine(validTimeZone, 'timezone must be an IANA name such as "Africa/Lagos"').default('UTC'),
+  })
+  .strict();
 const assignmentBody = z
   .object({
     title: z.string().trim().min(1).max(160),
@@ -834,6 +882,170 @@ export function createDeveloperRouter(): Router {
       res.json({ deleted: true });
     }),
   );
+  // Flashcards: a deck written from notes or a topic; reviews feed the same forgetting model as mastery.
+  v1.post(
+    '/flashcards',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner, keyId, via } = auth(req);
+      const body = deckBody.parse(withUser(req.body));
+      const notes = body.document_id ? (await documentFor(partner, body.document_id)).text : body.text?.trim() || null;
+      requireFunds(partner);
+      const release = takeSlot(partner._id);
+      try {
+        await reserveMessage(partner, body.user.id);
+        await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
+        const out = await generateDeck({ partner, keyId, via, endUserId: body.user.id }, { topic: body.topic ?? null, notes, level: body.level ?? null, count: body.num_cards });
+        res.status(201).json({ ...deckView(out.deck), cards: out.cards.map(cardView), usage: out.billed.usage, cost_usd: out.billed.cost_usd });
+      } finally {
+        release();
+      }
+    }),
+  );
+  v1.get(
+    '/flashcards',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const user = typeof req.query.user === 'string' ? req.query.user : typeof req.query.user_id === 'string' ? req.query.user_id : null;
+      res.json({ decks: await listDecks(auth(req).partner._id, user, intParam(req.query.limit, 50, 1, 100)) });
+    }),
+  );
+  v1.get(
+    '/flashcards/due',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const user = typeof req.query.user === 'string' ? req.query.user : typeof req.query.user_id === 'string' ? req.query.user_id : '';
+      if (!user) throw new DevApiError(400, 'user_required', 'Add ?user=ID: the student whose cards are due.');
+      res.json(await dueCards(auth(req).partner._id, user, { deckId: typeof req.query.deck_id === 'string' ? req.query.deck_id : null, limit: intParam(req.query.limit, 20, 1, 100) }));
+    }),
+  );
+  v1.get(
+    '/flashcards/decks/:deckId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const deck = await deckFor(auth(req).partner._id, String(req.params.deckId));
+      res.json({ ...deckView(deck), cards: (await cardsOf(deck._id)).map(cardView) });
+    }),
+  );
+  v1.delete(
+    '/flashcards/decks/:deckId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      await deleteDeck(await deckFor(auth(req).partner._id, String(req.params.deckId)));
+      res.json({ deleted: true });
+    }),
+  );
+  v1.post(
+    '/flashcards/cards/:cardId/review',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { rating } = z.object({ rating: z.enum(Object.keys(RATINGS) as [keyof typeof RATINGS, ...Array<keyof typeof RATINGS>]) }).strict().parse(req.body);
+      res.json(await reviewCard(auth(req).partner._id, String(req.params.cardId), rating));
+    }),
+  );
+
+  // Snap a question: a photo in, a step-by-step explanation out. The photo is not stored.
+  v1.post(
+    '/snap',
+    secret,
+    uploadGate,
+    (req, res, next) => (req.is('multipart/form-data') ? photoUpload.single('image')(req, res, next) : bigJson(req, res, next)),
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner, keyId, via } = auth(req);
+      const body = snapBody.parse(withUser(req.body));
+      const file = (req as Request & { file?: Express.Multer.File }).file;
+      const image = file?.buffer ?? (body.image_base64 ? Buffer.from(body.image_base64.replace(/^data:image\/\w+;base64,/, ''), 'base64') : null);
+      if (!image?.length) throw new DevApiError(400, 'invalid_image', 'Send the photo in a form field named "image", or as "image_base64" in JSON.');
+      await reserveMessage(partner, body.user.id);
+      await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
+      res.json(await solveSnap({ partner, keyId, via, endUserId: body.user.id }, { image, note: body.note ?? null, level: body.level ?? null }));
+    }),
+  );
+
+  // Exam mode: a timed paper from the partner's own questions. No answers go out until it is handed in.
+  v1.post(
+    '/exams',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const body = examBody.parse(withUser(req.body));
+      for (const id of body.document_ids) await documentFor(partner, id);
+      const exam = await createExam(partner._id, body.user.id, { title: body.title, exam: body.exam, documentIds: body.document_ids, numQuestions: body.num_questions, durationMinutes: body.duration_minutes, passPercent: body.pass_percent ?? null, shuffle: body.shuffle });
+      await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
+      res.status(201).json(await examView(exam));
+    }),
+  );
+  v1.get(
+    '/exams',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const user = typeof req.query.user === 'string' ? req.query.user : typeof req.query.user_id === 'string' ? req.query.user_id : null;
+      res.json({ exams: await listExams(auth(req).partner._id, user, intParam(req.query.limit, 50, 1, 100)) });
+    }),
+  );
+  v1.get('/exams/:examId', secret, asyncWrapper(async (req, res) => void res.json(await examView(await examFor(auth(req).partner._id, String(req.params.examId))))));
+  v1.post(
+    '/exams/:examId/submit',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const exam = await examFor(auth(req).partner._id, String(req.params.examId));
+      res.json(await submitExam(exam, examSubmitBody.parse(req.body).answers));
+    }),
+  );
+
+  // Study plans: a day-by-day timetable to an exam date, built from what the student is weak in.
+  v1.post(
+    '/study-plans',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const body = planBody.parse(withUser(req.body));
+      let topics = body.topics;
+      if (body.document_id) {
+        const doc = await documentFor(partner, body.document_id);
+        const questions = (await devStore().colls.questions.find({ documentId: doc._id }, { sort: { order: 1 }, limit: 100 })) as LearnQuestion[];
+        topics = [...new Set([...topics, ...questions.map((q) => q.concept)])].slice(0, PLAN_LIMITS.maxTopics);
+      }
+      const plan = await createPlan(partner._id, body.user.id, { title: body.title, exam: body.exam, examDate: body.exam_date, topics, dailyMinutes: body.daily_minutes, restDays: body.rest_days, timezone: body.timezone });
+      await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
+      res.status(201).json(planView(plan));
+    }),
+  );
+  v1.get(
+    '/study-plans',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const user = typeof req.query.user === 'string' ? req.query.user : typeof req.query.user_id === 'string' ? req.query.user_id : null;
+      res.json({ plans: await listPlans(auth(req).partner._id, user, intParam(req.query.limit, 50, 1, 100)) });
+    }),
+  );
+  v1.get('/study-plans/:planId', secret, asyncWrapper(async (req, res) => void res.json(planView(await planFor(auth(req).partner._id, String(req.params.planId))))));
+  v1.get('/study-plans/:planId/today', secret, asyncWrapper(async (req, res) => void res.json(planToday(await planFor(auth(req).partner._id, String(req.params.planId))))));
+  v1.post(
+    '/study-plans/:planId/tasks/:taskId',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const plan = await planFor(auth(req).partner._id, String(req.params.planId));
+      const { completed } = z.object({ completed: z.boolean().default(true) }).strict().parse(req.body ?? {});
+      res.json(await setTaskDone(plan, String(req.params.taskId), completed));
+    }),
+  );
+  v1.delete(
+    '/study-plans/:planId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const plan = await planFor(auth(req).partner._id, String(req.params.planId));
+      await devStore().colls.studyPlans.deleteMany({ _id: plan._id });
+      res.json({ deleted: true });
+    }),
+  );
+
   // Streaks: counted automatically from activity; check-in is for learning that happened outside Learnrithm.
   v1.get('/users/:userId/streak', secret, asyncWrapper(async (req, res) => void res.json(await getStreak(auth(req).partner._id, String(req.params.userId)))));
   v1.post(
@@ -1038,7 +1250,7 @@ export function createDeveloperRouter(): Router {
       return;
     }
     if (err instanceof multer.MulterError) {
-      res.status(400).json({ error: { code: 'invalid_file', message: err.code === 'LIMIT_UNEXPECTED_FILE' ? 'Send one file, in a form field named "file".' : err.code === 'LIMIT_FILE_SIZE' ? 'This file is too large. The limit is 50 MB.' : 'The upload could not be read.' } });
+      res.status(400).json({ error: { code: 'invalid_file', message: err.code === 'LIMIT_UNEXPECTED_FILE' ? 'Send one file, in the form field named "file" (notes) or "image" (a photo).' : err.code === 'LIMIT_FILE_SIZE' ? 'This file is too large. The limit is 50 MB for notes and 8 MB for photos.' : 'The upload could not be read.' } });
       return;
     }
     const status = (err as { status?: number; type?: string })?.status;

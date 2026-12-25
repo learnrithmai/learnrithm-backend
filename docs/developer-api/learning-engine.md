@@ -41,6 +41,16 @@ not a published value.
 | Every wrong answer comes back with an explanation | Explanatory feedback helps more than right/wrong alone | Shute (2008); Hattie & Timperley (2007) | Reported. Effect sizes not verified |
 | No adapting to "learning styles" | No adequate evidence that matching teaching to a style helps | Pashler et al. (2008) | Reported (abstract) |
 
+## Study plans and flashcards
+
+| Rule | Where it comes from | Standing |
+| --- | --- | --- |
+| A topic returns 1, 3, 7 and 14 study days after it is first met (`SPACING` in `examsPlans.ts`) | The spacing effect: practice spread over time is remembered longer than the same time in one block (Cepeda et al. 2006, meta-analysis). Expanding gaps are a common schedule; the evidence that expanding beats equal gaps is mixed (Karpicke & Roediger 2007) | The effect is well established; these exact gaps are our default |
+| The last 15% of days hold no new material, with a timed mock exam on the last-but-one day | Retrieval practice under test conditions improves later performance (Roediger & Karpicke 2006) | The effect is established; the 15% share is our default |
+| At most half of a day is new topics | Leaves room for returns; interleaving old and new material helps (Rohrer & Taylor 2007) | Our default |
+| A flashcard is due when its concept is being failed or its predicted retention has dropped below 90% | The same forgetting curve as `retention` above | Same standing as the retention rule |
+| Flashcard ratings map to evidence scores: again 0, hard 0.6, good 1, easy 1 | None | Our default |
+
 ## What this does not prove
 
 - The constants are defaults. They have not been fitted to real students of
@@ -54,7 +64,6 @@ not a published value.
 
 ## Not built yet (suggested by the same research)
 
-- Mixed review quizzes built from `review_due` (interleaving; Rohrer).
 - A misconception flag when a student picks the same wrong option twice
   (needs the chosen option stored per answer).
 - Worked examples for low mastery that fade to plain problems as it rises

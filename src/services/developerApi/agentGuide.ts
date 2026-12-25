@@ -83,6 +83,33 @@ GET /v1/courses?user=ID          that student's courses, newest first
 POST /v1/courses/ID/progress     { "lesson_id": "m1l1", "completed"?: true, "answer"?: "B" | 1 | "option text" }  marks the lesson done; with "answer" the check question is scored and counts toward mastery
 DELETE /v1/courses/ID
 
+## Flashcards (uses the model; charged)
+POST /v1/flashcards   { "user": "...", "topic": "..." | "document_id": "doc_..." | "text": "notes", "num_cards"?: 1-40 (default 12), "level"?: "WAEC" }
+  -> 201 { "deck_id": "deck_...", "title", "cards": [{ "id": "fc_...", "front", "back", "concept" }] }
+GET /v1/flashcards/due?user=ID&deck_id=&limit=20   the cards to show now, most urgent first; each has "reason": "struggling" | "missed_last_time" | "review_due" | "new"
+POST /v1/flashcards/cards/CARD_ID/review   { "rating": "again" | "hard" | "good" | "easy" }  -> { "mastery", "next_review_at" }  (feeds mastery and the streak)
+GET /v1/flashcards?user=ID    GET /v1/flashcards/decks/DECK_ID    DELETE /v1/flashcards/decks/DECK_ID
+
+## Snap a question (uses a vision model; charged)
+POST /v1/snap   multipart: image (JPEG, PNG or WebP, up to 8 MB) + user_id + note? + level?     or JSON: { "user": "...", "image_base64": "...", "note"?, "level"? }
+  -> { "question": "the question as read", "subject", "concept", "steps": ["..."], "answer", "cost_usd" }
+  422 unreadable_image when no question can be read. The photo is not stored.
+
+## Exam mode (free; no model call)
+POST /v1/exams   { "user": "...", "document_ids": ["doc_..."] (1-10), "duration_minutes": 1-300, "num_questions"?: 1-100, "exam"?: "JAMB", "pass_percent"?: 50, "title"?, "shuffle"?: true }
+  -> 201 { "exam_id": "exam_...", "status": "in_progress", "ends_at", "seconds_left", "questions": [{ "number", "id", "question", "options", "difficulty" }] }
+  Questions carry NO answers, so this response is safe to pass to the student's screen.
+POST /v1/exams/ID/submit   { "answers": [{ "question_id", "answer": "B" | 1 | "option text" }] }  once per exam (409 already_submitted); an empty list is allowed
+  -> { "status": "submitted", "result": { "score", "total", "percent", "passed", "unanswered", "timed_out", "time_taken_seconds", "by_concept": [{ "concept", "correct", "total", "percent" }] }, "review": [{ "question", "your_answer", "correct_answer", "correct", "explanation", "concept" }] }
+GET /v1/exams/ID     status "in_progress" | "expired" | "submitted"       GET /v1/exams?user=ID
+
+## Study plans (free; no model call)
+POST /v1/study-plans   { "user": "...", "exam_date": "2027-05-14", "topics"?: ["..."] (up to 60), "document_id"?: "doc_...", "daily_minutes"?: 15-480 (default 60), "rest_days"?: ["sunday"], "timezone"?: "Africa/Lagos", "exam"?: "WAEC" }
+  -> 201 { "plan_id": "plan_...", "days_until_exam", "days": [{ "date", "weekday", "minutes", "tasks": [{ "id": "d1t1", "type": "learn" | "practise" | "review" | "revise" | "mock_exam", "topic", "minutes", "reason", "completed" }] }], "unscheduled_topics": [], "progress": {...} }
+  With no topics, the student's own tracked concepts are used. Weak topics come first; each topic returns after 1, 3, 7 and 14 study days; the last days are revision and a mock exam.
+GET /v1/study-plans/ID/today   -> { "tasks": [...], "catch_up": [...], "rest_day", "days_until_exam" }
+POST /v1/study-plans/ID/tasks/TASK_ID   { "completed"?: true }      GET /v1/study-plans/ID      GET /v1/study-plans?user=ID      DELETE /v1/study-plans/ID
+
 ## Streaks
 GET /v1/users/ID/streak                -> { "current", "longest", "active_today", "at_risk", "last_active_day", "active_days", "timezone" }
 POST /v1/users/ID/streak/check-in      body { "timezone"?: "Africa/Lagos" }  counts today for learning done outside Learnrithm, and sets the student's time zone
@@ -105,7 +132,7 @@ GET /v1/notifications?limit=50   the same for your most recently active students
 
 ## Webhooks (optional; saves polling)
 Set one https address in the dashboard (Webhooks page). Learnrithm POSTs JSON events to it:
-  { "id": "evt_...", "type": "course.ready" | "course.failed" | "assignment.submitted" | "streak.milestone" | "credits.added" | "credits.low" | "credits.exhausted" | "ping", "created_at": ISO_TIME, "data": {...} }
+  { "id": "evt_...", "type": "course.ready" | "course.failed" | "assignment.submitted" | "exam.submitted" | "streak.milestone" | "credits.added" | "credits.low" | "credits.exhausted" | "ping", "created_at": ISO_TIME, "data": {...} }
 Headers: webhook-id, webhook-timestamp (unix seconds), webhook-signature: "v1," + base64(HMAC_SHA256(key, id + "." + timestamp + "." + raw_body)), where key = base64-decode of the signing secret without its "whsec_" prefix.
 Verify the signature on the RAW body and reject timestamps older than 5 minutes. Answer 2xx within 5 seconds. Failed deliveries are retried after 5 s and 30 s with the same webhook-id, so make handling idempotent. Everything in an event can also be read from the API.
 
