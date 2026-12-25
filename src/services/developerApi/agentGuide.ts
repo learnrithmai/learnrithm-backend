@@ -5,6 +5,7 @@
 export const AGENT_GUIDE = `# Learnrithm AI for Developers
 
 Add an AI tutor ("Kito") to any learning app. Base URL: https://api.learnrithm.com
+Full documentation with examples in curl, Node, Python, PHP, Java, Go, C#, C++ and Ruby, every error and its fix: https://developers.learnrithm.com/docs
 
 ## Rules
 - Call the API from your SERVER only. The API key (starts with lrn_live_) is a secret.
@@ -49,7 +50,7 @@ Response 200:
 ## Drop-in chat widget (no UI work)
 1. On your server: POST /v1/widget-tokens with { "user": { "id": "student_42", "name": "Ada" } } -> { "token": "lrn_sess_...", "expires_in": 3600 }
 2. In your page: <script src="https://api.learnrithm.com/widget.js" data-token="lrn_sess_..." data-color="#4f46e5"></script>
-The token lasts one hour and works for that one student only. Your site's address must be on your account's allowed list (ask Learnrithm to add it).
+The token lasts one hour and works for that one student only. Your site's address must be on your account's allowed sites list (dashboard, Widget page).
 
 ## Sessions and weak topics
 GET /v1/sessions/SESSION_ID        the saved messages of a conversation
