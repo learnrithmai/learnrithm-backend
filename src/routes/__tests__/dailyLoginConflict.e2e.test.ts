@@ -90,7 +90,7 @@ beforeEach(() => {
   watch.__resetDependencyWatch();
 });
 
-async function learnerWithStreak() {
+async function learnerWithStreak(streak = 3) {
   const email = `e2etest-login-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.com`;
   const yesterday = new Date(Date.now() - 86_400_000);
   const user = await prisma.user.create({
@@ -102,7 +102,7 @@ async function learnerWithStreak() {
   await prisma.userProgress.create({
     data: {
       userId: user.id, userEmail: email, currentXp: BigInt(0), currentLevel: BigInt(1), nextLevelThreshold: BigInt(100),
-      coins: BigInt(0), currentStreak: BigInt(3), maxStreak: BigInt(3), overallAccuracy: 0,
+      coins: BigInt(0), currentStreak: BigInt(streak), maxStreak: BigInt(streak), overallAccuracy: 0,
       totalQuizzesTaken: BigInt(0), totalQuestionsAnswered: BigInt(0), totalCorrectAnswers: BigInt(0), totalStudyTime: BigInt(0),
       badges: [], lastActive: yesterday, topicProgress: {}, streakFreezeCount: 0,
     },
@@ -128,6 +128,33 @@ describe('parallel first requests of the day', () => {
       expect(Number(progress.currentXp)).toBe(xpRows.reduce((s: number, e: any) => s + Number(e.amount), 0));
       expect(Number(progress.currentStreak)).toBe(4);
       expect(tasks.filter((t: any) => t.completed)).toHaveLength(2);
+      expect(hits).toEqual([]);
+    });
+  }
+});
+
+describe('one daily login that reaches a streak milestone', () => {
+  // The milestone coins and the maintain_streak task both write the learner's
+  // UserProgress row. The overlap is a matter of milliseconds, so several
+  // learners (who never share a row) log in once each.
+  for (const [before, coins] of [[2, 20], [6, 50]] as const) {
+    it(`streak ${before} -> ${before + 1}: coins and tasks are paid once, and MongoDB is not reported as failing`, async () => {
+      await Promise.all(Array.from({ length: 6 }, async () => {
+        const u = await learnerWithStreak(before);
+        const res = await request(app).post('/api/v2/user/daily-tasks/daily_login/complete').set('Authorization', `Bearer ${u.token}`).send({});
+        const milestones = () => prisma.xpEvent.findMany({ where: { userId: u.id, sourceId: { contains: `milestone-${before + 1}-` } } });
+        await vi.waitFor(async () => expect(await milestones()).toHaveLength(1), { timeout: 10_000, interval: 100 });
+        const progress = await prisma.userProgress.findUnique({ where: { userId: u.id } });
+        const tasks = await prisma.userDailyTask.findMany({ where: { userId: u.id } });
+        const coinEvents = await prisma.xpEvent.findMany({ where: { userId: u.id, source: 'coin_earn' } });
+
+        expect(res.status).toBe(200);
+        expect(Number((await milestones())[0].amount)).toBe(coins);
+        expect(Number(progress.coins)).toBe(coinEvents.reduce((sum: number, e: any) => sum + Number(e.amount), 0));
+        expect(Number(progress.currentStreak)).toBe(before + 1);
+        expect(tasks.filter((t: any) => t.completed)).toHaveLength(2);
+      }));
+      if (process.env.SHOW) console.info(`streak ${before} -> ${before + 1}`, { conflicts: hits.length });
       expect(hits).toEqual([]);
     });
   }

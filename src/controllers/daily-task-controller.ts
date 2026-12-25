@@ -277,7 +277,6 @@ async function applyDailyTaskInTurn(
     newTotalXp: award.level.totalXp,
     coinsFromLevelUp: award.coins,
   };
-  if (streakAdvance?.extended) onStreakAdvanced(userId, streakAdvance);
 
   // Non-blocking streak push (break, milestone, or simple extension).
   if (
@@ -310,6 +309,11 @@ async function applyDailyTaskInTurn(
       console.error("[applyDailyTask] maintain_streak auto-complete failed:", err);
     }
   }
+
+  // Milestone coins, paid in the background. Started only now because they
+  // write the same UserProgress row as the maintain_streak transaction above:
+  // side by side, that transaction is aborted with a write conflict.
+  if (streakAdvance?.extended) onStreakAdvanced(userId, streakAdvance);
 
   return {
     ...base,
