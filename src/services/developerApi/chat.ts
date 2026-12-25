@@ -80,7 +80,9 @@ function topicsFrom(line: string): string[] {
   for (const raw of line.split('|')) {
     const topic = raw.replace(/[\r\n]+/g, ' ').replace(/^[\s\-*•"']+|[\s."']+$/g, '').slice(0, 80);
     const key = topic.toLowerCase();
-    if (topic.length < 2 || seen.has(key) || /^(none|n\/a|nil)$/i.test(topic)) continue;
+    // The model sometimes fills the line with a placeholder ("(none stated yet)") instead of leaving it out.
+    const bare = key.replace(/^[\s([{<]+|[\s)\]}>]+$/g, '');
+    if (bare.length < 2 || seen.has(key) || /^(none|n\/a|nil|nothing|not (stated|mentioned|applicable|yet)|no (weak )?topics?)\b/.test(bare)) continue;
     seen.add(key);
     out.push(topic);
   }

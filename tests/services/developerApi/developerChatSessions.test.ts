@@ -39,6 +39,8 @@ describe('trailer', () => {
     expect(out.weak).toEqual(['photosynthesis']);
     expect(splitTrailer('No trailer here.')).toEqual({ reply: 'No trailer here.', suggested: [], weak: [] });
     expect(splitTrailer('Hi\nNEXT_TOPICS: none').suggested).toEqual([]);
+    expect(splitTrailer('Hi\nNEXT_TOPICS: Fractions\nWEAK_TOPICS: (none stated yet)').weak).toEqual([]);
+    expect(splitTrailer('Hi\nWEAK_TOPICS: Not mentioned | Nothing yet | Notation | No topics').weak).toEqual(['Notation']);
   });
 
   it('never streams the trailer, however the tokens are split', () => {
