@@ -68,6 +68,7 @@
     "@sentry/node": "^10.55.0",
     "@sentry/profiling-node": "^10.55.0",
     "apple-signin-auth": "^2.0.0",
+    "argon2": "^0.45.3",
     "axios": "^1.7.9",
     "bcryptjs": "^3.0.3",
     "chalk": "^4.1.2",

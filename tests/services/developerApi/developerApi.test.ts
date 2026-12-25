@@ -352,7 +352,7 @@ describe('widget', () => {
   it('lets only the partner\'s sites frame the chat', async () => {
     const { id } = await newPartner({ allowedOrigins: ['https://brightpath.test/some/path'] });
     const frame = await request(app).get('/developers/widget/frame').query({ p: id });
-    expect(frame.headers['content-security-policy']).toContain("frame-ancestors 'self' https://brightpath.test");
+    expect(frame.headers['content-security-policy']).toContain("frame-ancestors 'self' https://developers.learnrithm.com https://brightpath.test");
     expect(frame.headers['content-security-policy']).toContain("script-src 'self'");
     const unknown = await request(app).get('/developers/widget/frame').query({ p: 'dp_nope' });
     expect(unknown.headers['content-security-policy']).toMatch(/frame-ancestors 'self'$/);

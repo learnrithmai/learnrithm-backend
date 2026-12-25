@@ -118,7 +118,13 @@ export const WIDGET_JS = String.raw`(function () {
       if (document.body) { mount(); push(); } else document.addEventListener('DOMContentLoaded', function () { mount(); push(); });
     },
     open: function () { toggle(true); },
-    close: function () { toggle(false); }
+    close: function () { toggle(false); },
+    /** Remove the widget from the page (for example when your user signs out). */
+    destroy: function () {
+      if (frame) frame.remove();
+      if (bubble) bubble.remove();
+      frame = bubble = null; ready = false; open = false; cfg.token = '';
+    }
   };
   if (cfg.token) window.Learnrithm.init();
 })();

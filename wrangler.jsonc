@@ -24,6 +24,8 @@
     // Polar one-off tutor-credit-pack products (international USD rail) —
     // key = credits, value = Polar product id (not secrets; dashboard-visible)
     "POLAR_CREDIT_PACK_PRODUCTS": "{\"10\":\"968bcd2b-825f-4f05-adb1-61e763c61cec\",\"30\":\"a6a79827-af58-4ffb-96fc-4b6a9e8d825d\",\"60\":\"b7cf3525-3370-492f-ac0e-ff2df0ab2cf2\"}",
+    // Sites allowed to call the developer dashboard API (/developers/dashboard)
+    "DEVELOPER_DASHBOARD_ORIGINS": "https://developers.learnrithm.com,https://learnrithm-developers.peter-b50.workers.dev",
     "CLIENT_URL": "https://app.learnrithm.com",
     "SERVER_URL": "https://backend.learnrithm.com",
     "SERVER_API_URL": "https://backend.learnrithm.com/api/v2"

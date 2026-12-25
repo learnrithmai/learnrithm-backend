@@ -110,6 +110,27 @@ export interface PendingTopup {
   at: number;
 }
 
+/** A person who signs in to the developer dashboard; owns one partner account. */
+export interface DevAccount {
+  _id: string;
+  email: string;
+  name: string;
+  /** Argon2id PHC string. */
+  passwordHash: string;
+  partnerId: string;
+  createdAt: number;
+  lastLoginAt: number | null;
+}
+
+export interface DashSession {
+  /** SHA-256 of the session token. */
+  _id: string;
+  accountId: string;
+  partnerId: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export const LOG_RETENTION_MS = 30 * 24 * 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
 
@@ -130,6 +151,8 @@ interface Colls {
   endUsers: Coll;
   ledger: Coll;
   topups: Coll;
+  accounts: Coll;
+  sessions: Coll;
 }
 
 export class DevStore {
@@ -258,6 +281,31 @@ export class DevStore {
     return row ? fillEndUser(row) : null;
   }
 
+  // ── Dashboard accounts ───────────────────────────────────────────────────
+  /** False when the email already has an account. */
+  createAccount(account: DevAccount): Promise<boolean> {
+    return this.c.accounts.insert(account);
+  }
+  getAccount(id: string): Promise<DevAccount | null> {
+    return this.c.accounts.findOne({ _id: id }) as Promise<DevAccount | null>;
+  }
+  async updateAccount(id: string, patch: Partial<Pick<DevAccount, 'passwordHash' | 'lastLoginAt' | 'name'>>): Promise<void> {
+    await this.c.accounts.findAndModify({ _id: id }, { $set: patch });
+  }
+  async createSession(session: DashSession): Promise<void> {
+    await this.c.sessions.insert(session);
+    void this.c.sessions.deleteMany({ expiresAt: { $lt: session.createdAt } }).catch(() => undefined);
+  }
+  getSession(id: string): Promise<DashSession | null> {
+    return this.c.sessions.findOne({ _id: id }) as Promise<DashSession | null>;
+  }
+  async deleteSession(id: string): Promise<void> {
+    await this.c.sessions.deleteMany({ _id: id });
+  }
+  async deleteSessionsFor(accountId: string): Promise<void> {
+    await this.c.sessions.deleteMany({ accountId });
+  }
+
   // ── Credits ───────────────────────────────────────────────────────────────
   /**
    * Credits the balance once per ledger id (the payment reference). Returns
@@ -306,6 +354,8 @@ const NAMES: Record<keyof Colls, string> = {
   endUsers: 'devapi_end_users',
   ledger: 'devapi_ledger',
   topups: 'devapi_topups',
+  accounts: 'devapi_accounts',
+  sessions: 'devapi_dash_sessions',
 };
 
 function build(make: (name: string) => Coll): DevStore {

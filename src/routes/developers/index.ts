@@ -18,16 +18,19 @@
  * Storage is outside the shared Prisma schema (services/developerApi/store).
  */
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
+import cors from 'cors';
 import { ZodError, z } from 'zod';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
 import { requireAdminKey } from '@/middleware/requireAdminKey';
 import { developerApiAuth } from '@/middleware/auth/developerApiAuth';
+import { getClientIp } from '@/utils/clientIp';
+import { DASH_PREFIX, changePassword, login, logout, resolveSession, signup } from '@/services/developerApi/accounts';
 import { createCheckout, reconcilePendingTopups, settlePaystackTopup } from '@/services/developerApi/billing';
 import { buildMessages, chatBodySchema, completeChat, endUserSchema, streamChat, type ChatContext } from '@/services/developerApi/chat';
-import { DEV_LIMITS, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
+import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
 import { DevApiError, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
-import { dayOf, devStore, newId, type ApiKey, type EndUser, type Partner, type RequestLog } from '@/services/developerApi/store';
+import { dayOf, devStore, newId, type ApiKey, type DevAccount, type EndUser, type Partner, type RequestLog } from '@/services/developerApi/store';
 import { AGENT_GUIDE } from '@/services/developerApi/agentGuide';
 import { DEMO_HTML, FRAME_HTML, FRAME_JS, WIDGET_JS, kitoSvg } from '@/services/developerApi/widget';
 
@@ -265,6 +268,153 @@ async function issueKey(partnerId: string, input: z.infer<typeof keyCreate>) {
   return { ...keyView(stored), key, note: 'Store this key now. It cannot be shown again.' };
 }
 
+// ── Dashboard (browser, signed-in developer) ───────────────────────────────
+const password = z.string().min(DEV_LIMITS.minPasswordChars, `Use at least ${DEV_LIMITS.minPasswordChars} characters.`).max(200);
+const signupBody = z
+  .object({
+    email: z.string().trim().email().max(254),
+    password,
+    name: z.string().trim().min(1).max(120),
+    company: z.string().trim().min(1).max(120),
+    country: z.string().trim().length(2).toUpperCase().optional(),
+  })
+  .strict();
+const loginBody = z.object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(200) }).strict();
+// What a developer may change about their own account. Caps, billing mode
+// and the enabled flag stay admin-only.
+const settingsBody = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    country: z.string().trim().length(2).toUpperCase().nullable(),
+    allowedOrigins: z.array(origin).max(20),
+    logContent: z.boolean(),
+    widgetColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable(),
+  })
+  .partial()
+  .strict();
+
+interface Dash {
+  account: DevAccount;
+  partner: Partner;
+  sessionId: string;
+}
+const dashOf = (res: Response): Dash => res.locals.dash as Dash;
+const accountView = (a: DevAccount) => ({ id: a._id, email: a.email, name: a.name, created_at: iso(a.createdAt) });
+
+const dashAuth = asyncWrapper(async (req: Request, res: Response, next: NextFunction) => {
+  if (!developerApiEnabled()) throw new DevApiError(503, 'service_unavailable', 'The developer API is temporarily unavailable.');
+  const header = req.headers.authorization ?? '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const dash = token.startsWith(DASH_PREFIX) ? await resolveSession(token) : null;
+  if (!dash) throw new DevApiError(401, 'not_signed_in', 'Please sign in again.');
+  res.locals.dash = dash;
+  next();
+});
+
+function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
+  const dash = Router();
+  // Only the dashboard site may call these from a browser. Bearer header, no cookies.
+  dash.use(
+    cors({
+      origin: (requestOrigin, done) => {
+        const allowed = !requestOrigin || dashboardOrigins().includes(requestOrigin) || (process.env.NODE_ENV !== 'production' && /^http:\/\/localhost(:\d+)?$/.test(requestOrigin));
+        done(null, allowed);
+      },
+      methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+      allowedHeaders: ['Authorization', 'Content-Type'],
+      maxAge: 600,
+    }),
+  );
+  dash.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+  dash.use(json);
+
+  dash.post(
+    '/signup',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const out = await signup(signupBody.parse(req.body), getClientIp(req));
+      res.status(201).json({ ...out.session, account: accountView(out.account), partner: partnerView(out.partner) });
+    }),
+  );
+  dash.post(
+    '/login',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const body = loginBody.parse(req.body);
+      const out = await login(body.email, body.password, getClientIp(req));
+      res.json({ ...out.session, account: accountView(out.account) });
+    }),
+  );
+
+  dash.use(dashAuth);
+  dash.post('/logout', asyncWrapper(async (_req, res) => {
+    await logout(dashOf(res).sessionId);
+    res.json({ ok: true });
+  }));
+  dash.post(
+    '/password',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const body = z.object({ current: z.string().min(1).max(200), next: password }).strict().parse(req.body);
+      res.json(await changePassword(dashOf(res).account, body.current, body.next));
+    }),
+  );
+  dash.get('/me', asyncWrapper(async (_req, res) => void res.json({ account: accountView(dashOf(res).account), partner: partnerView(dashOf(res).partner) })));
+  dash.patch(
+    '/settings',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = dashOf(res);
+      const updated = await devStore().updatePartner(partner._id, settingsBody.parse(req.body));
+      res.json(partnerView(updated ?? partner));
+    }),
+  );
+  dash.get('/usage', asyncWrapper(async (req, res) => void res.json(await usageFor(dashOf(res).partner, req))));
+  dash.get('/logs', asyncWrapper(async (req, res) => void res.json(await logsFor(dashOf(res).partner, req))));
+  dash.get('/users', asyncWrapper(async (req, res) => void res.json(await usersFor(dashOf(res).partner, req))));
+  dash.get('/balance', asyncWrapper(async (_req, res) => void res.json(await balanceFor(dashOf(res).partner))));
+  dash.post(
+    '/billing/checkout',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { amount_usd } = z.object({ amount_usd: z.number() }).strict().parse(req.body);
+      res.json(await createCheckout(dashOf(res).partner, amount_usd));
+    }),
+  );
+
+  dash.get('/keys', asyncWrapper(async (_req, res) => void res.json({ keys: (await devStore().listKeys(dashOf(res).partner._id)).map(keyView) })));
+  dash.post(
+    '/keys',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = dashOf(res);
+      const now = Date.now();
+      const active = (await devStore().listKeys(partner._id)).filter((k) => !k.revokedAt && (!k.expiresAt || k.expiresAt > now));
+      if (active.length >= DEV_LIMITS.maxActiveKeys) throw new DevApiError(400, 'too_many_keys', `You can have up to ${DEV_LIMITS.maxActiveKeys} active keys. Revoke one first.`);
+      res.status(201).json(await issueKey(partner._id, keyCreate.parse(req.body ?? {})));
+    }),
+  );
+  dash.delete(
+    '/keys/:keyId',
+    asyncWrapper(async (req: Request, res: Response) => {
+      const key = await devStore().getKey(String(req.params.keyId));
+      // Someone else's key looks exactly like a key that does not exist.
+      if (!key || key.partnerId !== dashOf(res).partner._id) throw new DevApiError(404, 'not_found', 'No such key.');
+      res.json(keyView((await devStore().revokeKey(key._id)) ?? key));
+    }),
+  );
+  // A one-hour widget token for the signed-in developer, to preview the widget.
+  dash.post(
+    '/widget-session',
+    asyncWrapper(async (_req: Request, res: Response) => {
+      const { partner, account } = dashOf(res);
+      const now = Date.now();
+      const key = (await devStore().listKeys(partner._id)).find((k) => !k.revokedAt && (!k.expiresAt || k.expiresAt > now));
+      if (!key) throw new DevApiError(400, 'api_key_required', 'Create an API key first.');
+      const session = mintSession({ partnerId: partner._id, keyId: key._id, endUserId: `preview_${account._id.slice(-8)}`, email: null, name: 'Dashboard preview' });
+      res.json({ token: session.token, expires_at: iso(session.expiresAt) });
+    }),
+  );
+  return dash;
+}
+
 const page = (title: string, body: string) =>
   `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px system-ui;margin:15vh auto;max-width:420px;padding:0 20px;text-align:center;color:#1c1917"><h1 style="font-size:22px">${title}</h1><p style="color:#57534e">${body}</p>`;
 
@@ -291,9 +441,9 @@ export function createDeveloperRouter(): Router {
   router.get(
     '/developers/widget/frame',
     asyncWrapper(async (req: Request, res: Response) => {
-      // Only the partner's registered sites (and our own demo page) may embed the chat frame.
+      // Only the partner's registered sites (plus our demo page and dashboard preview) may embed the chat frame.
       const partner = typeof req.query.p === 'string' ? await devStore().getPartner(req.query.p) : null;
-      const ancestors = partner?.enabled && partner.allowedOrigins.length ? `'self' ${partner.allowedOrigins.join(' ')}` : "'self'";
+      const ancestors = partner?.enabled ? `'self' ${[...dashboardOrigins(), ...partner.allowedOrigins].join(' ')}` : "'self'";
       res.removeHeader('X-Frame-Options');
       res.set({
         'Content-Type': 'text/html; charset=utf-8',
@@ -425,6 +575,8 @@ export function createDeveloperRouter(): Router {
   admin.get('/partners/:id/users', asyncWrapper(async (req, res) => void res.json(await usersFor(await partnerParam(req), req))));
   admin.get('/partners/:id/balance', asyncWrapper(async (req, res) => void res.json(await balanceFor(await partnerParam(req)))));
   router.use('/developers/admin', admin);
+
+  router.use('/developers/dashboard', createDashboardRouter(json));
 
   // ── Errors: one JSON shape; unexpected ones go on to the app's handler ────
   router.use('/developers', (err: unknown, _req: Request, res: Response, next: NextFunction) => {

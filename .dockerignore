@@ -27,3 +27,7 @@ npm-debug.log*
 .vscode
 .claude
 script.js
+
+# Separate deployables that are not part of the backend image
+dashboard
+sdk

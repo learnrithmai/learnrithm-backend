@@ -74,7 +74,7 @@ In your page:
 ```
 
 Optional attributes: `data-title`, `data-position="left"`. From JavaScript:
-`Learnrithm.init({ token })`, `Learnrithm.open()`, `Learnrithm.close()`. Listen
+`Learnrithm.init({ token })`, `Learnrithm.open()`, `Learnrithm.close()`, `Learnrithm.destroy()` (on sign-out). Listen
 for `learnrithm:token-expired` on `window` to fetch a fresh token.
 
 The widget only works on the sites registered for your account. Try it at

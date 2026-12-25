@@ -20,6 +20,9 @@ export const DEV_LIMITS = {
   sessionTtlSec: 3600,
   logInputChars: 2000,
   logOutputChars: 4000,
+  dashSessionTtlSec: 7 * 86_400,
+  maxActiveKeys: 10,
+  minPasswordChars: 10,
   minTopupUsd: 5,
   maxTopupUsd: 5000,
 } as const;
@@ -45,7 +48,31 @@ export function ngnPerUsd(): number {
 }
 /** Polar product used for credit top-ups (price is set per checkout). */
 export function polarCreditsProductId(): string | null {
-  return process.env.DEVELOPER_CREDITS_POLAR_PRODUCT_ID || null;
+  if (process.env.DEVELOPER_CREDITS_POLAR_PRODUCT_ID) return process.env.DEVELOPER_CREDITS_POLAR_PRODUCT_ID;
+  // Default: reuse a product from the app's tutor credit packs. The amount is
+  // set per checkout, and the order is told apart by its metadata purpose.
+  try {
+    const packs = JSON.parse(process.env.POLAR_CREDIT_PACK_PRODUCTS || '{}') as Record<string, string>;
+    return Object.values(packs).find((id) => typeof id === 'string' && id.length > 0) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** DEVELOPER_SIGNUP_ENABLED=false closes self-serve signup (existing accounts keep working). */
+export function signupEnabled(): boolean {
+  return process.env.DEVELOPER_SIGNUP_ENABLED !== 'false';
+}
+/** Free credit given to a new self-serve account, in USD (default none). */
+export function signupTrialUsd(): number {
+  return Math.min(num('DEVELOPER_SIGNUP_TRIAL_USD', 0), 50);
+}
+/** Sites allowed to call the dashboard API from a browser. */
+export function dashboardOrigins(): string[] {
+  return (process.env.DEVELOPER_DASHBOARD_ORIGINS || 'https://developers.learnrithm.com')
+    .split(',')
+    .map((o) => o.trim().replace(/\/$/, ''))
+    .filter(Boolean);
 }
 
 export function costMicros(promptTokens: number, completionTokens: number): number {
