@@ -1,12 +1,12 @@
 {
-  // Learnrithm AI for Developers: dashboard (static site, no server code).
-  // Deploy with `npx wrangler deploy` from this folder.
+  // Learnrithm AI for Developers: dashboard. A static site (public/) bundled
+  // into one small Worker by build.mjs. Deploy with `npx wrangler deploy`
+  // from this folder.
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "learnrithm-developers",
   "account_id": "bb503410c147388778b988618d8a01bc",
   "compatibility_date": "2026-01-10",
-  "assets": {
-    "directory": "./public",
-    "not_found_handling": "single-page-application"
-  }
+  "main": "./dist/worker.js",
+  "build": { "command": "node build.mjs" },
+  "workers_dev": true
 }
