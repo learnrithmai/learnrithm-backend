@@ -28,6 +28,5 @@ npm-debug.log*
 .claude
 script.js
 
-# Separate deployables that are not part of the backend image
-dashboard
+# The npm client is published separately; not part of the backend image
 sdk
