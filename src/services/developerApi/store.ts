@@ -684,6 +684,8 @@ function fillEndUser(row: Doc): EndUser {
   } as EndUser;
 }
 
+// The admin dashboard deletes an account by clearing every collection listed here (its lib/developer-delete.ts):
+// add a new collection there too, or deleted accounts leave its rows behind.
 const NAMES: Record<keyof Colls, string> = {
   partners: 'devapi_partners',
   keys: 'devapi_keys',
