@@ -19,6 +19,7 @@
  */
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
+import multer from 'multer';
 import { ZodError, z } from 'zod';
 import { asyncWrapper } from '@/middleware/asyncWrapper';
 import { requireAdminKey } from '@/middleware/requireAdminKey';
@@ -30,7 +31,9 @@ import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } 
 import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
 import { DevApiError, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
-import { dayOf, devStore, newId, type ApiKey, type DevAccount, type EndUser, type Partner, type RequestLog } from '@/services/developerApi/store';
+import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
+import { MAX_QUESTIONS, generateQuestions, gradeAttempt, questionView, readDocument } from '@/services/developerApi/questions';
+import { dayOf, devStore, newId, type ApiKey, type DevAccount, type EndUser, type LearnDocument, type LearnQuestion, type Partner, type RequestLog } from '@/services/developerApi/store';
 import { AGENT_GUIDE } from '@/services/developerApi/agentGuide';
 import { DEMO_HTML, FRAME_HTML, FRAME_JS, WIDGET_JS, kitoSvg } from '@/services/developerApi/widget';
 
@@ -85,6 +88,7 @@ function logView(l: RequestLog) {
     latency_ms: l.latencyMs,
     status: l.status,
     error: l.error,
+    kind: l.kind ?? 'chat',
     stream: l.stream,
     source: l.via === 'session' ? 'widget' : 'api',
     input: l.input,
@@ -224,6 +228,60 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
     release();
   }
 });
+
+// ── Notes, questions, attempts, evidence ───────────────────────────────────
+// Files are read in memory and only their text is kept. No size limit is set
+// here on purpose; the request has already been authenticated by this point.
+const upload = multer({ storage: multer.memoryStorage() });
+const userField = z.union([endUserSchema, z.string().transform((id) => ({ id }))]).pipe(endUserSchema);
+const documentBody = z.object({
+  user: userField,
+  num_questions: z.coerce.number().int().min(1).max(MAX_QUESTIONS).default(10),
+  difficulty: z.enum(['easy', 'medium', 'hard', 'mixed']).default('mixed'),
+  level: z.string().trim().min(1).max(40).optional(),
+  topic: z.string().trim().min(1).max(120).optional(),
+  text: z.string().max(400_000).optional(),
+  filename: z.string().trim().max(200).optional(),
+});
+const attemptBody = z.object({
+  user: userField,
+  answers: z.array(z.object({ question_id: z.string().min(1).max(80), answer: z.union([z.string().max(400), z.number()]) })).min(1).max(100),
+});
+const evidenceBody = z.object({
+  user: userField,
+  results: z
+    .array(
+      z
+        .object({
+          concept: z.string().trim().min(1).max(120),
+          subject: z.string().trim().max(80).optional(),
+          correct: z.boolean().optional(),
+          score: z.number().min(0).max(1).optional(),
+          difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
+          // Options on a multiple-choice question, so lucky guesses are discounted.
+          choices: z.number().int().min(2).max(10).optional(),
+          at: z.string().datetime().optional(),
+        })
+        .refine((r) => r.correct !== undefined || r.score !== undefined, 'Each result needs "correct" or "score".'),
+    )
+    .min(1)
+    .max(200),
+});
+/** `user_id` is accepted wherever `user` is. */
+function withUser(raw: unknown): Record<string, unknown> {
+  const body = { ...((raw ?? {}) as Record<string, unknown>) };
+  if (typeof body.user_id === 'string' && body.user === undefined) body.user = body.user_id;
+  delete body.user_id;
+  return body;
+}
+function documentView(d: LearnDocument) {
+  return { document_id: d._id, user_id: d.endUserId, filename: d.filename, topic: d.topic, level: d.level, text_length: d.textLength, truncated: d.truncated, created_at: iso(d.createdAt) };
+}
+async function documentFor(partner: Partner, id: string): Promise<LearnDocument> {
+  const doc = (await devStore().colls.documents.findOne({ _id: id })) as LearnDocument | null;
+  if (!doc || doc.partnerId !== partner._id) throw new DevApiError(404, 'document_not_found', 'No such document.');
+  return doc;
+}
 
 const sessionBody = z.object({ user: z.union([endUserSchema, z.string().transform((id) => ({ id }))]).pipe(endUserSchema) });
 
@@ -377,6 +435,8 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
   dash.get('/usage', asyncWrapper(async (req, res) => void res.json(await usageFor(dashOf(res).partner, req))));
   dash.get('/logs', asyncWrapper(async (req, res) => void res.json(await logsFor(dashOf(res).partner, req))));
   dash.get('/users', asyncWrapper(async (req, res) => void res.json(await usersFor(dashOf(res).partner, req))));
+  dash.get('/insights', asyncWrapper(async (_req, res) => void res.json(await partnerInsights(dashOf(res).partner._id))));
+  dash.get('/users/:userId/mastery', asyncWrapper(async (req, res) => void res.json(await studentMastery(dashOf(res).partner._id, String(req.params.userId)))));
   dash.get('/balance', asyncWrapper(async (_req, res) => void res.json(await balanceFor(dashOf(res).partner))));
   dash.post(
     '/billing/checkout',
@@ -508,6 +568,92 @@ export function createDeveloperRouter(): Router {
       res.json({ token: session.token, expires_at: iso(session.expiresAt), expires_in: DEV_LIMITS.sessionTtlSec, partner_id: partner._id });
     }),
   );
+  // Notes in, questions out. Multipart with a `file`, or JSON with `text`.
+  v1.post(
+    ['/documents', '/upload'],
+    secret,
+    (req, res, next) => (req.is('multipart/form-data') ? upload.single('file')(req, res, next) : json(req, res, next)),
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner, keyId, via } = auth(req);
+      const body = documentBody.parse(withUser(req.body));
+      const file = (req as Request & { file?: Express.Multer.File }).file;
+      const source = await readDocument({ file, text: body.text, filename: body.filename });
+      requireFunds(partner);
+      const release = takeSlot(partner._id);
+      try {
+        await reserveMessage(partner, body.user.id);
+        const out = await generateQuestions({ partner, keyId, via, endUserId: body.user.id }, { ...source, count: body.num_questions, difficulty: body.difficulty, level: body.level, topic: body.topic });
+        res.status(201).json({
+          ...documentView(out.doc),
+          extracted_text_preview: out.doc.text.slice(0, 400),
+          // True when the notes were longer than one question set can draw on; the first part was used.
+          partial: out.partial,
+          questions: out.questions.map(questionView),
+          usage: out.billed.usage,
+          cost_usd: out.billed.cost_usd,
+        });
+      } finally {
+        release();
+      }
+    }),
+  );
+  v1.get(
+    '/documents/:documentId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const doc = await documentFor(auth(req).partner, String(req.params.documentId));
+      res.json({ ...documentView(doc), text: doc.text });
+    }),
+  );
+  v1.delete(
+    '/documents/:documentId',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const doc = await documentFor(auth(req).partner, String(req.params.documentId));
+      await devStore().colls.questions.deleteMany({ documentId: doc._id });
+      await devStore().colls.documents.deleteMany({ _id: doc._id });
+      res.json({ deleted: true });
+    }),
+  );
+  v1.get(
+    '/questions',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const doc = await documentFor(auth(req).partner, String(req.query.document_id ?? ''));
+      const questions = (await devStore().colls.questions.find({ documentId: doc._id }, { sort: { order: 1 }, limit: 100 })) as LearnQuestion[];
+      res.json({ document_id: doc._id, questions: questions.map(questionView) });
+    }),
+  );
+  // Score answers to Kito's questions; every answer feeds the student's mastery.
+  v1.post(
+    ['/attempts', '/attempt'],
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const body = attemptBody.parse(withUser(req.body));
+      res.json(await gradeAttempt(auth(req).partner._id, body.user.id, body.answers));
+    }),
+  );
+  // Results from the partner's OWN tests, so mastery covers everything the student does.
+  v1.post(
+    '/evidence',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const body = evidenceBody.parse(withUser(req.body));
+      const snapshots = await recordEvidence(
+        partner._id,
+        body.user.id,
+        body.results.map((r) => ({ ...r, at: r.at ? Date.parse(r.at) : undefined, source: 'partner' as const })),
+      );
+      await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
+      res.json({ recorded: body.results.length, concepts: snapshots.map((s) => ({ concept: s.concept, mastery: s.mastery, learned: s.learned, confidence: s.confidence, attempts: s.attempts, trend: s.trend, next_review_at: iso(s.nextReviewAt) })) });
+    }),
+  );
+  v1.get('/users/:userId/mastery', secret, asyncWrapper(async (req, res) => void res.json(await studentMastery(auth(req).partner._id, String(req.params.userId)))));
+  v1.get('/insights', secret, asyncWrapper(async (req, res) => void res.json(await partnerInsights(auth(req).partner._id))));
+
   // Saved conversations (chat with `session_id`).
   const sessionParam = z.string().regex(/^[\w.:-]{1,100}$/);
   v1.get(
@@ -648,6 +794,10 @@ export function createDeveloperRouter(): Router {
     if (err instanceof ZodError) {
       const first = err.issues[0];
       res.status(400).json({ error: { code: 'invalid_request', message: `${first.path.join('.') || 'body'}: ${first.message}` } });
+      return;
+    }
+    if (err instanceof multer.MulterError) {
+      res.status(400).json({ error: { code: 'invalid_file', message: err.code === 'LIMIT_UNEXPECTED_FILE' ? 'Send the file in a form field named "file".' : 'The upload could not be read.' } });
       return;
     }
     const status = (err as { status?: number; type?: string })?.status;

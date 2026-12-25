@@ -61,6 +61,8 @@ export interface RequestLog {
   error: string | null;
   stream: boolean;
   via: 'key' | 'session';
+  /** What was done. Older rows have none and are chats. */
+  kind?: 'chat' | 'questions' | 'course';
   input: string | null;
   output: string | null;
 }
@@ -83,7 +85,7 @@ export interface EndUser {
 
 export interface WeakTopic {
   topic: string;
-  source: 'partner' | 'chat';
+  source: 'partner' | 'chat' | 'quiz';
   at: number;
 }
 
@@ -150,6 +152,90 @@ export interface DashSession {
   expiresAt: number;
 }
 
+/** Notes a partner sent for a student: the extracted text only, never the file. */
+export interface LearnDocument {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  filename: string;
+  topic: string;
+  level: string | null;
+  text: string;
+  textLength: number;
+  truncated: boolean;
+  createdAt: number;
+}
+
+export interface LearnQuestion {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  documentId: string;
+  order: number;
+  question: string;
+  options: string[];
+  answerIndex: number;
+  explanation: string;
+  difficulty: 'easy' | 'medium' | 'hard';
+  /** The single idea this question tests; mastery is tracked per concept. */
+  concept: string;
+  createdAt: number;
+}
+
+/** One observation of a student on a concept: the raw material of mastery. */
+export interface Evidence {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  conceptKey: string;
+  concept: string;
+  subject: string | null;
+  correct: boolean | null;
+  score: number | null;
+  difficulty: string | null;
+  /** Options on a multiple-choice question (null when open or unknown). */
+  choices?: number | null;
+  weight: number;
+  source: 'quiz' | 'partner';
+  sourceId: string | null;
+  at: number;
+}
+
+/** Latest mastery of one student on one concept (rebuilt from evidence on every write). */
+export interface MasterySnapshot {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  conceptKey: string;
+  concept: string;
+  subject: string | null;
+  mastery: number;
+  confidence: number;
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  /** Probability the concept is learned, and probability it is still remembered. */
+  learned: number;
+  retention: number;
+  stabilityDays: number;
+  spacedDays: number;
+  nextReviewAt: number;
+  trend: 'improving' | 'stable' | 'declining';
+  lastPracticed: number | null;
+  updatedAt: number;
+}
+
+export interface Attempt {
+  _id: string;
+  partnerId: string;
+  endUserId: string;
+  documentId: string | null;
+  score: number;
+  total: number;
+  results: Array<{ questionId: string; concept: string; correct: boolean; answerIndex: number | null }>;
+  at: number;
+}
+
 export const LOG_RETENTION_MS = 30 * 24 * 3_600_000;
 const PRUNE_EVERY_MS = 3_600_000;
 
@@ -161,7 +247,7 @@ export function dayOf(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
 }
 
-interface Colls {
+export interface Colls {
   partners: Coll;
   keys: Coll;
   daily: Coll;
@@ -173,12 +259,22 @@ interface Colls {
   accounts: Coll;
   sessions: Coll;
   chatSessions: Coll;
+  documents: Coll;
+  questions: Coll;
+  evidence: Coll;
+  mastery: Coll;
+  attempts: Coll;
 }
 
 export class DevStore {
   private lastPrune = 0;
   private lastSessionPrune = 0;
   constructor(private readonly c: Colls) {}
+
+  /** Direct collection access for the learning module (documents, questions, evidence, mastery, attempts). */
+  get colls(): Colls {
+    return this.c;
+  }
 
   // ── Partners ──────────────────────────────────────────────────────────────
   async createPartner(input: Partial<Partner> & { name: string }, now = Date.now()): Promise<Partner> {
@@ -402,6 +498,11 @@ const NAMES: Record<keyof Colls, string> = {
   accounts: 'devapi_accounts',
   sessions: 'devapi_dash_sessions',
   chatSessions: 'devapi_chat_sessions',
+  documents: 'devapi_documents',
+  questions: 'devapi_questions',
+  evidence: 'devapi_evidence',
+  mastery: 'devapi_mastery',
+  attempts: 'devapi_attempts',
 };
 
 function build(make: (name: string) => Coll): DevStore {
