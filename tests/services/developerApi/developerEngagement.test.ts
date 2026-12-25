@@ -69,6 +69,15 @@ describe('streaks', () => {
     expect((await touchStreak(partnerId, 's1', { now: t0 + 5 * DAY }))).toMatchObject({ current: 1, longest: 3, activeDays: 4 });
   });
 
+  it('does not count one evening twice when the time zone becomes known after the first activity', async () => {
+    // 23:30 UTC on the 25th is already 00:30 on the 26th in Lagos.
+    const late = Date.parse('2026-12-25T23:30:00Z');
+    expect(await touchStreak(partnerId, 's9', { now: late })).toMatchObject({ current: 1, lastDay: '2026-12-25', timezone: 'UTC' });
+    expect(await touchStreak(partnerId, 's9', { now: late + 60_000, timezone: 'Africa/Lagos' })).toMatchObject({ current: 1, activeDays: 1, lastDay: '2026-12-26', timezone: 'Africa/Lagos' });
+    // The next Lagos day still counts as the next day.
+    expect(await touchStreak(partnerId, 's9', { now: late + DAY })).toMatchObject({ current: 2, activeDays: 2, lastDay: '2026-12-27' });
+  });
+
   it('uses the student time zone to decide which day it is', async () => {
     // 23:30 UTC on 2 March is already 3 March in Lagos (UTC+1).
     const late = Date.parse('2026-03-02T23:30:00Z');

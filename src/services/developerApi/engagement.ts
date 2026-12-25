@@ -53,11 +53,14 @@ export async function touchStreak(partnerId: string, endUserId: string, opts: { 
     const existing = (await streaks.findOne({ _id: id })) as Streak | null;
     const zone = opts.timezone && validTimeZone(opts.timezone) ? opts.timezone : (existing?.timezone ?? 'UTC');
     const today = localDay(now, zone);
-    if (existing && existing.lastDay === today && existing.timezone === zone) return existing;
+    // The time zone became known (or changed) since the last counted day: read that day again in the new zone,
+    // or the same evening counts twice (UTC says the 25th, Lagos already says the 26th).
+    const lastDay = existing ? (existing.timezone === zone ? existing.lastDay : localDay(existing.updatedAt, zone)) : null;
+    if (existing && lastDay === today && existing.timezone === zone) return existing;
     // Activity dated before the last counted day (results being imported) never moves a streak backwards.
-    if (existing && today < existing.lastDay) return existing;
-    const continued = existing && existing.lastDay === dayBefore(today);
-    const current = existing?.lastDay === today ? existing.current : continued ? existing.current + 1 : 1;
+    if (existing && lastDay && today < lastDay) return existing;
+    const continued = existing && lastDay === dayBefore(today);
+    const current = existing && lastDay === today ? existing.current : continued ? existing.current + 1 : 1;
     const next: Streak = {
       _id: id,
       partnerId,
@@ -66,12 +69,12 @@ export async function touchStreak(partnerId: string, endUserId: string, opts: { 
       current,
       longest: Math.max(existing?.longest ?? 0, current),
       lastDay: today,
-      activeDays: (existing?.activeDays ?? 0) + (existing?.lastDay === today ? 0 : 1),
+      activeDays: (existing?.activeDays ?? 0) + (lastDay === today ? 0 : 1),
       updatedAt: now,
     };
     const { _id, ...fields } = next;
     await streaks.findAndModify({ _id }, { $set: fields }, true);
-    if (existing?.lastDay !== today && MILESTONES.has(current)) emitWebhook(partnerId, 'streak.milestone', { user_id: endUserId, days: current });
+    if (lastDay !== today && MILESTONES.has(current)) emitWebhook(partnerId, 'streak.milestone', { user_id: endUserId, days: current });
     return next;
   } catch {
     return null;

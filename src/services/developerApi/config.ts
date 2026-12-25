@@ -1,4 +1,5 @@
 /** Developer API limits and prices. Env values are read at call time so tests and ops can change them. */
+import { liveNgnPerUsd } from './fxRate';
 function num(name: string, fallback: number): number {
   const v = Number(process.env[name]);
   return Number.isFinite(v) && v >= 0 && process.env[name] !== undefined && process.env[name] !== '' ? v : fallback;
@@ -49,9 +50,21 @@ export function priceInputPerM(): number {
 export function priceOutputPerM(): number {
   return num('DEVELOPER_API_PRICE_OUTPUT_PER_M', 1.5);
 }
-/** Naira charged per 1 USD of credit on Paystack (0 = Paystack funding off). */
+/**
+ * Naira charged per 1 USD of credit on Paystack (0 = Paystack funding off).
+ * DEVELOPER_CREDITS_NGN_PER_USD fixes it by hand. Otherwise it is the live market rate (fxRate.ts) plus a small
+ * margin (DEVELOPER_CREDITS_FX_SPREAD_PCT, 2% unless set) that covers Paystack's fee and the gap between the
+ * published rate and what naira actually buys, rounded up to a whole naira.
+ * DEVELOPER_CREDITS_LIVE_RATE=false turns the live rate off.
+ */
 export function ngnPerUsd(): number {
-  return num('DEVELOPER_CREDITS_NGN_PER_USD', 0);
+  const fixed = num('DEVELOPER_CREDITS_NGN_PER_USD', 0);
+  if (fixed > 0) return fixed;
+  if (process.env.DEVELOPER_CREDITS_LIVE_RATE === 'false') return 0;
+  const live = liveNgnPerUsd();
+  if (!live) return 0;
+  const spread = Math.min(Math.max(num('DEVELOPER_CREDITS_FX_SPREAD_PCT', 2), 0), 20);
+  return Math.ceil(live * (1 + spread / 100));
 }
 /** Polar product used for credit top-ups (price is set per checkout). */
 export function polarCreditsProductId(): string | null {

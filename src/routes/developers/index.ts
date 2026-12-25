@@ -29,7 +29,8 @@ import { DASH_PREFIX, changePassword, isEmailVerified, login, logout, requestPas
 import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, setWebhook, webhookView } from '@/services/developerApi/webhooks';
 import { applyConfiguredGrants, createCheckout, reconcilePendingTopups, settlePaystackTopup, thankForCredits } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
-import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd, minTopupUsdFor } from '@/services/developerApi/config';
+import { startRateRefresh } from '@/services/developerApi/fxRate';
+import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd, minTopupUsdFor, ngnPerUsd } from '@/services/developerApi/config';
 import { DevApiError, HOLD, holdFunds, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
 import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
@@ -179,6 +180,8 @@ async function balanceFor(partner: Partner) {
     funding_provider: fundingProviderFor(fresh.country),
     min_topup_usd: minTopupUsdFor(fundingProviderFor(fresh.country)),
     max_topup_usd: DEV_LIMITS.maxTopupUsd,
+    // What a dollar of credit costs in naira today, when this account pays with Paystack.
+    ngn_per_usd: fundingProviderFor(fresh.country) === 'paystack' ? ngnPerUsd() : null,
     transactions: ledger.map((e) => ({ id: e._id, type: e.type, amount_usd: microsToUsd(e.amountMicros), provider: e.provider, note: e.note, at: iso(e.at) })),
   };
 }
@@ -660,6 +663,8 @@ const page = (title: string, body: string) =>
 
 export function createDeveloperRouter(): Router {
   const router = Router();
+  // The naira rate for Paystack top-ups is read in the background and kept fresh (not under test: no network there).
+  if (!process.env.VITEST && process.env.DEVELOPER_CREDITS_LIVE_RATE !== 'false') startRateRefresh();
   // Credits listed in the configuration are applied shortly after start, once the database is reachable.
   if (process.env.DEVELOPER_CREDIT_GRANTS) {
     const attempt = (triesLeft: number) =>

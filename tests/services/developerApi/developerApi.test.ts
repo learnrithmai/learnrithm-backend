@@ -19,6 +19,8 @@ vi.mock('@/config/db/prisma', () => ({ default: {}, prisma: {} }));
 
 import { createDeveloperRouter } from '@/routes/developers';
 import { handlePaystackCreditCharge, handlePolarCreditOrder } from '@/services/developerApi/billing';
+import { ngnPerUsd } from '@/services/developerApi/config';
+import { liveNgnPerUsd, refreshNgnRate, resetRate, setRateFetcher } from '@/services/developerApi/fxRate';
 import { resetGuards } from '@/services/developerApi/guard';
 import { generateKey, looksLikeKey, mintSession, verifySession } from '@/services/developerApi/keys';
 import { createMemoryStore, dayOf, setDevStore, type DevStore } from '@/services/developerApi/store';
@@ -55,6 +57,10 @@ beforeEach(() => {
   delete process.env.DEVELOPER_API_ENABLED;
   delete process.env.DEVELOPER_API_GLOBAL_DAILY_MESSAGES;
   delete process.env.DEVELOPER_CREDITS_NGN_PER_USD;
+  resetRate();
+  setRateFetcher(async () => {
+    throw new Error('no network in tests');
+  });
   ai.chatCompletion.mockResolvedValue({ content: 'A noun names a thing.', model: 'x', usage: { prompt_tokens: 1000, completion_tokens: 2000, total_tokens: 3000 } });
   app = build();
   ipCounter += 1;
@@ -426,5 +432,76 @@ describe('widget', () => {
     expect(loader.text).not.toContain('innerHTML');
     expect((await request(app).get('/developers/widget/frame.js')).text).not.toContain('innerHTML');
     expect((await request(app).get('/developers/llms.txt')).text).toContain('npm i learnrithm');
+  });
+});
+
+describe('the naira rate for Paystack', () => {
+  const feed = (rate: unknown) => async (url: string) => (url.includes('er-api') ? { result: 'success', rates: { NGN: rate } } : { usd: { ngn: rate } });
+  beforeEach(() => {
+    resetRate();
+    delete process.env.DEVELOPER_CREDITS_FX_SPREAD_PCT;
+    delete process.env.DEVELOPER_CREDITS_LIVE_RATE;
+  });
+
+  it('uses the live rate plus a 2% margin, rounded up, and a fixed rate when one is set', async () => {
+    expect(ngnPerUsd()).toBe(0);
+    setRateFetcher(feed(1395.7));
+    expect(await refreshNgnRate()).toBe(1395.7);
+    expect(ngnPerUsd()).toBe(1424); // 1395.7 × 1.02 = 1423.6
+    process.env.DEVELOPER_CREDITS_FX_SPREAD_PCT = '0';
+    expect(ngnPerUsd()).toBe(1396);
+    process.env.DEVELOPER_CREDITS_FX_SPREAD_PCT = '500';
+    expect(ngnPerUsd()).toBe(1675); // margin is capped at 20%
+    process.env.DEVELOPER_CREDITS_NGN_PER_USD = '1600';
+    expect(ngnPerUsd()).toBe(1600);
+    delete process.env.DEVELOPER_CREDITS_NGN_PER_USD;
+    process.env.DEVELOPER_CREDITS_LIVE_RATE = 'false';
+    expect(ngnPerUsd()).toBe(0);
+  });
+
+  it('falls back to the second feed, and refuses figures that cannot be a real rate', async () => {
+    setRateFetcher(async (url) => {
+      if (url.includes('er-api')) throw new Error('down');
+      return { usd: { ngn: 1400 } };
+    });
+    expect(await refreshNgnRate()).toBe(1400);
+    resetRate();
+    for (const bad of [0, -5, 1.4, 14, 5_000_000, '1400', null, Number.NaN]) {
+      setRateFetcher(feed(bad));
+      expect(await refreshNgnRate(), String(bad)).toBeNull();
+      expect(ngnPerUsd()).toBe(0);
+    }
+  });
+
+  it('keeps the last good rate through an outage, but not for more than three days', async () => {
+    const start = 1_800_000_000_000;
+    setRateFetcher(feed(1400));
+    await refreshNgnRate(start);
+    setRateFetcher(async () => {
+      throw new Error('down');
+    });
+    expect(await refreshNgnRate(start + 3_600_000)).toBeNull();
+    expect(liveNgnPerUsd(start + 71 * 3_600_000)).toBe(1400);
+    expect(liveNgnPerUsd(start + 73 * 3_600_000)).toBe(0);
+  });
+
+  it('charges an African partner in naira at the live rate, and by card when there is no rate', async () => {
+    const { id, key } = await newPartner({ billingMode: 'credits', country: 'NG' });
+    expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body).toMatchObject({ funding_provider: 'polar', ngn_per_usd: null });
+    setRateFetcher(feed(1395.7));
+    await refreshNgnRate();
+    paystack.initializeTransaction.mockImplementation(async (p: any) => ({ status: true, data: { authorization_url: 'https://paystack.test/pay', reference: p.reference } }));
+    expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body).toMatchObject({ funding_provider: 'paystack', ngn_per_usd: 1424, min_topup_usd: 0.08 });
+    const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 10 });
+    expect(checkout.body.provider).toBe('paystack');
+    const init = paystack.initializeTransaction.mock.calls.at(-1)![0];
+    expect(init.amount).toBe(1_424_000); // ₦14,240 in kobo
+
+    // The rate moves before they pay: the payment is still worth what the checkout said.
+    setRateFetcher(feed(1500));
+    await refreshNgnRate();
+    paystack.verifyTransaction.mockResolvedValue({ status: true, data: { status: 'success', amount: 1_424_000, metadata: init.metadata } });
+    expect(await handlePaystackCreditCharge({ reference: checkout.body.reference, metadata: init.metadata })).toBe(true);
+    expect((await store.getPartner(id))!.balanceMicros).toBe(10_000_000);
   });
 });
