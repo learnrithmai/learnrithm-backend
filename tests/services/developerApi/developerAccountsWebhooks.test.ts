@@ -166,6 +166,23 @@ describe('password reset', () => {
   });
 });
 
+describe('credits given by configuration', () => {
+  it('credits each entry once, however often it is applied, and ignores bad entries', async () => {
+    const a = await verified();
+    const accountId = (await store.colls.accounts.find({}))[0]._id;
+    const { applyConfiguredGrants } = await import('@/services/developerApi/billing');
+    const config = `${accountId}=10=launch-check; acct_${'0'.repeat(32)}=5=ghost; ${accountId}=5000=too-much; not-an-entry; ${accountId}=-3=negative; ${accountId}=2=bad label!`;
+    expect(await applyConfiguredGrants(config)).toBe(1);
+    expect(await applyConfiguredGrants(config)).toBe(0);
+    expect((await store.getPartner(a.partnerId))!.balanceMicros).toBe(10_000_000);
+    expect((await get('/balance', a.token)).body.transactions[0]).toMatchObject({ type: 'grant', amount_usd: 10, note: 'Credit: launch-check' });
+    // A new label is a new grant.
+    expect(await applyConfiguredGrants(`${accountId}=1.5=second`)).toBe(1);
+    expect((await store.getPartner(a.partnerId))!.balanceMicros).toBe(11_500_000);
+    expect(await applyConfiguredGrants('')).toBe(0);
+  });
+});
+
 describe('credit holds', () => {
   it('never lets parallel requests take the balance below zero', async () => {
     const made = (await request(app).post('/developers/admin/partners').set(ADMIN).send({ name: 'Tight', billingMode: 'credits' })).body;

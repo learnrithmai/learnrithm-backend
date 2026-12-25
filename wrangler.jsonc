@@ -25,6 +25,8 @@
     // key = credits, value = Polar product id (not secrets; dashboard-visible)
     "POLAR_CREDIT_PACK_PRODUCTS": "{\"10\":\"968bcd2b-825f-4f05-adb1-61e763c61cec\",\"30\":\"a6a79827-af58-4ffb-96fc-4b6a9e8d825d\",\"60\":\"b7cf3525-3370-492f-ac0e-ff2df0ab2cf2\"}",
     // Sites allowed to call the developer dashboard API (/developers/dashboard)
+    // One-time developer API credits given by configuration: "account id=dollars=label;…" (see billing.ts)
+    "DEVELOPER_CREDIT_GRANTS": "acct_fd2929872e645587d1a3ec89d61b9549=10=launch-check",
     "DEVELOPER_DASHBOARD_ORIGINS": "https://developers.learnrithm.com,https://learnrithm-developers.peter-b50.workers.dev",
     "CLIENT_URL": "https://app.learnrithm.com",
     "SERVER_URL": "https://backend.learnrithm.com",

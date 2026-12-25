@@ -27,7 +27,7 @@ import { developerApiAuth } from '@/middleware/auth/developerApiAuth';
 import { getClientIp } from '@/utils/clientIp';
 import { DASH_PREFIX, changePassword, isEmailVerified, login, logout, requestPasswordReset, requireVerifiedEmail, resendVerification, resetPassword, resolveSession, signup, verifyEmail } from '@/services/developerApi/accounts';
 import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, setWebhook, webhookView } from '@/services/developerApi/webhooks';
-import { createCheckout, reconcilePendingTopups, settlePaystackTopup } from '@/services/developerApi/billing';
+import { applyConfiguredGrants, createCheckout, reconcilePendingTopups, settlePaystackTopup } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
 import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd } from '@/services/developerApi/config';
 import { DevApiError, HOLD, holdFunds, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
@@ -658,6 +658,15 @@ const page = (title: string, body: string) =>
 
 export function createDeveloperRouter(): Router {
   const router = Router();
+  // Credits listed in the configuration are applied shortly after start, once the database is reachable.
+  if (process.env.DEVELOPER_CREDIT_GRANTS) {
+    const attempt = (triesLeft: number) =>
+      setTimeout(() => {
+        // A grant is recorded once, so trying again after a failure cannot credit twice.
+        applyConfiguredGrants().catch(() => (triesLeft > 0 ? attempt(triesLeft - 1) : undefined));
+      }, 20_000).unref();
+    attempt(5);
+  }
   const json = express.json({ limit: '64kb' });
 
   // ── Widget + docs (public, static) ────────────────────────────────────────

@@ -24,6 +24,40 @@ function announce(partner: Partner, amountMicros: number, provider: string): voi
   sendAlert(`💳 <b>Developer API top-up</b>\n<b>${escapeHtml(partner.name)}</b> added $${microsToUsd(amountMicros).toFixed(2)} via ${provider}.`, 'recovery');
 }
 
+/**
+ * Credits given by configuration: `DEVELOPER_CREDIT_GRANTS` is a list of
+ * `account id = dollars = label` entries separated by semicolons, for example
+ * `acct_1f2e…=10=launch-check`. Each entry is applied once: its ledger id is
+ * built from the label and the account, so restarts and redeploys never credit
+ * twice. To give the same account more later, add an entry with a new label.
+ * Only someone who can change the server's configuration can use this, the
+ * same people who hold the admin key.
+ */
+export async function applyConfiguredGrants(raw = process.env.DEVELOPER_CREDIT_GRANTS ?? ''): Promise<number> {
+  let applied = 0;
+  for (const entry of raw.split(';').map((e) => e.trim()).filter(Boolean)) {
+    const [accountId, amount, label] = entry.split('=').map((part) => part.trim());
+    const usd = Number(amount);
+    if (!/^acct_[0-9a-f]{32}$/.test(accountId ?? '') || !(usd > 0 && usd <= 100) || !/^[\w-]{1,40}$/.test(label ?? '')) {
+      logger.error('DeveloperApi', `configured grant ignored (needs "acct_id=dollars=label", at most $100): ${entry.slice(0, 80)}`);
+      continue;
+    }
+    const store = devStore();
+    const account = await store.getAccount(accountId);
+    const partner = account ? await store.getPartner(account.partnerId) : null;
+    if (!partner) {
+      logger.error('DeveloperApi', `configured grant ${label}: no such account ${accountId}`);
+      continue;
+    }
+    const fresh = await store.credit({ _id: `grant:config:${label}:${partner._id}`, partnerId: partner._id, type: 'grant', amountMicros: Math.round(usd * 1_000_000), provider: 'admin', note: `Credit: ${label}`, at: Date.now() });
+    if (fresh) {
+      applied += 1;
+      sendAlert(`🎁 <b>Developer API</b>\n<b>${escapeHtml(partner.name)}</b> was given $${usd.toFixed(2)} in credits by configuration (${escapeHtml(label)}).`, 'recovery');
+    }
+  }
+  return applied;
+}
+
 export interface CheckoutResult {
   provider: 'paystack' | 'polar';
   checkout_url: string;
