@@ -59,7 +59,7 @@ GET /v1/weak-topics/USER_ID        topics this student finds hard: [{ "topic", "
 DELETE /v1/weak-topics/USER_ID     body { "topic": "..." } removes one; no body clears the list
 
 ## Notes to questions, scoring, mastery
-POST /v1/documents   multipart: file (PDF, DOCX, TXT, MD) + user_id + num_questions (1-30, default 10) + difficulty (easy|medium|hard|mixed) + level + topic
+POST /v1/documents   multipart: file (PDF, DOCX, TXT, MD, up to 50 MB) + user_id + num_questions (1-30, default 10) + difficulty (easy|medium|hard|mixed) + level + topic
                      or JSON: { "user": "...", "text": "the notes", "num_questions": 10 }
   -> { "document_id", "topic", "extracted_text_preview", "questions": [{ "id", "type": "mcq", "question", "options": [4], "answer", "answer_index", "explanation", "difficulty", "concept" }] }
   Only the extracted text is kept, never the file. POST /v1/upload is the same endpoint.

@@ -231,9 +231,32 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
 });
 
 // ── Notes, questions, attempts, evidence ───────────────────────────────────
-// Files are read in memory and only their text is kept. No size limit is set
-// here on purpose; the request has already been authenticated by this point.
-const upload = multer({ storage: multer.memoryStorage() });
+// Files are read in memory and only their text is kept, so one upload is held
+// in RAM on a server shared with the rest of the app. The cap is far above any
+// set of notes; without one, a single account could exhaust the server's memory.
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20, fieldSize: 500_000, parts: 25 } });
+/**
+ * Runs before an upload is read: the account must be able to pay and must have
+ * a free slot, so an empty or flooding account cannot make the server buffer
+ * files. The slot is held until the response ends.
+ */
+function uploadGate(req: Request, res: Response, next: NextFunction): void {
+  try {
+    const { partner } = auth(req);
+    requireFunds(partner);
+    if (Number(req.headers['content-length'] ?? 0) > MAX_UPLOAD_BYTES + 1_000_000) throw new DevApiError(413, 'file_too_large', 'This file is too large. The limit is 50 MB.');
+    const release = takeSlot(partner._id);
+    let released = false;
+    res.on('close', () => {
+      if (!released) release();
+      released = true;
+    });
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
 const userField = z.union([endUserSchema, z.string().transform((id) => ({ id }))]).pipe(endUserSchema);
 const documentBody = z.object({
   user: userField,
@@ -304,7 +327,23 @@ async function documentFor(partner: Partner, id: string): Promise<LearnDocument>
 const sessionBody = z.object({ user: z.union([endUserSchema, z.string().transform((id) => ({ id }))]).pipe(endUserSchema) });
 
 // ── Admin bodies ────────────────────────────────────────────────────────────
-const origin = z.string().trim().url().transform((u) => new URL(u).origin);
+// A site that may embed the widget: an exact https origin (http only for localhost).
+// No wildcards and nothing but scheme, host and port, because the value goes into a response header.
+const origin = z
+  .string()
+  .trim()
+  .max(200)
+  .url()
+  .refine((u) => {
+    try {
+      const url = new URL(u);
+      const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+      return (url.protocol === 'https:' || (url.protocol === 'http:' && local)) && !/[*\s'";,]/.test(u) && url.origin !== 'null';
+    } catch {
+      return false;
+    }
+  }, 'must be a site address like https://yourapp.com (no wildcards)')
+  .transform((u) => new URL(u).origin);
 const partnerPatch = z
   .object({
     name: z.string().trim().min(1).max(120),
@@ -590,15 +629,15 @@ export function createDeveloperRouter(): Router {
   v1.post(
     ['/documents', '/upload'],
     secret,
+    uploadGate,
     (req, res, next) => (req.is('multipart/form-data') ? upload.single('file')(req, res, next) : json(req, res, next)),
     asyncWrapper(async (req: Request, res: Response) => {
       const { partner, keyId, via } = auth(req);
       const body = documentBody.parse(withUser(req.body));
       const file = (req as Request & { file?: Express.Multer.File }).file;
       const source = await readDocument({ file, text: body.text, filename: body.filename });
-      requireFunds(partner);
-      const release = takeSlot(partner._id);
-      try {
+      // Funds and the slot were taken by uploadGate, before the file was read.
+      {
         await reserveMessage(partner, body.user.id);
         const out = await generateQuestions({ partner, keyId, via, endUserId: body.user.id }, { ...source, count: body.num_questions, difficulty: body.difficulty, level: body.level, topic: body.topic });
         res.status(201).json({
@@ -610,8 +649,6 @@ export function createDeveloperRouter(): Router {
           usage: out.billed.usage,
           cost_usd: out.billed.cost_usd,
         });
-      } finally {
-        release();
       }
     }),
   );
@@ -873,7 +910,7 @@ export function createDeveloperRouter(): Router {
       return;
     }
     if (err instanceof multer.MulterError) {
-      res.status(400).json({ error: { code: 'invalid_file', message: err.code === 'LIMIT_UNEXPECTED_FILE' ? 'Send the file in a form field named "file".' : 'The upload could not be read.' } });
+      res.status(400).json({ error: { code: 'invalid_file', message: err.code === 'LIMIT_UNEXPECTED_FILE' ? 'Send one file, in a form field named "file".' : err.code === 'LIMIT_FILE_SIZE' ? 'This file is too large. The limit is 50 MB.' : 'The upload could not be read.' } });
       return;
     }
     const status = (err as { status?: number; type?: string })?.status;
