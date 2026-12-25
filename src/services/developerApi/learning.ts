@@ -285,6 +285,14 @@ export async function partnerInsights(partnerId: string) {
     return { user_id: id, concepts: mine.length, average_mastery: round(mine.reduce((n, s) => n + s.mastery, 0) / mine.length), struggling: mine.filter((s) => s.learned < STRUGGLING && s.attempts >= WEAK_MIN_ATTEMPTS).length };
   });
   perStudent.sort((a, b) => a.average_mastery - b.average_mastery);
+  const needingHelp = perStudent.filter((s) => s.struggling > 0).slice(0, 10);
+  // Names make the list readable on a dashboard; ids stay the key.
+  const named = await Promise.all(
+    needingHelp.map(async (s) => {
+      const user = await devStore().getEndUser(partnerId, s.user_id);
+      return { ...s, name: user?.name ?? null };
+    }),
+  );
   const now = Date.now();
   return {
     students_tracked: students.size,
@@ -293,7 +301,7 @@ export async function partnerInsights(partnerId: string) {
     hardest_concepts: concepts.slice(0, 10),
     strongest_concepts: [...concepts].reverse().filter((c) => c.average_mastery >= 0.5).slice(0, 5),
     reviews_due: snaps.filter((s) => s.learned >= STRUGGLING && s.nextReviewAt <= now).length,
-    students_needing_help: perStudent.filter((s) => s.struggling > 0).slice(0, 10),
+    students_needing_help: named,
     // Snapshots are as of each student's last answer; a student's own page shows live values.
     based_on: { snapshots: snaps.length, capped: snaps.length === 500 },
   };
