@@ -26,6 +26,9 @@ export const FORWARD_ENV: readonly string[] = [
   // missing from this allowlist, so buildContainerEnv dropped them and every
   // session mint 503'd with "ANAM_API_KEY is not configured" (live 2026-11-04).
   "ANAM_API_KEY", "ANAM_TUTOR_NAME", "ANAM_TUTOR_PERSONA_ID",
+  // AI Teacher: Cartesia voice (secret) + optional model/limit overrides
+  "CARTESIA_API_KEY", "CARTESIA_TTS_MODEL", "CARTESIA_STT_MODEL",
+  "TEACHER_FREE_MINUTES", "TEACHER_PRO_MONTHLY_MINUTES", "TEACHER_MINUTES_PER_CREDIT", "TEACHER_MAX_SESSION_MINUTES",
   // Email (ZeptoMail + legacy Zoho)
   "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT", "EMAIL_SMTP_USERNAME", "EMAIL_SMTP_PASSWORD",
   "EMAIL_FROM", "EMAIL_FROM_NAME", "EMAIL_WEBHOOK_KEY",

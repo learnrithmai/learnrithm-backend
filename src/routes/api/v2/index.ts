@@ -27,6 +27,7 @@ import emailUnsubscribeRouter from "./emailUnsubscribe";
 import aiRouter from "./ai";
 import chatRouter from "./chat";
 import avatarRouter from "./avatar";
+import teacherRouter from "./teacher";
 import uploadRouter from "./upload";
 import quizRouter from "./quiz";
 import examsRouter from "./exams";
@@ -99,6 +100,7 @@ router.use("/ads", adsIntentRateLimiter, adsRouter);
 // PUBLIC on purpose: onboarding runs before sign-up. Own per-IP bucket.
 router.use("/onboarding-chat", kitoReplyRateLimiter, onboardingChatRouter);
 router.use("/avatar", frontendSessionAuth, avatarRouter);
+router.use("/teacher", frontendSessionAuth, teacherRouter); // AI Teacher: voice + checked teaching board
 router.use("/agent-path", frontendSessionAuth, agentPathDebugRouter); // Jerry's Path admin/debug driver
 router.use("/onboarding-context", frontendSessionAuth, onboardingContextRouter); // Jerry's Path cold-start input (declared onboarding context)
 router.use("/upload", frontendSessionAuth, uploadRouter);

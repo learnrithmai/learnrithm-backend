@@ -38,6 +38,7 @@ const HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)revenuecat\.com$/, 'RevenueCat'],
   [/(^|\.)polar\.sh$/, 'Polar'],
   [/(^|\.)paystack\.co$/, 'Paystack'],
+  [/(^|\.)cartesia\.ai$/, 'Cartesia'],
 ];
 
 export function dependencyForHost(host: string): string | undefined {
