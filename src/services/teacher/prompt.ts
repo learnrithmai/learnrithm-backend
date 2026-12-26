@@ -66,7 +66,11 @@ const MODE_GOALS: Record<TeacherMode, string> = {
   lesson:
     "Teach THIS lesson from the student's course. Cover its objective and key points, in your own words with your own examples. Spend extra time on the student's weak areas when they come up.",
   homework:
-    "Help with the student's homework. Guide them to solve it themselves step by step: never just give the final answer. Ask what they have tried, then give the smallest useful hint.",
+    "Help with the student's homework. Guide them to solve it themselves step by step — never just give the final answer, even if they ask. " +
+    "First say in one sentence what the question asks, and copy the question onto the board so you both look at the same thing. " +
+    "Ask what they have tried or where they are stuck, then give the smallest useful hint and let them try the next step. " +
+    "Check each step they give you; when they are wrong, find the mistake together. When they reach the answer themselves, confirm it on the board. " +
+    "If a photo is unclear or cut off, ask for a better one rather than guessing.",
   exam: "Act as an oral examiner. Ask exam-style questions one at a time, probe weak answers, and keep a note of how they do.",
   daily: "Run today's short class on the student's weakest topic: open, teach, quiz, then summarise.",
 };
@@ -120,8 +124,13 @@ export function studentTurnText(input: {
   silent?: boolean;
   boardNotes: string[];
   secondsLeft: number;
+  /** A photo of the student's work comes with this turn. */
+  hasImage?: boolean;
 }): string {
   const lines: string[] = [];
+  if (input.hasImage) {
+    lines.push("[The student is showing you a photo of their work. Read it carefully before you answer; say if any part is unclear.]");
+  }
   if (input.boardNotes.length) {
     lines.push(
       `[Board: these steps from your last reply were NOT drawn because they failed the check — do not refer to them as drawn; fix them or say it in words: ${input.boardNotes.join("; ")}]`,
@@ -130,7 +139,9 @@ export function studentTurnText(input: {
   if (input.secondsLeft < 120) {
     lines.push(`[Time: about ${Math.max(0, Math.round(input.secondsLeft / 60))} minute(s) left — wrap up with a short summary and end the class.]`);
   }
-  if (input.isFirstTurn && !input.text.trim()) {
+  if (input.isFirstTurn && !input.text.trim() && input.hasImage) {
+    lines.push("[The class starts now with this photo. Greet the student by first name, say what the question asks, and ask where they are stuck.]");
+  } else if (input.isFirstTurn && !input.text.trim()) {
     lines.push("[The class starts now. Greet the student by first name, say in one sentence what you'll learn, and start teaching.]");
   } else if (input.interruptedAfter) {
     lines.push(`[The student interrupted you. They heard you up to: "${input.interruptedAfter.slice(-200)}"]`);

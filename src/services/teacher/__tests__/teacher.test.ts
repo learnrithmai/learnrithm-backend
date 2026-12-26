@@ -140,3 +140,35 @@ describe("prompt", () => {
     expect(t).toContain("Student: wait, why?");
   });
 });
+
+import { checkHomeworkImage } from "../image";
+
+describe("homework photos", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString("base64");
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]).toString("base64");
+
+  it("accepts real images and relabels them by their bytes", () => {
+    expect(checkHomeworkImage(`data:image/png;base64,${png}`)).toBe(`data:image/png;base64,${png}`);
+    expect(checkHomeworkImage(`data:image/webp;base64,${jpeg}`)).toBe(`data:image/jpeg;base64,${jpeg}`);
+  });
+
+  it("refuses non-images, other types and oversized files", () => {
+    expect(() => checkHomeworkImage(`data:image/png;base64,${Buffer.from("<svg/>").toString("base64")}`)).toThrow();
+    expect(() => checkHomeworkImage(`data:image/svg+xml;base64,${png}`)).toThrow();
+    expect(() => checkHomeworkImage("https://example.com/a.png")).toThrow();
+    const big = Buffer.alloc(4 * 1024 * 1024 + 10, 1);
+    big[0] = 0xff; big[1] = 0xd8; big[2] = 0xff;
+    expect(() => checkHomeworkImage(`data:image/jpeg;base64,${big.toString("base64")}`)).toThrow(/too large/);
+  });
+
+  it("sends the photo to the model with the turn", async () => {
+    fakeStream('{"say":"I can see the question."}\n{"next":"listen"}');
+    await runTeacherTurn({ system: "s", history: [], studentText: "here", imageDataUrl: `data:image/png;base64,${png}`, boardIds: [], onBeat: () => {} });
+    const messages = streamChatCompletion.mock.calls[0][0] as { content: unknown }[];
+    expect(JSON.stringify(messages[messages.length - 1].content)).toContain("image_url");
+  });
+
+  it("tells the model a photo came with the turn", () => {
+    expect(studentTurnText({ text: "", isFirstTurn: true, boardNotes: [], secondsLeft: 600, hasImage: true })).toContain("photo");
+  });
+});

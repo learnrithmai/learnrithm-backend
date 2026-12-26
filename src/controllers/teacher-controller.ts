@@ -34,15 +34,23 @@ import {
   type TeacherSessionDoc,
 } from "@/services/teacher/teacherStore";
 import { pickTeacherVoice } from "@/services/teacher/voices";
+import { checkHomeworkImage, ImageError } from "@/services/teacher/image";
 
 const SESSION_ID = z.string().regex(/^[a-zA-Z0-9-]{8,64}$/);
 
-const StartBody = z.object({
-  mode: z.literal("lesson"),
-  courseId: z.string().min(1).max(64),
-  lessonId: z.string().regex(/^lesson-\d{1,3}-\d{1,3}$/),
-  topicId: z.string().max(200).optional(),
-});
+const StartBody = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("lesson"),
+    courseId: z.string().min(1).max(64),
+    lessonId: z.string().regex(/^lesson-\d{1,3}-\d{1,3}$/),
+    topicId: z.string().max(200).optional(),
+  }),
+  z.object({
+    mode: z.literal("homework"),
+    /** Optional hint from the student ("maths", "chemistry"). */
+    subject: z.string().max(60).optional(),
+  }),
+]);
 
 const TurnBody = z.object({
   sessionId: SESSION_ID,
@@ -53,6 +61,8 @@ const TurnBody = z.object({
   continue: z.boolean().optional(),
   /** The student said nothing after the teacher's question. */
   silent: z.boolean().optional(),
+  /** A photo of the student's work (homework mode), as a data: URL. */
+  image: z.string().max(6_000_000).optional(),
 });
 
 const SessionOnly = z.object({ sessionId: SESSION_ID });
@@ -82,6 +92,54 @@ async function settle(user: SafeUser, s: TeacherSessionDoc, nowMs: number) {
   return billing;
 }
 
+/** A lesson from the student's own course, with what we know about their weak spots. */
+async function resolveLesson(user: { id: string; email: string }, courseId: string, lessonId: string, topicId?: string) {
+  const course = await prisma.course.findFirst({
+    where: {
+      OR: [...(isValidObjectId(courseId) ? [{ id: courseId }] : []), { publicId: courseId }],
+      userEmail: user.email,
+    },
+    select: { id: true, content: true, metadata: true, subtopic: true, mainTopic: true },
+  });
+  if (!course) return null;
+  let content: unknown = {};
+  try {
+    content = JSON.parse(course.content || "{}");
+  } catch {
+    /* malformed → not found */
+  }
+  const lesson = findLessonForAvatar(content, lessonId);
+  if (!lesson) return null;
+  const meta = (course.metadata ?? {}) as { educationLevel?: string | null; language?: string | null };
+
+  let learner: Pick<TeacherContext, "weaknesses" | "strengths" | "teachingHint"> = {};
+  try {
+    const lc = await buildLearnerContext({ userId: user.id, courseSubject: course.subtopic ?? "" });
+    learner = {
+      weaknesses: (lc?.weaknesses ?? []).slice(0, 6).map(label),
+      strengths: (lc?.strengths ?? []).slice(0, 4).map(label),
+      teachingHint: lc?.teachingHint ?? null,
+    };
+  } catch {
+    /* the class still starts without learner context */
+  }
+  return {
+    courseId: course.id,
+    lessonId,
+    topicId: topicId ?? null,
+    language: meta.language ?? null,
+    context: {
+      title: lesson.title,
+      material: trimTheory(lesson.content || "", 1800),
+      objective: lesson.objective ?? null,
+      keyPoints: lesson.keyTakeaways ?? lesson.concepts ?? [],
+      subject: course.subtopic ?? course.mainTopic ?? null,
+      educationLevel: meta.educationLevel ?? null,
+      ...learner,
+    } satisfies TeacherContext,
+  };
+}
+
 export const getTeacherAllowanceHandler = async (req: Request, res: Response): Promise<void> => {
   const allowance = await getAllowance(req.user as SafeUser);
   res.json({ success: true, allowance, limits: teacherLimits() });
@@ -94,29 +152,27 @@ export const startTeacherSessionHandler = async (req: Request, res: Response): P
     res.status(400).json({ error: "mode, courseId and lessonId are required" });
     return;
   }
-  const { courseId, lessonId, topicId } = parsed.data;
-
-  const course = await prisma.course.findFirst({
-    where: {
-      OR: [...(isValidObjectId(courseId) ? [{ id: courseId }] : []), { publicId: courseId }],
-      userEmail: user.email,
-    },
-    select: { id: true, content: true, metadata: true, subtopic: true, mainTopic: true },
-  });
-  if (!course) {
-    res.status(404).json({ error: "Course not found" });
-    return;
-  }
-  let content: unknown = {};
-  try {
-    content = JSON.parse(course.content || "{}");
-  } catch {
-    /* malformed → lesson 404 below */
-  }
-  const lesson = findLessonForAvatar(content, lessonId);
-  if (!lesson) {
-    res.status(404).json({ error: "Lesson not found in course" });
-    return;
+  const body = parsed.data;
+  let resolved: { context: TeacherContext; courseId: string | null; lessonId: string | null; topicId: string | null; language?: string | null } | null;
+  if (body.mode === "lesson") {
+    resolved = await resolveLesson(user, body.courseId, body.lessonId, body.topicId);
+    if (!resolved) {
+      res.status(404).json({ error: "Lesson not found in course" });
+      return;
+    }
+  } else {
+    resolved = {
+      courseId: null,
+      lessonId: null,
+      topicId: null,
+      context: {
+        title: body.subject ? `Homework help: ${body.subject}` : "Homework help",
+        material:
+          "The student will show you a photo of their homework and tell you where they are stuck. Read the photo carefully. " +
+          "If you cannot read part of it, say so and ask them to show it again or read it out. Never invent what the question says.",
+        subject: body.subject ?? null,
+      },
+    };
   }
 
   const nowMs = Date.now();
@@ -134,38 +190,16 @@ export const startTeacherSessionHandler = async (req: Request, res: Response): P
   }
   const capSeconds = Math.min(allowance.totalSeconds, teacherLimits().maxSessionMinutes * 60);
 
-  const meta = (course.metadata ?? {}) as { educationLevel?: string | null; language?: string | null };
-  const voice = pickTeacherVoice({ country: user.country, language: meta.language ?? user.language });
-
-  let learner: Pick<TeacherContext, "weaknesses" | "strengths" | "teachingHint"> = {};
-  try {
-    const lc = await buildLearnerContext({ userId: user.id, courseSubject: course.subtopic ?? "" });
-    learner = {
-      weaknesses: (lc?.weaknesses ?? []).slice(0, 6).map(label),
-      strengths: (lc?.strengths ?? []).slice(0, 4).map(label),
-      teachingHint: lc?.teachingHint ?? null,
-    };
-  } catch {
-    /* the class still starts without learner context */
-  }
-
-  const context: TeacherContext = {
-    title: lesson.title,
-    material: trimTheory(lesson.content || "", 1800),
-    objective: lesson.objective ?? null,
-    keyPoints: lesson.keyTakeaways ?? lesson.concepts ?? [],
-    subject: course.subtopic ?? course.mainTopic ?? null,
-    educationLevel: meta.educationLevel ?? null,
-    ...learner,
-  };
+  const voice = pickTeacherVoice({ country: user.country, language: resolved.language ?? user.language });
+  const context = resolved.context;
 
   const session = await createSession({
     _id: newSessionId(),
     userId: user.id,
-    mode: "lesson",
-    courseId: course.id,
-    lessonId,
-    topicId: topicId ?? null,
+    mode: body.mode,
+    courseId: resolved.courseId,
+    lessonId: resolved.lessonId,
+    topicId: resolved.topicId,
     studentName: user.name ?? null,
     voice,
     context,
@@ -185,7 +219,7 @@ export const startTeacherSessionHandler = async (req: Request, res: Response): P
     res.json({
       success: true,
       sessionId: session._id,
-      title: lesson.title,
+      title: context.title,
       capSeconds,
       allowance,
       voice: voiceConfig(session),
@@ -206,6 +240,15 @@ export const teacherTurnHandler = async (req: Request, res: Response): Promise<v
     return;
   }
   const { sessionId, text, heard, continue: carryOn, silent } = parsed.data;
+  let image: string | null = null;
+  if (parsed.data.image) {
+    try {
+      image = checkHomeworkImage(parsed.data.image);
+    } catch (e) {
+      res.status(400).json({ error: e instanceof ImageError ? e.message : "Couldn't read that photo." });
+      return;
+    }
+  }
   const session = await getSession(sessionId, user.id);
   if (!session) {
     res.status(404).json({ error: "Unknown class" });
@@ -233,6 +276,7 @@ export const teacherTurnHandler = async (req: Request, res: Response): Promise<v
     silent: Boolean(silent),
     boardNotes: session.pendingNotes,
     secondsLeft: left,
+    hasImage: Boolean(image),
   });
   const system = buildTeacherSystemPrompt({
     mode: session.mode,
@@ -259,6 +303,7 @@ export const teacherTurnHandler = async (req: Request, res: Response): Promise<v
       system,
       history,
       studentText,
+      imageDataUrl: image,
       boardIds: session.boardIds,
       signal: abort.signal,
       onBeat: (beat) => send("beat", beat),
