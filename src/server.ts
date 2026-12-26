@@ -321,6 +321,8 @@ async function startServer() {
     const server = app.listen(port, '0.0.0.0', () => {
       logger.success("Server Started", `Express server listening on port ${port}`);
       ensureXpCollections().catch(() => {});
+      // Presence only — never the value.
+      logger.info("AI Teacher", `cartesia configured: ${process.env.CARTESIA_API_KEY ? "yes" : "no"}`);
       logger.server("Server Ready", "All systems operational âœ…");
     });
 
