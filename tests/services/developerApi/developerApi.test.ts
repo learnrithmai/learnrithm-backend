@@ -339,6 +339,30 @@ describe('credits', () => {
     expect((await store.getPartner(id))!.balanceMicros).toBe(3_500_000);
   });
 
+  it('credits a payment where Paystack added its fee on top, but not an underpayment or another currency', async () => {
+    process.env.DEVELOPER_CREDITS_NGN_PER_USD = '1424';
+    const { id, key } = await newPartner({ billingMode: 'credits', country: 'NG' });
+    paystack.initializeTransaction.mockImplementation(async (p: any) => ({ status: true, data: { authorization_url: 'https://paystack.test/pay', reference: p.reference } }));
+    const pay = async (data: Record<string, unknown>) => {
+      const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 0.1 });
+      const init = paystack.initializeTransaction.mock.calls.at(-1)![0];
+      expect(init.amount).toBe(14_240); // ₦142.40
+      paystack.verifyTransaction.mockResolvedValue({ status: true, data: { status: 'success', metadata: init.metadata, ...data } });
+      return (await request(app).get('/developers/billing/paystack/callback').query({ reference: checkout.body.reference })).status;
+    };
+    // Paid less than asked, or the right number in the wrong currency: nothing.
+    expect(await pay({ amount: 14_239, currency: 'NGN' })).toBe(400);
+    expect(await pay({ amount: 14_240, currency: 'USD' })).toBe(400);
+    expect(await pay({ amount: 'lots', currency: 'NGN' })).toBe(400);
+    expect((await store.getPartner(id))!.balanceMicros).toBe(0);
+    // The fee was passed on to the payer: ₦144.57 paid for ₦142.40 asked. Credited what was bought, no more.
+    expect(await pay({ amount: 14_457, requested_amount: 14_240, currency: 'NGN' })).toBe(200);
+    expect((await store.getPartner(id))!.balanceMicros).toBe(100_000);
+    // Older answers carry no currency or requested amount.
+    expect(await pay({ amount: 14_240 })).toBe(200);
+    expect((await store.getPartner(id))!.balanceMicros).toBe(200_000);
+  });
+
   it('has no dollar minimum on Paystack beyond what Paystack itself accepts', async () => {
     process.env.DEVELOPER_CREDITS_NGN_PER_USD = '1600';
     const { key } = await newPartner({ billingMode: 'credits', country: 'NG' });

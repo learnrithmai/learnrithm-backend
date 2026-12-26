@@ -150,8 +150,15 @@ export async function settlePaystackTopup(reference: string): Promise<'credited'
   const data = verification?.data;
   if (!verification?.status || !data || data.status !== 'success') return 'not_paid';
   const meta = (data.metadata ?? {}) as Record<string, unknown>;
-  if (meta.purpose !== CREDIT_PURPOSE || meta.partnerId !== topup.partnerId || data.amount !== topup.expectedMinor) {
-    logger.error('DeveloperApi', `Paystack top-up ${reference} does not match its pending row; NOT credited`);
+  // When the Paystack account passes its fee on to the payer, `amount` is what we asked for plus the fee, and
+  // `requested_amount` is what we asked for. Either way the payer must have covered the amount we asked for, in
+  // naira; paying more never credits more, because the credit was fixed at checkout.
+  const paid = data as { amount?: unknown; requested_amount?: unknown; currency?: unknown };
+  const amount = Number(paid.amount);
+  const covered = Number(paid.requested_amount) === topup.expectedMinor || (Number.isFinite(amount) && amount >= topup.expectedMinor);
+  const naira = paid.currency === undefined || paid.currency === null || String(paid.currency).toUpperCase() === 'NGN';
+  if (meta.purpose !== CREDIT_PURPOSE || meta.partnerId !== topup.partnerId || !covered || !naira) {
+    logger.error('DeveloperApi', `Paystack top-up ${reference} does not match its pending row (paid ${String(paid.amount)} ${String(paid.currency ?? '')}, asked ${topup.expectedMinor}); NOT credited`);
     await store.setTopupStatus(reference, 'failed');
     return 'not_paid';
   }
