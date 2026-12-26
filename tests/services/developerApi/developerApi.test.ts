@@ -725,3 +725,28 @@ describe('the error log a developer reads while integrating', () => {
     expect((await store.colls.errors.find({}, { limit: 500 })).length).toBe(60);
   });
 });
+
+describe('the brief for AI coding assistants (llms.txt)', () => {
+  it('mentions every /v1 route, so an assistant is never missing a feature', async () => {
+    const { AGENT_GUIDE } = await import('@/services/developerApi/agentGuide');
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync('src/routes/developers/index.ts', 'utf8');
+    // Every path given to v1.get/post/put/patch/delete, including the ones written on the next line or in a list.
+    const paths = new Set<string>();
+    for (const call of source.matchAll(/\bv1\.(?:get|post|put|patch|delete)\(\s*(\[[^\]]*\]|'[^']*')/g)) for (const p of call[1].matchAll(/'([^']+)'/g)) paths.add(p[1]);
+    expect(paths.size).toBeGreaterThan(40);
+    // Older names kept for existing callers; the brief teaches the current one.
+    const aliases = new Set(['/upload', '/attempt', '/course/generate', '/sessions']);
+    const missing = [...paths].filter((p) => !aliases.has(p)).filter((p) => !new RegExp(`/v1${p.replace(/:[A-Za-z]+/g, '[A-Z_]+').replace(/[.*+?^${}()|[\]\\]/g, (c) => (c === '[' || c === ']' || c === '+' ? c : `\\${c}`))}(?![a-z-])`).test(AGENT_GUIDE));
+    expect(missing).toEqual([]);
+  });
+
+  it('puts studying the project and placing the features before the reference, and keeps the key rules', async () => {
+    const { AGENT_GUIDE } = await import('@/services/developerApi/agentGuide');
+    const order = ['Step 1. Study the project', 'Step 2. Decide where each feature belongs', 'Step 3. Plan', 'Step 4. Build it properly', 'Step 5. Check', '# Reference'].map((h) => AGENT_GUIDE.indexOf(h));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const must of ['SERVER only', 'NEXT_PUBLIC_', 'request_id', '"video"', 'insufficient_credits', 'Retry-After', 'leave it out because']) expect(AGENT_GUIDE, must).toContain(must);
+    expect(AGENT_GUIDE).not.toMatch(/lrn_live_[A-Za-z0-9]{8,}/);
+  });
+});
