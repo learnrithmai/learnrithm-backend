@@ -33,6 +33,18 @@ export const BOARD_GUIDE = `THE BOARD (you never draw freehand: you send board s
   {"midpoint":"M","of":"AB"} {"perpendicular":"D","from":"C","to":"AB"} {"polygon":"ABCD"} {"regular_polygon":"ABCDEF","side":2}
   {"show_lengths":["AB","CD"]} {"show_angles":["ABC"]}
   Use exactly the measurements in the problem; the board solves the figure and labels the measured values.
+- {"op":"chem","id":"c1","equation":"2H2 + O2 -> 2H2O"}  chemical equations (states allowed: NaCl(aq); ions: SO4^2-, Na+; reversible: <=>).
+  Every atom and the charge must balance or it is NOT drawn. To show an equation for the student to balance, add "skeleton":true (coefficients are left off).
+- {"op":"molecule","id":"s1","smiles":"CCO","name":"ethanol"}  a structure from SMILES. The board computes and writes the formula and molar mass.
+- {"op":"forces","id":"f1","object":"box","surface":"floor|slope|none","angle":30,"forces":[{"name":"weight","direction":"down","size":20},{"name":"normal","direction":"perpendicular","size":20}]}
+  names: weight normal friction tension thrust drag air resistance push pull lift upthrust applied; direction: up down left right up_slope down_slope perpendicular, or degrees.
+  Give sizes to get arrows to scale and the resultant computed for you.
+- {"op":"circuit","id":"e1","parts":[{"type":"battery","value":6},{"type":"switch"},{"type":"resistor","value":2,"label":"R1"},{"parallel":[[{"type":"lamp","value":4}],[{"type":"resistor","value":4}]]},{"type":"ammeter"},{"type":"voltmeter","across":"R1"}]}
+  Parts go round the loop in order. Types: cell battery resistor lamp switch ammeter voltmeter diode led motor fuse variable_resistor ldr thermistor. Values: volts for cells, ohms for resistors and lamps.
+  Never state meter readings yourself: the board computes the current and voltages and shows them.
+- {"op":"lens","id":"l1","type":"converging|diverging","focal":10,"object":25,"height":4,"unit":"cm"}  a ray diagram; the board works out where the image forms and describes it.
+- {"op":"cell","id":"b1","type":"animal|plant|bacterium","labels":["nucleus","cell membrane","mitochondria"]}  a labelled cell (only real parts of that cell).
+- {"op":"flow","id":"w1","direction":"down|right","nodes":[{"id":"a","label":"Evaporation"},{"id":"b","label":"Condensation","shape":"round"}],"edges":[{"from":"a","to":"b","label":"cools"}]}  a flow chart or cycle (up to 12 boxes; shape box, round or diamond).
 - {"op":"mark","kind":"circle|underline|box|highlight|tick|cross|arrow","target":"m1:2","note":"answer"}
   The teacher's pen on something already on the board: target is an id, or id:line (lines count from 0).
 - {"op":"clear"} wipes the board for a new idea. Sending a step again with the same id redraws it.

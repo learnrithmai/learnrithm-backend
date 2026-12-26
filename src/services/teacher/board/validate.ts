@@ -10,6 +10,22 @@ import { checkSteps } from "./mathCheck";
 import { parseLine, MathInputError } from "./mathExpr";
 import { buildPlot, PlotError, type PlotRender } from "./plot";
 import { buildGeometry, GeometryError, type GeometryRender, type GeoStep } from "./geometry";
+import { buildChemEquation, buildMolecule, ChemError, type ChemEquationRender, type MoleculeRender } from "./chem";
+import {
+  buildCell,
+  buildCircuit,
+  buildFlow,
+  buildForces,
+  buildLens,
+  DiagramError,
+  FORCE_NAMES,
+  PART_TYPES,
+  type CellType,
+  type CircuitInput,
+  type CircuitRender,
+  type ForcesRender,
+  type LensRender,
+} from "./diagram";
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/i);
 const cue = z.number().int().min(0).max(20).optional();
@@ -58,7 +74,96 @@ const MarkCmd = z.object({
 });
 const ClearCmd = z.object({ op: z.literal("clear"), cue });
 
-export const BoardCommand = z.discriminatedUnion("op", [TextCmd, MathCmd, PlotCmd, GeometryCmd, MarkCmd, ClearCmd]);
+const ChemCmd = z.object({
+  op: z.literal("chem"),
+  id,
+  cue,
+  /** "2H2 + O2 -> 2H2O", states allowed: "NaCl(aq)". */
+  equation: z.string().min(3).max(200),
+  /** Shown unbalanced on purpose, for the student to balance. */
+  skeleton: z.boolean().optional(),
+});
+const MoleculeCmd = z.object({
+  op: z.literal("molecule"),
+  id,
+  cue,
+  smiles: z.string().min(1).max(200),
+  /** The name to write under it (words only). */
+  name: z.string().max(40).optional(),
+});
+const ForcesCmd = z.object({
+  op: z.literal("forces"),
+  id,
+  cue,
+  object: z.enum(["box", "ball"]).optional(),
+  surface: z.enum(["none", "floor", "slope"]).optional(),
+  angle: z.number().optional(),
+  unit: z.string().max(3).optional(),
+  forces: z
+    .array(
+      z.object({
+        name: z.enum(FORCE_NAMES as [string, ...string[]]),
+        direction: z.union([z.enum(["up", "down", "left", "right", "up_slope", "down_slope", "perpendicular"]), z.number()]),
+        size: z.number().optional(),
+      }),
+    )
+    .min(1)
+    .max(6),
+});
+const PartSchema = z.object({
+  type: z.enum(PART_TYPES as [string, ...string[]]),
+  value: z.number().optional(),
+  label: z.string().max(8).optional(),
+  closed: z.boolean().optional(),
+  across: z.string().max(8).optional(),
+});
+const CircuitCmd = z.object({
+  op: z.literal("circuit"),
+  id,
+  cue,
+  parts: z.array(z.union([PartSchema, z.object({ parallel: z.array(z.array(PartSchema)) })])).min(1).max(10),
+});
+const LensCmd = z.object({
+  op: z.literal("lens"),
+  id,
+  cue,
+  type: z.enum(["converging", "diverging"]),
+  focal: z.number(),
+  object: z.number(),
+  height: z.number().optional(),
+  unit: z.string().max(3).optional(),
+});
+const CellCmd = z.object({
+  op: z.literal("cell"),
+  id,
+  cue,
+  type: z.enum(["animal", "plant", "bacterium"]),
+  labels: z.array(z.string().max(30)).max(10).optional(),
+});
+const FlowCmd = z.object({
+  op: z.literal("flow"),
+  id,
+  cue,
+  direction: z.enum(["down", "right"]).optional(),
+  nodes: z.array(z.object({ id: z.string().max(16), label: z.string().max(60), shape: z.enum(["box", "round", "diamond"]).optional() })).max(12),
+  edges: z.array(z.object({ from: z.string().max(16), to: z.string().max(16), label: z.string().max(30).optional() })).max(20),
+});
+
+export const BoardCommand = z.discriminatedUnion("op", [
+  TextCmd,
+  MathCmd,
+  PlotCmd,
+  GeometryCmd,
+  MarkCmd,
+  ClearCmd,
+  ChemCmd,
+  MoleculeCmd,
+  ForcesCmd,
+  CircuitCmd,
+  LensCmd,
+  CellCmd,
+  FlowCmd,
+]);
 export type BoardCommand = z.infer<typeof BoardCommand>;
 
 export const Beat = z.object({
@@ -74,6 +179,13 @@ export type RenderStep =
   | ({ kind: "plot"; id: string } & PlotRender)
   | ({ kind: "geometry"; id: string } & GeometryRender)
   | { kind: "mark"; id: string; mark: z.infer<typeof MarkCmd>["kind"]; target: string; line?: number; note?: string }
+  | ({ kind: "chem"; id: string } & ChemEquationRender)
+  | ({ kind: "molecule"; id: string; name?: string } & MoleculeRender)
+  | ({ kind: "forces"; id: string } & ForcesRender)
+  | ({ kind: "circuit"; id: string } & CircuitRender)
+  | ({ kind: "lens"; id: string } & LensRender)
+  | { kind: "cell"; id: string; type: CellType; labels: string[] }
+  | { kind: "flow"; id: string; mermaid: string }
   | { kind: "clear" };
 
 export interface CuedStep {
@@ -138,7 +250,12 @@ export function validateBeat(raw: unknown, known: Set<string> = new Set()): Vali
       steps.push({ word, step });
     } catch (e) {
       const reason =
-        e instanceof MathInputError || e instanceof PlotError || e instanceof GeometryError || e instanceof BoardError
+        e instanceof MathInputError ||
+        e instanceof PlotError ||
+        e instanceof GeometryError ||
+        e instanceof BoardError ||
+        e instanceof ChemError ||
+        e instanceof DiagramError
           ? e.message
           : "could not be drawn";
       dropped.push({ op: cmd.op, id: "id" in cmd ? cmd.id : undefined, reason });
@@ -200,5 +317,21 @@ function toRender(cmd: BoardCommand, known: Set<string>): RenderStep {
     }
     case "clear":
       return { kind: "clear" };
+    case "chem":
+      return { kind: "chem", id: cmd.id, ...buildChemEquation(cmd) };
+    case "molecule": {
+      const name = cmd.name ? plainText(cmd.name) : undefined;
+      return { kind: "molecule", id: cmd.id, ...buildMolecule(cmd), ...(name ? { name } : {}) };
+    }
+    case "forces":
+      return { kind: "forces", id: cmd.id, ...buildForces(cmd as Parameters<typeof buildForces>[0]) };
+    case "circuit":
+      return { kind: "circuit", id: cmd.id, ...buildCircuit(cmd as unknown as CircuitInput) };
+    case "lens":
+      return { kind: "lens", id: cmd.id, ...buildLens(cmd) };
+    case "cell":
+      return { kind: "cell", id: cmd.id, ...buildCell(cmd) };
+    case "flow":
+      return { kind: "flow", id: cmd.id, ...buildFlow(cmd) };
   }
 }

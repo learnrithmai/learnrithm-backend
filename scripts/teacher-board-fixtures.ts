@@ -3,6 +3,7 @@
  * by running them through the real validator, so the lab shows exactly what the server sends.
  *
  *   npx tsx scripts/teacher-board-fixtures.ts ../learnrithm-ai-teacher-frontend/src/components/teacher/board/__fixtures__/demo-beats.json
+ *   npx tsx scripts/teacher-board-fixtures.ts --science ../learnrithm-ai-teacher-frontend/src/components/teacher/board/__fixtures__/science-beats.json
  */
 import fs from "fs";
 import { validateBeat } from "../src/services/teacher/board/validate";
@@ -75,9 +76,92 @@ const beats = [
   },
 ];
 
+/** Science parts (chemistry, physics, biology, flows): written with --science. */
+const scienceBeats = [
+  {
+    say: "Hydrogen burns in oxygen. [[1]]Here is the balanced equation.",
+    board: [
+      { op: "text", id: "t1", style: "title", text: "Science on the board" },
+      { op: "chem", id: "c1", cue: 1, equation: "2H2(g) + O2(g) -> 2H2O(l)" },
+    ],
+  },
+  {
+    say: "Now you balance this one. [[1]]Aluminium burning.",
+    board: [{ op: "chem", id: "c2", cue: 1, equation: "Al + O2 -> Al2O3", skeleton: true }],
+  },
+  {
+    say: "This is [[1]]ethanol, the alcohol in drinks.",
+    board: [{ op: "molecule", id: "s1", cue: 1, smiles: "CCO", name: "ethanol" }],
+  },
+  {
+    say: "A box pushed along the floor. [[1]]Four forces act on it.",
+    board: [
+      {
+        op: "forces", id: "f1", cue: 1, object: "box", surface: "floor",
+        forces: [
+          { name: "push", direction: "right", size: 30 }, { name: "friction", direction: "left", size: 10 },
+          { name: "weight", direction: "down", size: 50 }, { name: "normal", direction: "up", size: 50 },
+        ],
+      },
+    ],
+  },
+  {
+    say: "A block resting on a slope. [[1]]Weight, the normal force and friction.",
+    board: [
+      { op: "forces", id: "f2", cue: 1, object: "box", surface: "slope", angle: 30, forces: [{ name: "weight", direction: "down" }, { name: "normal", direction: "perpendicular" }, { name: "friction", direction: "up_slope" }] },
+    ],
+  },
+  {
+    say: "A circuit with a [[1]]resistor in series and two in parallel.",
+    board: [
+      {
+        op: "circuit", id: "e1", cue: 1,
+        parts: [
+          { type: "battery", value: 12 }, { type: "switch" }, { type: "resistor", value: 2, label: "R1" },
+          { parallel: [[{ type: "resistor", value: 6, label: "R2" }, { type: "ammeter", label: "A2" }], [{ type: "lamp", value: 3, label: "L1" }]] },
+          { type: "ammeter", label: "A1" }, { type: "voltmeter", across: "R1" },
+        ],
+      },
+    ],
+  },
+  {
+    say: "A converging lens. [[1]]The object is thirty centimetres away.",
+    board: [{ op: "lens", id: "l1", cue: 1, type: "converging", focal: 10, object: 30, height: 4, unit: "cm" }],
+  },
+  {
+    say: "And a magnifying glass: [[1]]the object inside the focal length.",
+    board: [{ op: "lens", id: "l2", cue: 1, type: "converging", focal: 10, object: 6, height: 2, unit: "cm" }],
+  },
+  {
+    say: "Here is [[1]]a plant cell.",
+    board: [{ op: "cell", id: "b1", cue: 1, type: "plant", labels: ["cell wall", "cell membrane", "nucleus", "chloroplasts", "vacuole", "mitochondria", "cytoplasm", "ribosomes"] }],
+  },
+  {
+    say: "Compare [[1]]an animal cell.",
+    board: [{ op: "cell", id: "b2", cue: 1, type: "animal" }],
+  },
+  {
+    say: "And [[1]]a bacterium.",
+    board: [{ op: "cell", id: "b3", cue: 1, type: "bacterium" }],
+  },
+  {
+    say: "Finally, [[1]]the water cycle.",
+    board: [
+      {
+        op: "flow", id: "w1", cue: 1, direction: "right",
+        nodes: [
+          { id: "e", label: "Evaporation" }, { id: "c", label: "Condensation" }, { id: "p", label: "Precipitation" }, { id: "r", label: "Collection", shape: "round" },
+        ],
+        edges: [{ from: "e", to: "c", label: "vapour rises and cools" }, { from: "c", to: "p" }, { from: "p", to: "r" }, { from: "r", to: "e", label: "sun heats" }],
+      },
+    ],
+  },
+];
+
+const science = process.argv.includes("--science");
 const known = new Set<string>();
-const out = beats.map((b) => validateBeat(b, known));
-const target = process.argv[2];
+const out = (science ? scienceBeats : beats).map((b) => validateBeat(b, known));
+const target = process.argv.filter((a) => !a.startsWith("--"))[2];
 if (!target) throw new Error("pass the output path");
 fs.writeFileSync(target, JSON.stringify(out));
 for (const [i, o] of out.entries()) {
