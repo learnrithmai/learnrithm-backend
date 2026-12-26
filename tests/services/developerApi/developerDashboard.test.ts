@@ -87,7 +87,11 @@ describe('sign-up and sign-in', () => {
     const wrongPass = await post('/login', { email, password: 'wrong password!' });
     const wrongEmail = await post('/login', { email: 'nobody@x.test', password: 'correct horse battery' });
     expect(wrongPass.status).toBe(401);
-    expect(wrongEmail.body).toEqual(wrongPass.body);
+    // The same answer for both, apart from the id of each request.
+    const { request_id: a, ...first } = wrongEmail.body.error;
+    const { request_id: c, ...second } = wrongPass.body.error;
+    expect(first).toEqual(second);
+    expect(a).not.toBe(c);
   });
 
   it('locks sign-in for an email after repeated failures', async () => {

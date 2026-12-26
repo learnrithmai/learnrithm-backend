@@ -20,6 +20,7 @@ vi.mock('@/config/db/prisma', () => ({ default: {}, prisma: {} }));
 import { createDeveloperRouter } from '@/routes/developers';
 import { handlePaystackCreditCharge, handlePolarCreditOrder } from '@/services/developerApi/billing';
 import { ngnPerUsd } from '@/services/developerApi/config';
+import { resetApiErrorLimits } from '@/services/developerApi/errors';
 import { liveNgnPerUsd, refreshNgnRate, resetRate, setRateFetcher } from '@/services/developerApi/fxRate';
 import { resetGuards } from '@/services/developerApi/guard';
 import { receiptFor, receiptLines, receiptNumber, renderReceiptPdf } from '@/services/developerApi/receipts';
@@ -665,5 +666,62 @@ describe('top-ups typed in the developer\'s own currency', () => {
     resetRate();
     const de = await newPartner({ billingMode: 'credits', country: 'DE' });
     expect((await request(app).get('/developers/v1/balance').set(bearer(de.key))).body.topup).toMatchObject({ currency: 'USD' });
+  });
+});
+
+describe('the error log a developer reads while integrating', () => {
+  beforeEach(() => resetApiErrorLimits());
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it('keeps each refused request with the code, message, route and student, and the id the caller was given', async () => {
+    const { key } = await newPartner({ billingMode: 'credits' }); // no credits
+    const bad = await request(app).post('/developers/v1/chat').set(bearer(key)).send({ user: 'ada_1', message: '' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.request_id).toMatch(/^req_[0-9a-f]{24}$/);
+    expect(bad.headers['x-request-id']).toBe(bad.body.error.request_id);
+    const broke = await request(app).post('/developers/v1/chat').set(bearer(key)).send({ user: { id: 'ada_1' }, message: 'What is osmosis?' });
+    expect(broke.status).toBe(402);
+    const missing = await request(app).get('/developers/v1/courses/crs_nope').set(bearer(key));
+    expect(missing.status).toBe(404);
+    await request(app).post('/developers/v1/chat').set(bearer(key)).set('Content-Type', 'application/json').send('{not json');
+    await settle();
+
+    const log = (await request(app).get('/developers/v1/errors').set(bearer(key))).body;
+    expect(log.errors).toHaveLength(4);
+    expect(log.errors.map((e: any) => e.status)).toEqual([400, 404, 402, 400]); // newest first
+    const first = log.errors.find((e: any) => e.id === bad.body.error.request_id);
+    expect(first).toMatchObject({ method: 'POST', path: '/v1/chat', status: 400, code: 'invalid_request', user_id: 'ada_1', source: 'api' });
+    expect(first.message).toBe(bad.body.error.message);
+    expect(log.errors.find((e: any) => e.status === 404)).toMatchObject({ path: '/v1/courses/:courseId', code: missing.body.error.code });
+    expect(log.errors.find((e: any) => e.status === 402)).toMatchObject({ code: 'insufficient_credits', user_id: 'ada_1' });
+    // Nothing the caller sent is kept: no body, no query string.
+    expect(JSON.stringify(log)).not.toContain('What is osmosis');
+    expect(log.by_code.find((c: any) => c.code === 'invalid_request')).toMatchObject({ count: 2, status: 400 });
+    // Filter by code; page with before.
+    expect((await request(app).get('/developers/v1/errors?code=insufficient_credits').set(bearer(key))).body.errors).toHaveLength(1);
+    const page = (await request(app).get('/developers/v1/errors?limit=1').set(bearer(key))).body;
+    expect(page.errors).toHaveLength(1);
+    expect(page.next_before).toBe(page.errors[0].at);
+  });
+
+  it('shows an account only its own errors, and keeps none for a wrong key', async () => {
+    const one = await newPartner();
+    const two = await newPartner();
+    await request(app).get('/developers/v1/courses/crs_nope').set(bearer(one.key));
+    await request(app).get('/developers/v1/me').set(bearer('lrn_live_' + 'x'.repeat(48)));
+    const noKey = await request(app).get('/developers/v1/errors');
+    expect(noKey.status).toBe(401);
+    expect(noKey.body.error.request_id).toMatch(/^req_/);
+    await settle();
+    expect((await request(app).get('/developers/v1/errors').set(bearer(one.key))).body.errors).toHaveLength(1);
+    expect((await request(app).get('/developers/v1/errors').set(bearer(two.key))).body.errors).toHaveLength(0);
+    expect((await store.colls.errors.find({}, { limit: 50 })).length).toBe(1);
+  });
+
+  it('stores at most sixty a minute for one account, however many bad requests arrive', async () => {
+    const { key } = await newPartner();
+    for (let i = 0; i < 75; i++) await request(app).get(`/developers/v1/courses/crs_${i}`).set(bearer(key));
+    await settle();
+    expect((await store.colls.errors.find({}, { limit: 500 })).length).toBe(60);
   });
 });

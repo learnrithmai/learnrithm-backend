@@ -10,11 +10,13 @@
 const DEFAULT_BASE_URL = 'https://api.learnrithm.com';
 
 class LearnrithmError extends Error {
-  constructor(message, code, status) {
+  constructor(message, code, status, requestId) {
     super(message);
     this.name = 'LearnrithmError';
     this.code = code;
     this.status = status;
+    /** The id of the refused request: it is in your error log (kito.errors()) and is what to quote to support. */
+    this.requestId = requestId || null;
   }
 }
 
@@ -57,7 +59,7 @@ class Learnrithm {
       } catch (e) {
         /* non-JSON error body */
       }
-      throw new LearnrithmError(error.message || 'Request failed (' + res.status + ')', error.code || 'request_failed', res.status);
+      throw new LearnrithmError(error.message || 'Request failed (' + res.status + ')', error.code || 'request_failed', res.status, error.request_id || res.headers.get('x-request-id'));
     }
     return res;
   }
@@ -272,6 +274,10 @@ class Learnrithm {
   /** Request logs, newest first. Options: { limit, before, user }. */
   async logs(options) {
     return (await this._request('GET', '/logs' + query(options))).json();
+  }
+  /** Requests of yours that the API refused, newest first, with a count per error code. Options: { days, limit, before, code }. */
+  async errors(options) {
+    return (await this._request('GET', '/errors' + query(options))).json();
   }
   /** Your students: email, name, messages, tokens and cost each. Options: { limit, offset, sort }. */
   async users(options) {

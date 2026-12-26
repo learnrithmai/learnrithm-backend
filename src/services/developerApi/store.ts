@@ -463,6 +463,7 @@ export interface Colls {
   flashcards: Coll;
   exams: Coll;
   studyPlans: Coll;
+  errors: Coll;
 }
 
 export class DevStore {
@@ -721,6 +722,7 @@ const NAMES: Record<keyof Colls, string> = {
   flashcards: 'devapi_flashcards',
   exams: 'devapi_exams',
   studyPlans: 'devapi_study_plans',
+  errors: 'devapi_errors',
 };
 
 function build(make: (name: string) => Coll): DevStore {

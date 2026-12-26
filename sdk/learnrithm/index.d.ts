@@ -92,7 +92,10 @@ export interface Mastery {
 export declare class LearnrithmError extends Error {
   code: string;
   status: number;
+  /** The id of the refused request: find it in errors(), and quote it to support. */
+  requestId: string | null;
 }
+export interface ApiErrorEntry { id: string; at: string; method: string; path: string; status: number; code: string; message: string; user_id: string | null; source: 'api' | 'widget' }
 
 export declare class Learnrithm {
   constructor(apiKey?: string, options?: { baseUrl?: string });
@@ -144,6 +147,8 @@ export declare class Learnrithm {
   notifications(): Promise<{ students_checked: number; students: Array<{ user_id: string; name: string | null; email: string | null; notifications: StudentNotification[] }> }>;
   usage(options?: { days?: number }): Promise<any>;
   logs(options?: { limit?: number; before?: string; user?: string }): Promise<any>;
+  /** Requests of yours that the API refused, newest first, with a count per error code. */
+  errors(options?: { days?: number; limit?: number; before?: string; code?: string }): Promise<{ days: number; errors: ApiErrorEntry[]; by_code: Array<{ code: string; status: number; count: number; last_at: string; message: string }>; next_before: string | null }>;
   users(options?: { limit?: number; offset?: number; sort?: 'recent' | 'cost' | 'messages' }): Promise<any>;
   user(id: string): Promise<any>;
   balance(): Promise<any>;

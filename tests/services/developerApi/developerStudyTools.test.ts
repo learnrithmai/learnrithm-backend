@@ -169,7 +169,7 @@ describe('snap a question', () => {
     snapReply = { readable: false, problem: 'The photo is too blurred to read.' };
     const blurred = await api().post('/developers/v1/snap').set(A()).field('user_id', 'ada').attach('image', PNG, 'a.png');
     expect(blurred.status).toBe(422);
-    expect(blurred.body.error).toEqual({ code: 'unreadable_image', message: 'The photo is too blurred to read.' });
+    expect(blurred.body.error).toMatchObject({ code: 'unreadable_image', message: 'The photo is too blurred to read.' });
     ai.chatCompletion.mockRejectedValueOnce(new Error('model does not support images'));
     const down = await api().post('/developers/v1/snap').set(A()).field('user_id', 'ada').attach('image', PNG, 'a.png');
     expect(down.status).toBe(502);

@@ -29,6 +29,7 @@ import { DASH_PREFIX, changePassword, isEmailVerified, login, logout, requestPas
 import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, setWebhook, webhookView } from '@/services/developerApi/webhooks';
 import { applyConfiguredGrants, createCheckout, createLocalCheckout, reconcilePendingTopups, settlePaystackTopup, thankForCredits } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
+import { listApiErrors, newRequestId, recordApiError } from '@/services/developerApi/errors';
 import { startRateRefresh } from '@/services/developerApi/fxRate';
 import { receiptFileName, receiptFor, renderReceiptPdf } from '@/services/developerApi/receipts';
 import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd, minTopupUsdFor, topupLimitsFor } from '@/services/developerApi/config';
@@ -164,6 +165,12 @@ async function logsFor(partner: Partner, req: Request) {
     next_before: logs.length === limit ? iso(logs[logs.length - 1].at) : null,
   };
 }
+/** Requests of this account that the API refused, newest first, with a count per error code. */
+function errorsFor(partner: Partner, req: Request) {
+  const before = req.query.before ? Date.parse(String(req.query.before)) : undefined;
+  const code = typeof req.query.code === 'string' && /^[a-z_]{2,60}$/.test(req.query.code) ? req.query.code : undefined;
+  return listApiErrors(partner._id, { limit: intParam(req.query.limit, 50, 1, 200), before: before && Number.isFinite(before) ? before : undefined, code, days: intParam(req.query.days, 7, 1, 30) });
+}
 async function usersFor(partner: Partner, req: Request) {
   const limit = intParam(req.query.limit, 50, 1, 200);
   const offset = intParam(req.query.offset, 0, 0, 100_000);
@@ -264,7 +271,10 @@ const chatHandler = asyncWrapper(async (req: Request, res: Response) => {
       send({ type: 'done', id: out.id, session_id: out.session_id, suggested_topics: out.suggested_topics, weak_topics: out.weak_topics, model: out.model, usage: out.usage, cost_usd: out.cost_usd });
     } catch (error) {
       const e = error instanceof DevApiError ? error : new DevApiError(502, 'upstream_error', 'The tutor could not answer right now. Please try again.');
-      send({ type: 'error', code: e.code, message: e.message });
+      const requestId = newRequestId();
+      send({ type: 'error', code: e.code, message: e.message, request_id: requestId });
+      // Model failures are in the request log already; anything else (credits ran out, a limit) goes in the error log.
+      if (e.code !== 'upstream_error') recordApiError(req, requestId, { status: e.status, code: e.code, message: e.message });
     }
     res.end();
   } finally {
@@ -639,6 +649,7 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
   );
   dash.get('/usage', asyncWrapper(async (req, res) => void res.json(await usageFor(dashOf(res).partner, req))));
   dash.get('/logs', asyncWrapper(async (req, res) => void res.json(await logsFor(dashOf(res).partner, req))));
+  dash.get('/errors', asyncWrapper(async (req, res) => void res.json(await errorsFor(dashOf(res).partner, req))));
   dash.get('/users', asyncWrapper(async (req, res) => void res.json(await usersFor(dashOf(res).partner, req))));
   dash.get('/insights', asyncWrapper(async (_req, res) => void res.json(await partnerInsights(dashOf(res).partner._id))));
   dash.get('/users/:userId/mastery', asyncWrapper(async (req, res) => void res.json(await studentMastery(dashOf(res).partner._id, String(req.params.userId)))));
@@ -1208,6 +1219,7 @@ export function createDeveloperRouter(): Router {
   v1.get('/me', secret, asyncWrapper(async (req, res) => void res.json(partnerView(auth(req).partner))));
   v1.get('/usage', secret, asyncWrapper(async (req, res) => void res.json(await usageFor(auth(req).partner, req))));
   v1.get('/logs', secret, asyncWrapper(async (req, res) => void res.json(await logsFor(auth(req).partner, req))));
+  v1.get('/errors', secret, asyncWrapper(async (req, res) => void res.json(await errorsFor(auth(req).partner, req))));
   v1.get('/users', secret, asyncWrapper(async (req, res) => void res.json(await usersFor(auth(req).partner, req))));
   v1.get(
     '/users/:userId',
@@ -1284,25 +1296,37 @@ export function createDeveloperRouter(): Router {
   router.use('/developers/dashboard', createDashboardRouter(json));
 
   // ── Errors: one JSON shape; unexpected ones go on to the app's handler ────
-  router.use('/developers', (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  const identify = developerApiAuth({ allowSession: true });
+  router.use('/developers', (err: unknown, req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) return next(err);
+    // Every refusal carries a request id (also in X-Request-Id), and is kept in the account's error log.
+    const refuse = (status: number, code: string, message: string) => {
+      const requestId = newRequestId();
+      res.setHeader('X-Request-Id', requestId);
+      res.status(status).json({ error: { code, message, request_id: requestId } });
+      recordApiError(req, requestId, { status, code, message });
+    };
     if (err instanceof DevApiError) {
       if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
-      res.status(err.status).json({ error: { code: err.code, message: err.message } });
+      refuse(err.status, err.code, err.message);
       return;
     }
     if (err instanceof ZodError) {
       const first = err.issues[0];
-      res.status(400).json({ error: { code: 'invalid_request', message: `${first.path.join('.') || 'body'}: ${first.message}` } });
+      refuse(400, 'invalid_request', `${first.path.join('.') || 'body'}: ${first.message}`);
       return;
     }
     if (err instanceof multer.MulterError) {
-      res.status(400).json({ error: { code: 'invalid_file', message: err.code === 'LIMIT_UNEXPECTED_FILE' ? 'Send one file, in the form field named "file" (notes) or "image" (a photo).' : err.code === 'LIMIT_FILE_SIZE' ? 'This file is too large. The limit is 50 MB for notes and 8 MB for photos.' : 'The upload could not be read.' } });
+      refuse(400, 'invalid_file', err.code === 'LIMIT_UNEXPECTED_FILE' ? 'Send one file, in the form field named "file" (notes) or "image" (a photo).' : err.code === 'LIMIT_FILE_SIZE' ? 'This file is too large. The limit is 50 MB for notes and 8 MB for photos.' : 'The upload could not be read.');
       return;
     }
     const status = (err as { status?: number; type?: string })?.status;
     if (status === 400 || status === 413) {
-      res.status(status).json({ error: { code: 'invalid_request', message: status === 413 ? 'Request body is too large.' : 'Request body is not valid JSON.' } });
+      const answer = () => refuse(status, 'invalid_request', status === 413 ? 'Request body is too large.' : 'Request body is not valid JSON.');
+      // The body is read before the key is checked, so a body that cannot be read is not yet tied to an account.
+      // Check the key now, only to know whose error log this belongs in (a bad key simply leaves it out).
+      if (!req.devAuth && req.headers.authorization && req.path.startsWith('/v1/')) return void identify(req, res, () => answer());
+      answer();
       return;
     }
     next(err);
