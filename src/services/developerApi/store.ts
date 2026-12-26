@@ -5,6 +5,7 @@
  *
  * Money is kept in micro-dollars (1 USD = 1,000,000) as integers.
  */
+import type { VideoRef } from './videos';
 import crypto from 'node:crypto';
 import { MemoryColl, MongoColl, type Coll, type Doc } from './collections';
 
@@ -331,6 +332,8 @@ export interface CourseLesson {
   content: string | null;
   keyPoints: string[];
   check: { question: string; options: string[]; answerIndex: number; explanation: string } | null;
+  /** A short video on the lesson's idea, when one was found. */
+  video?: VideoRef | null;
 }
 
 /** A course written for one student. Built in the background; lessons fill in as modules finish. */
@@ -368,6 +371,8 @@ export interface LearnQuestion {
   difficulty: 'easy' | 'medium' | 'hard';
   /** The single idea this question tests; mastery is tracked per concept. */
   concept: string;
+  /** A short video that explains the idea, when one was found (see videos.ts). */
+  video?: VideoRef | null;
   createdAt: number;
 }
 

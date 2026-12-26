@@ -133,11 +133,12 @@ class Learnrithm {
       if (o.difficulty) form.append('difficulty', o.difficulty);
       if (o.level) form.append('level', o.level);
       if (o.topic) form.append('topic', o.topic);
+      if (o.videos === false) form.append('videos', 'false');
       const blob = source.file instanceof Blob ? source.file : new Blob([source.file]);
       form.append('file', blob, source.filename || 'notes.pdf');
       return (await this._request('POST', '/documents', form)).json();
     }
-    return (await this._request('POST', '/documents', { user: o.user, text: source && source.text, filename: source && source.filename, num_questions: o.questions, difficulty: o.difficulty, level: o.level, topic: o.topic })).json();
+    return (await this._request('POST', '/documents', { user: o.user, text: source && source.text, filename: source && source.filename, num_questions: o.questions, difficulty: o.difficulty, level: o.level, topic: o.topic, videos: o.videos })).json();
   }
   /** The questions written for a document. */
   async questions(documentId) {

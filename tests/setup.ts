@@ -25,3 +25,6 @@ process.env.EMAIL_SMTP_PASSWORD = 'test-password';
 
 // Questions keep the order the (fake) model wrote them in, so tests can answer by position.
 process.env.DEVELOPER_API_SHUFFLE_OPTIONS = 'false';
+
+// No video searches in tests: they would reach the network. The video tests put their own searcher in.
+process.env.DEVELOPER_API_VIDEOS = 'false';

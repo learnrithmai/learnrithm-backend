@@ -18,6 +18,7 @@ import { tutorModel } from './config';
 import { DevApiError, HOLD, holdFunds } from './guard';
 import { recordEvidence } from './learning';
 import { mixOptions, recordAction, resolveAnswer, type ActionContext } from './questions';
+import { videosFor } from './videos';
 import { devStore, newId, type Course, type CourseLesson, type Partner } from './store';
 import { emitWebhook } from './webhooks';
 
@@ -215,6 +216,9 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
           lesson.check = { question: check.question, ...mixOptions(check.options, answerIndex), explanation: check.explanation ?? '' };
         }
       });
+      // A short video for each lesson that was written. The course is built in the background, so this slows nobody down.
+      const videos = await videosFor(module.lessons.filter((l) => l.content).map((l) => l.concept), { topic: course.title, level: course.level }, 8000);
+      for (const lesson of module.lessons) if (lesson.content) lesson.video = videos.get(lesson.concept.trim()) ?? null;
       await save(course, { modules, lessonsReady: modules.reduce((n, m) => n + m.lessons.filter((l) => l.content).length, 0) });
     }
     if (!course.lessonsReady) return void (await fail('upstream_error', 'The lessons could not be written right now. Please try again.'));
@@ -285,6 +289,7 @@ export function courseView(raw: Course) {
         completed: done.has(l.id),
         content: l.content,
         key_points: l.keyPoints,
+        video: l.video ?? null,
         check: l.check ? { question: l.check.question, options: l.check.options, answer: l.check.options[l.check.answerIndex], answer_index: l.check.answerIndex, explanation: l.check.explanation } : null,
       })),
     })),

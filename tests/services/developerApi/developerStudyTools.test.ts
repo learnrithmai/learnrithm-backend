@@ -365,3 +365,72 @@ describe('the letter a developer gets when credits land', () => {
     expect(creditsLetter({ name: 'Ada', company: 'Passify', amountUsd: 5, balanceUsd: 5, kind: 'gift', note: 'Credit from Learnrithm' }).paragraphs.join(' ')).not.toContain('Why:');
   });
 });
+
+describe('explanation videos', () => {
+  const env = process.env.DEVELOPER_API_VIDEOS;
+  afterEach(async () => {
+    process.env.DEVELOPER_API_VIDEOS = env;
+    (await import('@/services/developerApi/videos')).setVideoSearcher(null);
+  });
+
+  it('finds one video per idea, builds safe links, and remembers the answer', async () => {
+    const { setVideoSearcher, videosFor, videoQuery } = await import('@/services/developerApi/videos');
+    process.env.DEVELOPER_API_VIDEOS = 'true';
+    const asked: string[] = [];
+    setVideoSearcher(async (query) => {
+      asked.push(query);
+      return query.includes('Nothing') ? null : { videoId: 'dQw4w9WgXcQ', title: 'Osmosis explained', channelTitle: 'Bio Class', thumbnail: 'x' };
+    });
+    const found = await videosFor(['Osmosis', 'Osmosis', ' Osmosis ', 'Nothing good'], { topic: 'Cell transport', level: 'WAEC' });
+    expect(asked).toEqual(['Osmosis Cell transport WAEC explained', 'Nothing good Cell transport WAEC explained']);
+    expect(found.get('Osmosis')).toEqual({
+      id: 'dQw4w9WgXcQ',
+      title: 'Osmosis explained',
+      channel: 'Bio Class',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      embed_url: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+      thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    });
+    expect(found.has('Nothing good')).toBe(false);
+    await videosFor(['Osmosis'], { topic: 'Cell transport', level: 'WAEC' });
+    expect(asked).toHaveLength(2); // remembered, including the "nothing"
+    // The search text is plain words only, whatever the model wrote as the idea.
+    expect(videoQuery('Osmosis"; rm -rf / <script>', { topic: 'Osmosis' })).toBe('Osmosis rm -rf / script explained');
+  });
+
+  it('never lets a bad id into a link, a slow search hold up a call, or a failure break it', async () => {
+    const { setVideoSearcher, videosFor, videoFor, videoRef } = await import('@/services/developerApi/videos');
+    process.env.DEVELOPER_API_VIDEOS = 'true';
+    for (const videoId of ['', 'short', 'dQw4w9WgXcQ&autoplay=1', '../../etc/pwd', 'javascript:x']) expect(videoRef({ videoId }), videoId).toBeNull();
+    setVideoSearcher(() => new Promise((resolve) => setTimeout(() => resolve({ videoId: 'dQw4w9WgXcQ' }), 400)));
+    const started = Date.now();
+    expect((await videosFor(['Slow one', 'Slow two', 'Slow three', 'Slow four'], {}, 120)).size).toBe(0);
+    expect(Date.now() - started).toBeLessThan(350);
+    setVideoSearcher(async () => {
+      throw new Error('search is down');
+    });
+    expect(await videoFor('Anything')).toBeNull();
+    expect(await videoFor('')).toBeNull();
+    process.env.DEVELOPER_API_VIDEOS = 'false';
+    setVideoSearcher(async () => ({ videoId: 'dQw4w9WgXcQ' }));
+    expect(await videoFor('Osmosis')).toBeNull();
+  });
+
+  it('comes with questions, marked answers and exam reviews, unless the request says no', async () => {
+    const { setVideoSearcher } = await import('@/services/developerApi/videos');
+    process.env.DEVELOPER_API_VIDEOS = 'true';
+    setVideoSearcher(async () => ({ videoId: 'dQw4w9WgXcQ', title: 'Explained', channelTitle: 'Class' }));
+    const made = (await api().post('/developers/v1/documents').set(A()).send({ user: 'vid_1', text: NOTES, num_questions: 3 })).body;
+    expect(made.questions.length).toBeGreaterThan(0);
+    for (const q of made.questions) expect(q.video).toMatchObject({ id: 'dQw4w9WgXcQ', embed_url: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ' });
+    const marked = (await api().post('/developers/v1/attempts').set(A()).send({ user: 'vid_1', answers: made.questions.map((q: any) => ({ question_id: q.id, answer: 0 })) })).body;
+    for (const r of marked.results) expect(r.video.id).toBe('dQw4w9WgXcQ');
+    const exam = (await api().post('/developers/v1/exams').set(A()).send({ user: 'vid_1', document_ids: [made.document_id], duration_minutes: 5 })).body;
+    // The paper itself carries no video (it would give the topic away); the review after hand-in does.
+    for (const q of exam.questions) expect(q.video).toBeUndefined();
+    const review = (await api().post(`/developers/v1/exams/${exam.exam_id}/submit`).set(A()).send({ answers: [] })).body.review;
+    for (const r of review) expect(r.video.id).toBe('dQw4w9WgXcQ');
+    const without = (await api().post('/developers/v1/documents').set(A()).send({ user: 'vid_1', text: NOTES, num_questions: 3, videos: false })).body;
+    for (const q of without.questions) expect(q.video).toBeNull();
+  });
+});

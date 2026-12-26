@@ -121,7 +121,7 @@ export async function examView(exam: Exam) {
     result: exam.result ? { score: exam.result.score, total: exam.result.total, percent: exam.result.percent, passed: exam.result.passed, unanswered: exam.result.unanswered, timed_out: exam.result.timedOut, time_taken_seconds: exam.result.timeTakenSec, by_concept: exam.result.byConcept } : null,
     review: questions.map((q, i) => {
       const picked = chosen.get(q._id);
-      return { number: i + 1, id: q._id, question: q.question, options: q.options, your_answer: picked === undefined || picked === null ? null : q.options[picked], correct_answer: q.options[q.answerIndex], correct: picked === q.answerIndex, explanation: q.explanation, concept: q.concept };
+      return { number: i + 1, id: q._id, question: q.question, options: q.options, your_answer: picked === undefined || picked === null ? null : q.options[picked], correct_answer: q.options[q.answerIndex], correct: picked === q.answerIndex, explanation: q.explanation, concept: q.concept, video: q.video ?? null };
     }),
   };
 }

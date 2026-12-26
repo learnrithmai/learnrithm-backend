@@ -9,6 +9,7 @@
  *  - gradeAttempt: scores answers, records them as evidence, and returns the
  *    student's updated mastery for the concepts involved.
  */
+import { videosFor, type VideoRef } from './videos';
 import path from 'node:path';
 import { z } from 'zod';
 import openaiService, { type OpenAIUsage } from '@/services/openai/openaiService';
@@ -208,6 +209,8 @@ export interface GenerateInput {
   difficulty: Difficulty;
   level?: string | null;
   topic?: string | null;
+  /** False leaves out the explanation videos. */
+  videos?: boolean;
 }
 
 export async function generateQuestions(ctx: ActionContext, input: GenerateInput) {
@@ -245,6 +248,9 @@ export async function generateQuestions(ctx: ActionContext, input: GenerateInput
   const billed = await recordAction(ctx, { kind: 'questions', usage, promptChars: ask.length + QUESTION_PROMPT.length, outputChars: content.length, input: `${input.filename} (${input.count} questions)`, output: `${questions.length} questions on ${parsed.topic}`, startedAt, error: questions.length ? undefined : 'no usable questions' });
   if (!questions.length) throw new DevApiError(502, 'upstream_error', 'No usable questions could be written from these notes. Please try again.');
 
+  // One short video per idea, to show when a student gets that idea wrong. Best effort and free: see videos.ts.
+  const videos = input.videos === false ? new Map<string, VideoRef>() : await videosFor(questions.map((x) => x.concept), { topic: parsed.topic, level: input.level });
+
   const now = Date.now();
   const doc: LearnDocument = {
     _id: newId('doc'),
@@ -261,7 +267,7 @@ export async function generateQuestions(ctx: ActionContext, input: GenerateInput
   await store.colls.documents.insert(doc);
   const saved: LearnQuestion[] = [];
   for (const [order, q] of questions.entries()) {
-    const row: LearnQuestion = { _id: newId('q'), partnerId: ctx.partner._id, endUserId: ctx.endUserId, documentId: doc._id, order, createdAt: now, ...q };
+    const row: LearnQuestion = { _id: newId('q'), partnerId: ctx.partner._id, endUserId: ctx.endUserId, documentId: doc._id, order, createdAt: now, ...q, video: videos.get(q.concept.trim()) ?? null };
     await store.colls.questions.insert(row);
     saved.push(row);
   }
@@ -269,7 +275,7 @@ export async function generateQuestions(ctx: ActionContext, input: GenerateInput
 }
 
 export function questionView(q: LearnQuestion) {
-  return { id: q._id, type: 'mcq', question: q.question, options: q.options, answer: q.options[q.answerIndex], answer_index: q.answerIndex, explanation: q.explanation, difficulty: q.difficulty, concept: q.concept };
+  return { id: q._id, type: 'mcq', question: q.question, options: q.options, answer: q.options[q.answerIndex], answer_index: q.answerIndex, explanation: q.explanation, difficulty: q.difficulty, concept: q.concept, video: q.video ?? null };
 }
 
 // ── Scoring ─────────────────────────────────────────────────────────────────
@@ -335,6 +341,8 @@ export async function gradeAttempt(partnerId: string, endUserId: string, answers
       correct_answer: r.q.options[r.q.answerIndex],
       explanation: r.q.explanation,
       concept: r.q.concept,
+      // Worth showing under a wrong answer.
+      video: r.q.video ?? null,
     })),
     concepts: snapshots.map((s) => ({ concept: s.concept, mastery: s.mastery, learned: s.learned, confidence: s.confidence, attempts: s.attempts, trend: s.trend, next_review_at: new Date(s.nextReviewAt).toISOString() })),
     weak_concepts: mastery.weak_concepts,

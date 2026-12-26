@@ -321,6 +321,8 @@ const documentBody = z.object({
   topic: z.string().trim().min(1).max(120).optional(),
   text: z.string().max(400_000).optional(),
   filename: z.string().trim().max(200).optional(),
+  // "false" (or false) leaves out the explanation videos.
+  videos: z.preprocess((v) => (v === 'false' ? false : v === 'true' ? true : v), z.boolean().optional()),
 });
 const courseBody = z
   .object({
@@ -354,6 +356,8 @@ const snapBody = z.object({
   note: z.string().trim().max(500).optional(),
   level: z.string().trim().min(1).max(40).optional(),
   image_base64: z.string().max(12_000_000).optional(),
+  // "false" (or false) leaves out the explanation videos.
+  videos: z.preprocess((v) => (v === 'false' ? false : v === 'true' ? true : v), z.boolean().optional()),
 });
 const examBody = z
   .object({
@@ -812,7 +816,7 @@ export function createDeveloperRouter(): Router {
       const releaseHold = await holdFunds(partner, HOLD.questions());
       try {
         await reserveMessage(partner, body.user.id);
-        const out = await generateQuestions({ partner, keyId, via, endUserId: body.user.id }, { ...source, count: body.num_questions, difficulty: body.difficulty, level: body.level, topic: body.topic });
+        const out = await generateQuestions({ partner, keyId, via, endUserId: body.user.id }, { ...source, count: body.num_questions, difficulty: body.difficulty, level: body.level, topic: body.topic, videos: body.videos });
         res.status(201).json({
           ...documentView(out.doc),
           extracted_text_preview: out.doc.text.slice(0, 400),
@@ -1017,7 +1021,7 @@ export function createDeveloperRouter(): Router {
       if (!image?.length) throw new DevApiError(400, 'invalid_image', 'Send the photo in a form field named "image", or as "image_base64" in JSON.');
       await reserveMessage(partner, body.user.id);
       await devStore().recordEndUser(partner._id, body.user.id, body.user, { messages: 0, promptTokens: 0, completionTokens: 0, costMicros: 0 });
-      res.json(await solveSnap({ partner, keyId, via, endUserId: body.user.id }, { image, note: body.note ?? null, level: body.level ?? null }));
+      res.json(await solveSnap({ partner, keyId, via, endUserId: body.user.id }, { image, note: body.note ?? null, level: body.level ?? null, videos: body.videos }));
     }),
   );
 

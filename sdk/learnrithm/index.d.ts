@@ -27,7 +27,9 @@ export interface AskResult {
 export interface WeakTopic { topic: string; source: 'partner' | 'chat'; added_at: string }
 export interface Session { token: string; expires_at: string; expires_in: number; partner_id: string }
 
-export interface Question { id: string; type: 'mcq'; question: string; options: string[]; answer: string; answer_index: number; explanation: string; difficulty: 'easy' | 'medium' | 'hard'; concept: string }
+/** A short YouTube video that explains an idea. Show it under a wrong answer, or with a lesson. */
+export interface Video { id: string; title: string; channel: string; url: string; embed_url: string; thumbnail: string }
+export interface Question { id: string; type: 'mcq'; question: string; options: string[]; answer: string; answer_index: number; explanation: string; difficulty: 'easy' | 'medium' | 'hard'; concept: string; video: Video | null }
 export interface ConceptMastery {
   concept: string;
   /** Learned, capped until practised on 3 separate days, times what is still remembered. */
@@ -110,7 +112,7 @@ export declare class Learnrithm {
   clearWeakTopics(userId: string, topic?: string): Promise<{ user_id: string; weak_topics: WeakTopic[] }>;
   createQuestions(
     source: { text: string; filename?: string } | { file: Uint8Array | Blob; filename: string },
-    options: { user: string | EndUser; questions?: number; difficulty?: 'easy' | 'medium' | 'hard' | 'mixed'; level?: string; topic?: string },
+    options: { user: string | EndUser; questions?: number; difficulty?: 'easy' | 'medium' | 'hard' | 'mixed'; level?: string; topic?: string; videos?: boolean },
   ): Promise<{ document_id: string; topic: string; questions: Question[]; [key: string]: unknown }>;
   questions(documentId: string): Promise<{ document_id: string; questions: Question[] }>;
   submitAnswers(user: string | EndUser, answers: Array<{ question_id: string; answer: string | number }>): Promise<any>;

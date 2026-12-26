@@ -10,6 +10,7 @@
  *
  * Both call the model, so both hold funds first and log through recordAction.
  */
+import { videoFor } from './videos';
 import { z } from 'zod';
 import openaiService from '@/services/openai/openaiService';
 import { tutorModel } from './config';
@@ -198,7 +199,7 @@ const rawSnap = z.object({
   problem: z.string().trim().max(400).optional(),
 });
 
-export async function solveSnap(ctx: ActionContext, input: { image: Buffer; note?: string | null; level?: string | null }) {
+export async function solveSnap(ctx: ActionContext, input: { image: Buffer; note?: string | null; level?: string | null; videos?: boolean }) {
   const type = imageType(input.image);
   if (!type) throw new DevApiError(400, 'invalid_image', 'Send a JPEG, PNG or WebP photo.');
   if (input.image.length > SNAP_LIMITS.maxBytes) throw new DevApiError(413, 'file_too_large', 'This photo is too large. The limit is 8 MB.');
@@ -229,5 +230,7 @@ export async function solveSnap(ctx: ActionContext, input: { image: Buffer; note
   if (out.readable === false || !out.question || !out.steps?.length) {
     throw new DevApiError(422, 'unreadable_image', out.problem || 'No question could be read from this photo. Take it closer, in good light, with the whole question in view.');
   }
-  return { id: billed.id, question: out.question, subject: out.subject || null, concept: out.concept || null, steps: out.steps, answer: out.answer ?? null, usage: billed.usage, cost_usd: billed.cost_usd };
+  // A short video on the idea behind the question, for the student who wants it explained aloud.
+  const video = input.videos === false ? null : await videoFor(out.concept || out.subject, { topic: out.subject, level: input.level });
+  return { id: billed.id, question: out.question, subject: out.subject || null, concept: out.concept || null, steps: out.steps, answer: out.answer ?? null, video, usage: billed.usage, cost_usd: billed.cost_usd };
 }
