@@ -51,6 +51,9 @@ describe("math steps", () => {
     expect(parseLine("a=(v-u)/t").tex).toBe("a = \\frac{v-u}{t}");
     expect(parseLine("theta = 45 deg").tex).toBe("\\theta = 45^{\\circ}");
     expect(parseLine("x^2 <= 9").tex).toContain("\\le");
+    // Brackets the model wrote must survive: (x-2)(x-3) is not x-2x-3.
+    expect(parseLine("(x-2)(x-3)=0").tex).toBe("\\left(x-2\\right) \\left(x-3\\right) = 0");
+    expect(parseLine("(2x+1)/(x-1)").tex).toBe("\\frac{2 x+1}{x-1}");
     expect(formatNumber(2.5)).toBe("2.5");
     expect(formatNumber(3.0000000001)).toBe("3");
   });

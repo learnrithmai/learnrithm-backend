@@ -106,7 +106,7 @@ export function buildPlot(req: PlotRequest): PlotRender {
         if (!Number.isFinite(y)) continue;
       }
       // Clamp far-off-screen values so the SVG stays small; the view clips them.
-      cur.push([round(x), round(Math.max(y0 - span, Math.min(y1 + span, y)))]);
+      cur.push([round4(x), round4(Math.max(y0 - span, Math.min(y1 + span, y)))]);
     }
     if (cur.length > 1) segments.push(cur);
     return { tex: `y = ${toTex(fn.node)}`, label: fn.label, segments };
@@ -147,6 +147,11 @@ export function buildPlot(req: PlotRequest): PlotRender {
   }
 
   return { view: { x: [x0, x1], y: [round(y0), round(y1)] }, curves, points: dedupe(points).slice(0, 12) };
+}
+
+/** Curve vertices only need screen precision; keeps the payload small. */
+function round4(v: number): number {
+  return Math.round(v * 1e4) / 1e4;
 }
 
 function round(v: number): number {

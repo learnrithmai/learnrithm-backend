@@ -133,6 +133,13 @@ function symbolTex(name: string): string {
   return sub.length ? `${b}_{${sub.join("")}}` : b;
 }
 
+function unwrapTex(node: MathNode, options: object): string {
+  if (node.type === "ParenthesisNode") {
+    return (node as unknown as { content: MathNode }).content.toTex(options);
+  }
+  return node.toTex(options);
+}
+
 const texHandler = (node: MathNode, options: object): string | undefined => {
   if (node.type === "SymbolNode") {
     return symbolTex((node as unknown as { name: string }).name);
@@ -165,11 +172,21 @@ const texHandler = (node: MathNode, options: object): string | undefined => {
       const bTex = b.toTex(options);
       return `${a.toTex(options)}${bTex.startsWith("^") ? "" : " "}${bTex}`;
     }
+    // A fraction bar and an exponent already group their contents: brackets the
+    // model wrote around a numerator, denominator or exponent are not shown.
+    if (op.fn === "divide" && op.args.length === 2) {
+      return `\\frac{${unwrapTex(op.args[0], options)}}{${unwrapTex(op.args[1], options)}}`;
+    }
+    if (op.fn === "pow" && op.args.length === 2) {
+      return `{${op.args[0].toTex(options)}}^{${unwrapTex(op.args[1], options)}}`;
+    }
   }
   return undefined;
 };
 
-const TEX_OPTIONS = { parenthesis: "auto", implicit: "hide", handler: texHandler } as const;
+// "keep": print the brackets the model wrote. "auto" drops brackets mathjs thinks
+// are redundant, which turns (x-2)(x-3) into "x-2x-3" under implicit multiplication.
+const TEX_OPTIONS = { parenthesis: "keep", implicit: "hide", handler: texHandler } as const;
 
 export function toTex(node: MathNode): string {
   return node.toTex(TEX_OPTIONS as unknown as object);
