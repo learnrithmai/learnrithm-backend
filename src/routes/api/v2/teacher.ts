@@ -17,8 +17,9 @@ import {
   teacherHeartbeatHandler,
   teacherTokenHandler,
   teacherTurnHandler,
+  teacherVoiceHandler,
 } from "@/controllers/teacher-controller";
-import { teacherRateLimiter } from "@/middleware/rateLimiter/teacherRateLimiter";
+import { teacherRateLimiter, teacherVoiceRateLimiter } from "@/middleware/rateLimiter/teacherRateLimiter";
 
 const router = Router({ mergeParams: true });
 
@@ -31,5 +32,7 @@ router.post("/turn", asyncWrapper(teacherTurnHandler));
 router.post("/heartbeat", asyncWrapper(teacherHeartbeatHandler));
 router.post("/token", asyncWrapper(teacherTokenHandler));
 router.post("/session/settle", asyncWrapper(settleTeacherSessionHandler));
+// Voice for quizzes (read questions aloud, hear answers): its own, looser limit.
+router.post("/voice", teacherVoiceRateLimiter, asyncWrapper(teacherVoiceHandler));
 
 export default router;

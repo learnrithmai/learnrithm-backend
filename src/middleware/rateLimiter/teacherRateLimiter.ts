@@ -16,11 +16,22 @@ const limiter = new RateLimiterMemory({
   duration: 3600,
 });
 
-export const teacherRateLimiter = async (
+/** Voice tokens for quizzes: one per quiz (plus a refresh every 30 min). */
+const voiceLimiter = new RateLimiterMemory({
+  keyPrefix: "teacher_voice",
+  points: isDevelopment ? 300 : 60,
+  duration: 3600,
+});
+
+export const teacherRateLimiter = (req: Request, res: Response, next: NextFunction) => limit(limiter, req, res, next);
+export const teacherVoiceRateLimiter = (req: Request, res: Response, next: NextFunction) => limit(voiceLimiter, req, res, next);
+
+async function limit(
+  rl: RateLimiterMemory,
   req: Request,
   res: Response,
   next: NextFunction,
-): Promise<void> => {
+): Promise<void> {
   try {
     // req.user is set by frontendSessionAuth (mount-level) before this runs.
     const user = req.user as { id?: string } | undefined;
@@ -31,7 +42,7 @@ export const teacherRateLimiter = async (
       return;
     }
 
-    await limiter.consume(user.id);
+    await rl.consume(user.id);
 
     next();
   } catch (error) {
@@ -46,8 +57,8 @@ export const teacherRateLimiter = async (
     const retryAfterSec = Math.ceil(rlRes.msBeforeNext / 1000);
     res.setHeader("Retry-After", retryAfterSec);
     res.status(429).json({
-      error: "Too many classes started",
+      error: "Too many requests. Try again later.",
       retryAfter: retryAfterSec,
     });
   }
-};
+}

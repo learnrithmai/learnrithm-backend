@@ -518,3 +518,30 @@ export const settleTeacherSessionHandler = async (req: Request, res: Response): 
   const { billing, daily } = await settle(user, session, Date.now());
   res.json({ success: true, billing, daily, allowance: await getAllowance(user) });
 };
+
+/**
+ * Voice for a quiz: the student's teacher voice and a short-lived Cartesia token, so the
+ * quiz can read questions aloud and hear spoken answers. No class is opened: the quiz
+ * itself is marked in the app as before. Ask again for a fresh token before this one ends.
+ */
+export const VOICE_QUIZ_TOKEN_SECONDS = 30 * 60;
+export const teacherVoiceHandler = async (req: Request, res: Response): Promise<void> => {
+  const user = req.user as SafeUser & { country?: string | null; language?: string | null };
+  const allowance = await getAllowance(user);
+  if (!allowance.free && allowance.totalSeconds < 60) {
+    res.status(402).json({ error: "You've used your AI Teacher minutes.", code: "NO_TEACHER_MINUTES" });
+    return;
+  }
+  try {
+    const token = await mintCartesiaToken(VOICE_QUIZ_TOKEN_SECONDS);
+    const voice = pickTeacherVoice({ country: user.country, language: user.language });
+    res.json({
+      success: true,
+      voice: voiceConfig({ voice }),
+      cartesia: { token: token.token, expiresAt: token.expiresAtMs },
+    });
+  } catch (err) {
+    logger.error("teacher", `voice token mint failed: ${err instanceof Error ? err.message : err}`);
+    res.status(err instanceof CartesiaError ? err.status : 502).json({ error: "The teacher's voice is unavailable right now." });
+  }
+};
