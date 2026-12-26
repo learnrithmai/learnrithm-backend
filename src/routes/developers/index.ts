@@ -29,6 +29,7 @@ import { DASH_PREFIX, changePassword, isEmailVerified, login, logout, requestPas
 import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, setWebhook, webhookView } from '@/services/developerApi/webhooks';
 import { applyConfiguredGrants, createCheckout, createLocalCheckout, reconcilePendingTopups, settlePaystackTopup, thankForCredits } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
+import { sendWebhookChangedEmail } from '@/services/developerApi/emails';
 import { listApiErrors, newRequestId, recordApiError } from '@/services/developerApi/errors';
 import { startRateRefresh } from '@/services/developerApi/fxRate';
 import { receiptFileName, receiptFor, renderReceiptPdf } from '@/services/developerApi/receipts';
@@ -196,6 +197,12 @@ async function balanceFor(partner: Partner) {
     transactions: ledger.map((e) => ({ id: e._id, type: e.type, amount_usd: microsToUsd(e.amountMicros), provider: e.provider, note: e.note, at: iso(e.at), receipt: e.type === 'topup' })),
   };
 }
+
+/** The webhook address, the events wanted, or both. Events: a list of names, or "*" for all. */
+const webhookBody = z
+  .object({ url: z.string().min(1).max(500).optional(), events: z.union([z.literal('*'), z.literal('all'), z.array(z.string().max(60)).max(50)]).optional() })
+  .strict()
+  .refine((b) => b.url !== undefined || b.events !== undefined, { message: 'Send "url", "events", or both.' });
 
 /**
  * Starts a top-up. Either `{ amount_usd }`, or `{ amount, currency? }` in the developer's own currency
@@ -617,9 +624,9 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
   dash.post(
     '/webhook',
     asyncWrapper(async (req: Request, res: Response) => {
-      const { url } = z.object({ url: z.string().min(1).max(500) }).strict().parse(req.body);
+      const body = webhookBody.parse(req.body);
       requireVerifiedEmail(dashOf(res).account);
-      res.json(await setWebhook(dashOf(res).partner, url));
+      res.json(await setWebhook(dashOf(res).partner, body));
     }),
   );
   dash.post('/webhook/rotate', asyncWrapper(async (_req, res) => void res.json(await rotateWebhookSecret(dashOf(res).partner))));
@@ -1223,6 +1230,36 @@ export function createDeveloperRouter(): Router {
   v1.get('/me', secret, asyncWrapper(async (req, res) => void res.json(partnerView(auth(req).partner))));
   v1.get('/usage', secret, asyncWrapper(async (req, res) => void res.json(await usageFor(auth(req).partner, req))));
   v1.get('/logs', secret, asyncWrapper(async (req, res) => void res.json(await logsFor(auth(req).partner, req))));
+  // Webhooks from your own code: the same as the dashboard's Webhooks page, with a secret key.
+  v1.get('/webhook', secret, asyncWrapper(async (req, res) => void res.json({ ...webhookView(auth(req).partner), deliveries: await listDeliveries(auth(req).partner._id) })));
+  v1.post(
+    '/webhook',
+    json,
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      const { partner } = auth(req);
+      const body = webhookBody.parse(req.body);
+      const out = await setWebhook(partner, body);
+      // A key moving where events go is worth telling the owner about (a stolen key could do it).
+      if (out.url !== (partner.webhookUrl ?? null)) {
+        void devStore()
+          .accountForPartner(partner._id)
+          .then((account) => (account?.email ?? partner.email ? sendWebhookChangedEmail((account?.email ?? partner.email) as string, account?.name ?? partner.name, out.url) : undefined))
+          .catch(() => undefined);
+      }
+      res.json(out);
+    }),
+  );
+  v1.post('/webhook/rotate', json, secret, asyncWrapper(async (req, res) => void res.json(await rotateWebhookSecret(auth(req).partner))));
+  v1.post('/webhook/test', json, secret, asyncWrapper(async (req, res) => void res.json(await sendTestWebhook(auth(req).partner))));
+  v1.delete(
+    '/webhook',
+    secret,
+    asyncWrapper(async (req: Request, res: Response) => {
+      await removeWebhook(auth(req).partner);
+      res.json({ removed: true });
+    }),
+  );
   v1.get('/errors', secret, asyncWrapper(async (req, res) => void res.json(await errorsFor(auth(req).partner, req))));
   v1.get('/users', secret, asyncWrapper(async (req, res) => void res.json(await usersFor(auth(req).partner, req))));
   v1.get(

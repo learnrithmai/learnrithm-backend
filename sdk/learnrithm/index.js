@@ -276,6 +276,29 @@ class Learnrithm {
   async logs(options) {
     return (await this._request('GET', '/logs' + query(options))).json();
   }
+  /** Your webhook: address, whether a secret exists, the events you are subscribed to, and recent deliveries. */
+  async webhook() {
+    return (await this._request('GET', '/webhook')).json();
+  }
+  /**
+   * Set the address your server receives events on, the events you want, or both:
+   * setWebhook({ url: 'https://…', events: ['course.ready', 'credits.low'] }). events: '*' means all.
+   * The first time, the answer carries "secret" (whsec_…): keep it in your server environment.
+   */
+  async setWebhook(options) {
+    return (await this._request('POST', '/webhook', options || {})).json();
+  }
+  /** A new signing secret. The old one stops working at once. */
+  async rotateWebhookSecret() {
+    return (await this._request('POST', '/webhook/rotate', {})).json();
+  }
+  /** Sends a "ping" event to your address and says whether your server accepted it. */
+  async testWebhook() {
+    return (await this._request('POST', '/webhook/test', {})).json();
+  }
+  async removeWebhook() {
+    return (await this._request('DELETE', '/webhook')).json();
+  }
   /** Requests of yours that the API refused, newest first, with a count per error code. Options: { days, limit, before, code }. */
   async errors(options) {
     return (await this._request('GET', '/errors' + query(options))).json();

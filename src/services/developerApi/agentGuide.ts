@@ -76,7 +76,7 @@ Non-negotiable:
 Do it well:
 - Reuse the project's own HTTP client, error type, logger, validation and UI components. Match its style.
 - Put all Learnrithm calls in one server module (a small client wrapper) so the key and base URL live in one place. In Node, use the package: npm i learnrithm.
-- "user" must be the app's stable user id (never an email that can change). Send name once if you have it. Send "level" (exam or grade) whenever the app knows it: answers and questions are pitched to it.
+- Students are never signed in to Learnrithm and never need an account with it. Whoever the app has signed in (email and password, Google, Apple, a school login, anything) is passed as "user": take the app's own stable user id from the verified session on the server (the database id, or the provider's "sub"; never an email that can change, never an id sent by the client) and send { "id", "name", "email" } the first time. The same id on every call is how Learnrithm recognises the student: their chat memory, mastery, streak and usage all hang on it. A new id is simply a new student; nothing has to be created first. Send "level" (exam or grade) whenever the app knows it: answers and questions are pitched to it.
 - Chat: stream it; pass session_id so Kito remembers (one id per conversation, e.g. "<userId>:<lessonId>"); pass context describing what is on screen; render markdown; show suggested_topics as tappable follow-ups.
 - Handle every error by its code, not by its text. At minimum: 402 insufficient_credits (tell staff, show the student a calm "try later"), 429 (wait for Retry-After, then retry once), 502 upstream_error (retry once), 404 *_not_found, 409 already_submitted and course_in_progress. Log error.request_id.
 - Courses are written in the background: return at once, then poll GET /v1/courses/ID every 3 to 5 seconds or use the course.ready webhook. Show lessons as they arrive.
@@ -109,7 +109,7 @@ import Learnrithm from 'learnrithm';
 const kito = new Learnrithm(process.env.LEARNRITHM_API_KEY);
 const { reply } = await kito.ask('What is photosynthesis?', { user: 'student_42', level: 'WAEC', session: 'student_42:lesson_7' });
 for await (const text of kito.stream('Explain it again', { user: 'student_42', session: 'student_42:lesson_7' })) write(text);
-Methods mirror the endpoints below: createQuestions, submitAnswers, recordResults, mastery, insights, createCourse, course, completeLesson, createFlashcards, dueFlashcards, reviewFlashcard, snap, startExam, submitExam, createStudyPlan, studyPlanToday, completeStudyTask, streak, checkInStreak, createAssignment, submitAssignment, notifications, usage, logs, errors, users, balance, createWidgetToken. A failed call throws LearnrithmError with .code, .status and .requestId.
+Methods mirror the endpoints below (also webhook, setWebhook, rotateWebhookSecret, testWebhook, removeWebhook): createQuestions, submitAnswers, recordResults, mastery, insights, createCourse, course, completeLesson, createFlashcards, dueFlashcards, reviewFlashcard, snap, startExam, submitExam, createStudyPlan, studyPlanToday, completeStudyTask, streak, checkInStreak, createAssignment, submitAssignment, notifications, usage, logs, errors, users, balance, createWidgetToken. A failed call throws LearnrithmError with .code, .status and .requestId.
 
 ## Chat
 POST /v1/chat
@@ -171,8 +171,17 @@ GET /v1/assignments/ID   GET /v1/assignments?user=ID   POST /v1/assignments/ID/s
 GET /v1/users/ID/notifications -> [{ "id", "type": assignment_overdue | assignment_due | streak_at_risk | review_due | struggling | course_ready | course_continue, "priority", "title", "body", "data" }]   GET /v1/notifications?limit=50 for all recent students in one call
 Learnrithm never contacts students. The app sends these through its own channel; "id" is stable while the reason holds, so store sent ids and skip repeats.
 
-## Webhooks (optional)
-One https address, set in the dashboard. Events: course.ready, course.failed, assignment.submitted, exam.submitted, streak.milestone, credits.added, credits.low, credits.exhausted, ping. Body { "id", "type", "created_at", "data" }.
+## Webhooks (optional; saves polling)
+Learnrithm POSTs events to one https address on the developer's server. Set it up from code with the API key (or on the dashboard's Webhooks page):
+1. Add a route on the server that accepts POST with the RAW body (no JSON parsing before the signature check).
+2. Register it and choose the events:
+   POST /v1/webhook   { "url": "https://app.example.com/learnrithm/webhook", "events": ["course.ready", "course.failed", "credits.low"] }   ("events": "*" for all; leave it out to keep the current choice)
+   -> { "url", "secret": "whsec_…" (only the first time: store it as LEARNRITHM_WEBHOOK_SECRET in the server environment, never in code), "subscribed_events": [..] }
+3. POST /v1/webhook/test sends a "ping" event and reports { "delivered", "http_status", "error" }: use it to prove the route works.
+GET /v1/webhook -> { "url", "has_secret", "subscribed_events", "events": [{ "type", "description", "subscribed" }], "deliveries": [recent attempts] }
+POST /v1/webhook { "events": [..] } changes the subscription only.   POST /v1/webhook/rotate -> a new secret (the old one stops working at once).   DELETE /v1/webhook
+Subscribe only to what the product acts on: course.ready and course.failed if it builds courses; assignment.submitted and exam.submitted for a teacher view; streak.milestone for rewards; credits.low and credits.exhausted to alert staff; credits.added to confirm payments. Register once (a setup script or deploy step), not on every server start. The account owner is emailed when a key changes the address.
+Events: course.ready, course.failed, assignment.submitted, exam.submitted, streak.milestone, credits.added, credits.low, credits.exhausted, ping (the test event, always sent). Body { "id", "type", "created_at", "data" }.
 Verify on the RAW body: webhook-signature = "v1," + base64(HMAC_SHA256(key, webhook-id + "." + webhook-timestamp + "." + body)), key = base64-decode of the secret without "whsec_". Reject timestamps older than 5 minutes. Answer 2xx within 5 seconds; retries reuse the same webhook-id, so handle each id once.
 
 ## Widget (no UI work)

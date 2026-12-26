@@ -88,16 +88,46 @@ export function parseWebhookUrl(input: string): URL {
   return url;
 }
 
-export function webhookView(partner: Partner) {
-  return { url: partner.webhookUrl ?? null, has_secret: !!partner.webhookSecret, events: Object.entries(WEBHOOK_EVENTS).map(([type, description]) => ({ type, description })) };
+/** Events an account can choose between. "ping" is the test event: it is always sent and is not a choice. */
+export const SUBSCRIBABLE_EVENTS = (Object.keys(WEBHOOK_EVENTS) as WebhookEventType[]).filter((type) => type !== 'ping');
+
+/** The events an account receives: its own choice, or all of them when it has never chosen. */
+export function subscribedEvents(partner: Pick<Partner, 'webhookEvents'>): WebhookEventType[] {
+  const chosen = partner.webhookEvents;
+  return Array.isArray(chosen) ? SUBSCRIBABLE_EVENTS.filter((type) => chosen.includes(type)) : [...SUBSCRIBABLE_EVENTS];
 }
 
-/** Sets or changes the address. The signing secret is created on first set and returned once. */
-export async function setWebhook(partner: Partner, urlInput: string): Promise<{ url: string; secret: string | null }> {
-  const url = parseWebhookUrl(urlInput).toString();
+/** Checks a list of event names sent by a caller. "*" (or "all") means every event. */
+export function parseEvents(input: unknown): WebhookEventType[] {
+  if (input === '*' || input === 'all') return [...SUBSCRIBABLE_EVENTS];
+  if (!Array.isArray(input) || input.length > 50) throw new DevApiError(400, 'invalid_request', `events: send a list of event names, or "*" for all. The events are: ${SUBSCRIBABLE_EVENTS.join(', ')}.`);
+  if (input.includes('*')) return [...SUBSCRIBABLE_EVENTS];
+  const unknown = input.filter((e) => typeof e !== 'string' || !(SUBSCRIBABLE_EVENTS as string[]).includes(e));
+  if (unknown.length) throw new DevApiError(400, 'invalid_request', `events: unknown event ${JSON.stringify(String(unknown[0]).slice(0, 40))}. The events are: ${SUBSCRIBABLE_EVENTS.join(', ')}.`);
+  return SUBSCRIBABLE_EVENTS.filter((type) => input.includes(type));
+}
+
+export function webhookView(partner: Partner) {
+  const subscribed = subscribedEvents(partner);
+  return {
+    url: partner.webhookUrl ?? null,
+    has_secret: !!partner.webhookSecret,
+    subscribed_events: subscribed,
+    events: Object.entries(WEBHOOK_EVENTS).map(([type, description]) => ({ type, description, subscribed: type === 'ping' || subscribed.includes(type as WebhookEventType) })),
+  };
+}
+
+/**
+ * Sets or changes the address, the subscribed events, or both. The signing secret is created the first time an
+ * address is set and returned once.
+ */
+export async function setWebhook(partner: Partner, input: { url?: string; events?: unknown }): Promise<{ url: string; secret: string | null; subscribed_events: WebhookEventType[] }> {
+  const url = input.url === undefined ? partner.webhookUrl : parseWebhookUrl(input.url).toString();
+  if (!url) throw new DevApiError(400, 'no_webhook', 'Send "url": the https address on your server that will receive events.');
+  const events = input.events === undefined ? undefined : parseEvents(input.events);
   const secret = partner.webhookSecret ? null : newSecret();
-  await devStore().colls.partners.findAndModify({ _id: partner._id }, { $set: { webhookUrl: url, ...(secret ? { webhookSecret: seal(secret) } : {}) } });
-  return { url, secret };
+  await devStore().colls.partners.findAndModify({ _id: partner._id }, { $set: { webhookUrl: url, ...(events ? { webhookEvents: events } : {}), ...(secret ? { webhookSecret: seal(secret) } : {}) } });
+  return { url, secret, subscribed_events: events ?? subscribedEvents(partner) };
 }
 export async function rotateWebhookSecret(partner: Partner): Promise<{ secret: string }> {
   if (!partner.webhookUrl) throw new DevApiError(400, 'no_webhook', 'Set a webhook address first.');
@@ -106,7 +136,7 @@ export async function rotateWebhookSecret(partner: Partner): Promise<{ secret: s
   return { secret };
 }
 export async function removeWebhook(partner: Partner): Promise<void> {
-  await devStore().colls.partners.findAndModify({ _id: partner._id }, { $set: { webhookUrl: null, webhookSecret: null } });
+  await devStore().colls.partners.findAndModify({ _id: partner._id }, { $set: { webhookUrl: null, webhookSecret: null, webhookEvents: null } });
 }
 export async function listDeliveries(partnerId: string, limit = 20) {
   const rows = (await devStore().colls.webhookDeliveries.find({ partnerId }, { sort: { at: -1 }, limit })) as WebhookDelivery[];
@@ -201,7 +231,8 @@ async function deliver(partner: Partner, type: WebhookEventType, data: Record<st
 export function emitWebhook(partnerId: string, type: WebhookEventType, data: Record<string, unknown>): void {
   void (async () => {
     const partner = await devStore().getPartner(partnerId);
-    if (partner?.enabled && partner.webhookUrl) await deliver(partner, type, data, RETRY_DELAYS_MS.length);
+    // Only what the account subscribed to is sent (and nothing is recorded for the rest).
+    if (partner?.enabled && partner.webhookUrl && (type === 'ping' || subscribedEvents(partner).includes(type))) await deliver(partner, type, data, RETRY_DELAYS_MS.length);
   })().catch((error) => logger.error('DeveloperApi', `webhook ${type} failed: ${error instanceof Error ? error.message : String(error)}`));
 }
 

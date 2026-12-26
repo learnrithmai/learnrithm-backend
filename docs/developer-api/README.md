@@ -164,6 +164,7 @@ The widget only works on the sites registered for your account. Try it at
 | `POST /v1/billing/checkout` `{ "amount": 2000 }` | The same, in your own currency (`topup.currency` on the balance, or send `currency`). Converted to dollars of credit at the day's rate |
 | `POST /v1/billing/checkout` `{ "amount_usd": 20 }` | Returns a `checkout_url` to pay. No fixed minimum on Paystack (about ₦100); $1 on Polar; up to $5,000. `GET /v1/balance` gives `min_topup_usd` |
 | `video` on answers | Questions, marked answers, exam reviews, course lessons and snap answers carry `video`: `{ id, title, channel, url, embed_url, thumbnail }` or `null`. Send `"videos": false` to leave them out |
+| `GET /v1/webhook`, `POST /v1/webhook` `{ url, events }`, `POST /v1/webhook/test`, `POST /v1/webhook/rotate`, `DELETE /v1/webhook` | Set up the webhook with an API key: the address, which events to receive (`"*"` for all), a test event, a new secret. The owner is emailed when a key changes the address |
 | `GET /v1/errors` | Requests of yours that the API refused (code, message, route, student, request id), newest first, with a count per code. `days`, `limit`, `before`, `code` |
 | `GET /v1/billing/receipts/:id` | The PDF receipt of one payment (`id` is the transaction id from the balance, where `receipt` is true) |
 | `GET /v1/me` | Your account and limits |

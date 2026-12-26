@@ -91,6 +91,7 @@ export interface Mastery {
   concepts: ConceptMastery[];
 }
 
+export type WebhookEvent = 'course.ready' | 'course.failed' | 'assignment.submitted' | 'exam.submitted' | 'streak.milestone' | 'credits.added' | 'credits.low' | 'credits.exhausted';
 export declare class LearnrithmError extends Error {
   code: string;
   status: number;
@@ -149,6 +150,12 @@ export declare class Learnrithm {
   notifications(): Promise<{ students_checked: number; students: Array<{ user_id: string; name: string | null; email: string | null; notifications: StudentNotification[] }> }>;
   usage(options?: { days?: number }): Promise<any>;
   logs(options?: { limit?: number; before?: string; user?: string }): Promise<any>;
+  webhook(): Promise<{ url: string | null; has_secret: boolean; subscribed_events: WebhookEvent[]; events: Array<{ type: string; description: string; subscribed: boolean }>; deliveries: any[] }>;
+  /** Set the address, the events you want ('*' for all), or both. "secret" is returned the first time only. */
+  setWebhook(options: { url?: string; events?: WebhookEvent[] | '*' }): Promise<{ url: string; secret: string | null; subscribed_events: WebhookEvent[] }>;
+  rotateWebhookSecret(): Promise<{ secret: string }>;
+  testWebhook(): Promise<{ delivered: boolean; http_status: number | null; duration_ms: number; error: string | null }>;
+  removeWebhook(): Promise<{ removed: boolean }>;
   /** Requests of yours that the API refused, newest first, with a count per error code. */
   errors(options?: { days?: number; limit?: number; before?: string; code?: string }): Promise<{ days: number; errors: ApiErrorEntry[]; by_code: Array<{ code: string; status: number; count: number; last_at: string; message: string }>; next_before: string | null }>;
   users(options?: { limit?: number; offset?: number; sort?: 'recent' | 'cost' | 'messages' }): Promise<any>;

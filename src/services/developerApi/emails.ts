@@ -122,3 +122,15 @@ export function sendCreditsEmail(to: string, input: Parameters<typeof creditsLet
   const sender = input.kind === 'payment' ? { from: `${founder.name} <${billingSender().email}>`, replyTo: billingSender().email } : { from: `${founder.name} <${developerSender().email}>`, replyTo: founder.email };
   return send(to, subject, html, text, `${dashboardUrl()}/#billing`, sender, receipt ? [{ ...receipt, contentType: 'application/pdf' }] : undefined);
 }
+
+/**
+ * Sent when the webhook address is set or changed with an API key (not from the dashboard, where the owner is
+ * the one doing it). A stolen key could point events at someone else's server; this is how the owner finds out.
+ */
+export function sendWebhookChangedEmail(to: string, name: string, url: string): Promise<void> {
+  const link = `${dashboardUrl()}/#webhooks`;
+  const first = name.trim().split(/\s+/)[0] || 'there';
+  const body = `Hi ${first}, the webhook address on your Learnrithm AI for Developers account was just set with one of your API keys. Events will now be sent to: ${url}`;
+  const note = 'If you or your team did this, there is nothing to do. If not, revoke the key on the API keys page and remove the webhook, then reply to this email.';
+  return send(to, 'Your Learnrithm webhook address was changed', layout('Webhook address changed', body, { label: 'Review webhooks', url: link }, note), `${body}\n\n${link}\n\n${note}`, link);
+}

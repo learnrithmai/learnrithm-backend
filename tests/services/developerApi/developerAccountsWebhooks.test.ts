@@ -10,7 +10,7 @@ vi.mock('@/services/monitoring/alerts', () => ({ sendAlert: vi.fn() }));
 vi.mock('@/utils/paystackUtils', () => ({ paystackService: { initializeTransaction: vi.fn(), verifyTransaction: vi.fn() } }));
 vi.mock('@/config/db/prisma', () => ({ default: {}, prisma: {} }));
 vi.mock('@/services/fileService', () => ({ extractTextFromFile: vi.fn() }));
-const mail = vi.hoisted(() => ({ sendVerificationEmail: vi.fn(async () => undefined), sendPasswordResetEmail: vi.fn(async () => undefined), sendWelcomeEmail: vi.fn(async () => undefined), sendCreditsEmail: vi.fn(async () => undefined), dashboardUrl: () => 'https://developers.learnrithm.com' }));
+const mail = vi.hoisted(() => ({ sendVerificationEmail: vi.fn(async () => undefined), sendPasswordResetEmail: vi.fn(async () => undefined), sendWelcomeEmail: vi.fn(async () => undefined), sendCreditsEmail: vi.fn(async () => undefined), sendWebhookChangedEmail: vi.fn(async () => undefined), dashboardUrl: () => 'https://developers.learnrithm.com' }));
 vi.mock('@/services/developerApi/emails', () => mail);
 
 import { createDeveloperRouter } from '@/routes/developers';
@@ -303,5 +303,86 @@ describe('webhooks', () => {
     const b = await verified();
     const other = (await get('/webhook', b.token)).body;
     expect(other).toMatchObject({ url: null, has_secret: false, deliveries: [] });
+  });
+});
+
+describe('webhooks with an API key, and choosing events', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  async function partnerWithKey() {
+    const a = await verified();
+    const partner = (await store.getPartner(a.partnerId))!;
+    const made = await post('/keys', { name: 'server' }, a.token);
+    expect(made.status).toBe(201);
+    return { partner, token: a.token, key: { Authorization: `Bearer ${made.body.key}` } };
+  }
+
+  it('sets the address and the events with a key, gives the secret once, and tells the owner', async () => {
+    const { key, partner } = await partnerWithKey();
+    const empty = (await request(app).get('/developers/v1/webhook').set(key)).body;
+    expect(empty).toMatchObject({ url: null, has_secret: false });
+    expect(empty.events.find((e: any) => e.type === 'course.ready')).toMatchObject({ subscribed: true });
+
+    const set = await request(app).post('/developers/v1/webhook').set(key).send({ url: 'https://partner.example.org/hooks', events: ['course.ready', 'credits.low'] });
+    expect(set.status).toBe(200);
+    expect(set.body).toMatchObject({ url: 'https://partner.example.org/hooks', subscribed_events: ['course.ready', 'credits.low'] });
+    expect(set.body.secret).toMatch(/^whsec_/);
+    await settle();
+    expect(mail.sendWebhookChangedEmail).toHaveBeenCalledTimes(1);
+    expect(mail.sendWebhookChangedEmail.mock.calls[0][2]).toBe('https://partner.example.org/hooks');
+
+    // Changing only the events keeps the address and the secret, and sends no new alert.
+    const again = await request(app).post('/developers/v1/webhook').set(key).send({ events: '*' });
+    expect(again.body).toMatchObject({ url: 'https://partner.example.org/hooks', secret: null });
+    expect(again.body.subscribed_events).toContain('exam.submitted');
+    await settle();
+    expect(mail.sendWebhookChangedEmail).toHaveBeenCalledTimes(1);
+    const view = (await request(app).get('/developers/v1/webhook').set(key)).body;
+    expect(view).toMatchObject({ url: 'https://partner.example.org/hooks', has_secret: true });
+    expect(JSON.stringify(view)).not.toContain('whsec_');
+    expect((await store.getPartner(partner._id))!.webhookSecret).not.toContain(set.body.secret.slice(6));
+
+    expect((await request(app).post('/developers/v1/webhook/rotate').set(key).send({})).body.secret).toMatch(/^whsec_/);
+    expect((await request(app).delete('/developers/v1/webhook').set(key)).body).toEqual({ removed: true });
+    expect((await request(app).get('/developers/v1/webhook').set(key)).body.url).toBeNull();
+    expect((await request(app).post('/developers/v1/webhook/test').set(key).send({})).body.error.code).toBe('no_webhook');
+  });
+
+  it('refuses bad input, internal addresses, and callers without a secret key', async () => {
+    const { key } = await partnerWithKey();
+    for (const body of [{}, { events: ['course.ready'] }, { url: 'http://partner.example.org/h' }, { url: 'https://127.0.0.1/h' }, { url: 'https://partner.example.org/h', events: ['made.up'] }, { url: 'https://partner.example.org/h', events: 'some' }, { url: 'https://partner.example.org/h', extra: 1 }]) {
+      const res = await request(app).post('/developers/v1/webhook').set(key).send(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await request(app).get('/developers/v1/webhook')).status).toBe(401);
+    expect((await request(app).post('/developers/v1/webhook').send({ url: 'https://partner.example.org/h' })).status).toBe(401);
+    // A browser cannot do it, even with the key.
+    expect((await request(app).post('/developers/v1/webhook').set(key).set('Origin', 'https://evil.example').send({ url: 'https://partner.example.org/h' })).status).toBe(403);
+    expect((await request(app).get('/developers/v1/webhook').set(key)).body.url).toBeNull();
+  });
+
+  it('sends only the events an account subscribed to, and always the test event', async () => {
+    const { key, partner, token } = await partnerWithKey();
+    await request(app).post('/developers/v1/webhook').set(key).send({ url: 'https://partner.example.org/hooks', events: ['course.ready'] });
+    const { emitWebhook } = await import('@/services/developerApi/webhooks');
+    sent.length = 0;
+    emitWebhook(partner._id, 'course.ready', { course_id: 'c1' });
+    emitWebhook(partner._id, 'credits.low', { balance_usd: 0.5 });
+    emitWebhook(partner._id, 'exam.submitted', { exam_id: 'e1' });
+    await settle();
+    expect(sent.map((e) => e.body.type)).toEqual(['course.ready']);
+    expect((await request(app).post('/developers/v1/webhook/test').set(key).send({})).body.delivered).toBe(true);
+    expect(sent.map((e) => e.body.type)).toEqual(['course.ready', 'ping']);
+    // The dashboard changes the same choice.
+    const fromDash = await post('/webhook', { events: ['credits.low', 'credits.exhausted'] }, token);
+    expect(fromDash.body.subscribed_events).toEqual(['credits.low', 'credits.exhausted']);
+    emitWebhook(partner._id, 'course.ready', { course_id: 'c2' });
+    emitWebhook(partner._id, 'credits.low', { balance_usd: 0.4 });
+    await settle();
+    expect(sent.map((e) => e.body.type)).toEqual(['course.ready', 'ping', 'credits.low']);
+    // Another account's key sees and changes nothing of this one.
+    const b = await signup(`other${n}@brightpath.test`);
+    await post('/verify-email', { token: lastLink(mail.sendVerificationEmail) });
+    const otherKey = { Authorization: `Bearer ${(await post('/keys', { name: 'server' }, b.token)).body.key}` };
+    expect((await request(app).get('/developers/v1/webhook').set(otherKey)).body.url).toBeNull();
   });
 });

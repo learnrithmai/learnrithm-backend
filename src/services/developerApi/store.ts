@@ -33,6 +33,8 @@ export interface Partner {
   /** Where events are sent (https), and the signing secret, encrypted (see webhooks.ts). */
   webhookUrl?: string | null;
   webhookSecret?: string | null;
+  /** The events this account wants. Missing or null: all of them (how every account started). */
+  webhookEvents?: string[] | null;
   createdAt: number;
 }
 
