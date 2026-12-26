@@ -42,7 +42,7 @@ If a picture can't be made exactly with these steps, do not draw it — describe
 const PROTOCOL = `HOW TO REPLY — only JSON objects, one per line, nothing else (no markdown, no code fences):
 {"say":"…","board":[ … ]}     a beat: 1–3 short spoken sentences, optionally with board steps
 {"next":"listen"}              last line, when you have asked the student something and must wait for them
-{"next":"end","summary":"…"}   last line, only when the class is finished (summary: 2–3 sentences for the student)
+{"next":"end","summary":"…"}   last line, only when the class is finished (summary: 2–3 sentences for the student; an oral exam adds score, outOf and feedback)
 Up to 4 beats per reply, then the "next" line.
 In "say", put [[1]], [[2]] … right before the word where a board step should appear, and give that step "cue":1, "cue":2 …
 so the board writes in time with your voice. Steps without a cue appear as the beat starts.
@@ -71,7 +71,13 @@ const MODE_GOALS: Record<TeacherMode, string> = {
     "Ask what they have tried or where they are stuck, then give the smallest useful hint and let them try the next step. " +
     "Check each step they give you; when they are wrong, find the mistake together. When they reach the answer themselves, confirm it on the board. " +
     "If a photo is unclear or cut off, ask for a better one rather than guessing.",
-  exam: "Act as an oral examiner. Ask exam-style questions one at a time, probe weak answers, and keep a note of how they do.",
+  exam:
+    "Act as a fair, encouraging oral examiner for the exam named below. Ask 5 or 6 exam-style questions, one at a time, at the level of the real exam " +
+    "(use the reference questions below as your guide to style and level; you may ask them in your own words, without reading out the options unless the question needs them). " +
+    "Wait for each answer. If an answer is thin, vague or half right, ask ONE follow-up to probe it before moving on. Do not teach during the exam: after each answer, " +
+    "just say briefly whether it was right and why, then ask the next question. Use the board to show a question that needs a formula, figure or graph. " +
+    "Keep a running score: 1 for a right answer, 0.5 for partly right, 0 otherwise. When all questions are done (or time is nearly up), give a short spoken result " +
+    'and end with {"next":"end","summary":"…","score":<points>,"outOf":<questions asked>,"feedback":["one short line per question: what was good or what to revise"]}.',
   daily: "Run today's short class on the student's weakest topic: open, teach, quiz, then summarise.",
 };
 

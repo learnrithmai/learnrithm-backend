@@ -207,3 +207,32 @@ export async function addUsage(userId: string, add: { freeSeconds: number; proSe
     ],
   });
 }
+
+/* ---------------------------- preferences ---------------------------- */
+
+export const TEACHER_PREFS = "teacher_prefs";
+
+/** The exam a student is preparing for — asked once (onboarding or first oral exam) and remembered. */
+export interface TeacherPrefsDoc {
+  _id: string;
+  /** Exam-bank slug, or null for an exam we have no bank for (then `examName` is what they typed). */
+  examSlug: string | null;
+  examName: string;
+  subjectId: string | null;
+  subjectName: string | null;
+  updatedAtMs: number;
+}
+
+export async function getPrefs(userId: string): Promise<TeacherPrefsDoc | null> {
+  const [doc] = await find<TeacherPrefsDoc>(TEACHER_PREFS, { _id: userId }, { limit: 1 });
+  return doc ?? null;
+}
+
+export async function savePrefs(doc: TeacherPrefsDoc): Promise<void> {
+  const { _id, ...rest } = doc;
+  await runCommand({ update: TEACHER_PREFS, updates: [{ q: { _id }, u: { $set: rest }, upsert: true }] });
+}
+
+export async function setExamResult(id: string, result: { score: number; outOf: number; feedback: string[] }): Promise<void> {
+  await runCommand({ update: TEACHER_SESSIONS, updates: [{ q: { _id: id }, u: { $set: { examResult: result } } }] });
+}

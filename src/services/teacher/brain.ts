@@ -21,6 +21,8 @@ export interface TurnResult {
   beats: TeacherBeatOut[];
   next: TeacherNext;
   summary: string | null;
+  /** Oral exam only: the examiner's score and written feedback (on the end line). */
+  result: ExamResult | null;
   /** Board ids after this turn. */
   boardIds: string[];
   /** Why steps were not drawn (fed back to the model next turn). */
@@ -49,7 +51,23 @@ export class LineSplitter {
 }
 
 /** Read one model line: a beat, a "next" control line, or stray prose (spoken as-is). */
-export function parseModelLine(line: string): { beat?: unknown; next?: TeacherNext; summary?: string } | null {
+export interface ExamResult {
+  score: number;
+  outOf: number;
+  feedback: string[];
+}
+
+function readExamResult(obj: Record<string, unknown>): ExamResult | undefined {
+  const score = Number(obj.score);
+  const outOf = Number(obj.outOf ?? obj.out_of);
+  if (!Number.isFinite(score) || !Number.isFinite(outOf) || outOf <= 0 || outOf > 50 || score < 0 || score > outOf) return undefined;
+  const feedback = Array.isArray(obj.feedback)
+    ? obj.feedback.filter((f): f is string => typeof f === "string").map((f) => f.slice(0, 300)).slice(0, 8)
+    : [];
+  return { score: Math.round(score * 2) / 2, outOf: Math.round(outOf), feedback };
+}
+
+export function parseModelLine(line: string): { beat?: unknown; next?: TeacherNext; summary?: string; result?: ExamResult } | null {
   const t = line.trim().replace(/^```(json)?$/i, "").trim();
   if (!t || t === "```") return null;
   if (t.startsWith("{")) {
@@ -57,7 +75,7 @@ export function parseModelLine(line: string): { beat?: unknown; next?: TeacherNe
       const obj = JSON.parse(t) as Record<string, unknown>;
       if (typeof obj.next === "string") {
         const next = obj.next === "end" ? "end" : obj.next === "continue" ? "continue" : "listen";
-        return { next, summary: typeof obj.summary === "string" ? obj.summary : undefined };
+        return { next, summary: typeof obj.summary === "string" ? obj.summary : undefined, result: next === "end" ? readExamResult(obj) : undefined };
       }
       if (typeof obj.say === "string" || Array.isArray(obj.board)) return { beat: { say: obj.say ?? "", board: obj.board } };
       return null;
@@ -85,6 +103,7 @@ export async function runTeacherTurn(input: {
   const notes: string[] = [];
   let next = "listen" as TeacherNext; // set from inside the stream callback
   let summary = null as string | null;
+  let result = null as ExamResult | null;
   const splitter = new LineSplitter();
   let usage: TurnResult["usage"];
 
@@ -95,6 +114,7 @@ export async function runTeacherTurn(input: {
     if (parsed.next) {
       next = parsed.next;
       if (parsed.summary) summary = parsed.summary.slice(0, 600);
+      if (parsed.result) result = parsed.result;
       return;
     }
     try {
@@ -144,7 +164,7 @@ export async function runTeacherTurn(input: {
     (drawn.length ? ` [board: ${drawn.map((s) => describeStep(s)).join("; ")}]` : "") +
     (next === "end" ? " [class ended]" : "");
 
-  return { beats, next, summary, boardIds: [...known], notes, historyText, usage };
+  return { beats, next, summary, result, boardIds: [...known], notes, historyText, usage };
 }
 
 function describeStep(s: CuedStep["step"]): string {

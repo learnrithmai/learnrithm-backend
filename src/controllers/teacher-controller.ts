@@ -32,7 +32,11 @@ import {
   truncateLastAssistant,
   type TeacherContext,
   type TeacherSessionDoc,
+  getPrefs,
+  savePrefs,
+  setExamResult,
 } from "@/services/teacher/teacherStore";
+import { generateBankQuiz, getExamCatalog } from "@/services/examBank/bankService";
 import { pickTeacherVoice } from "@/services/teacher/voices";
 import { checkHomeworkImage, ImageError } from "@/services/teacher/image";
 
@@ -50,7 +54,59 @@ const StartBody = z.discriminatedUnion("mode", [
     /** Optional hint from the student ("maths", "chemistry"). */
     subject: z.string().max(60).optional(),
   }),
+  z.object({
+    mode: z.literal("exam"),
+    /** Exam-bank slug; omit (with examName) for an exam we have no bank for. */
+    examSlug: z.string().max(60).optional(),
+    examName: z.string().max(60).optional(),
+    subjectId: z.string().max(60).optional(),
+    subjectName: z.string().max(60).optional(),
+  }),
 ]);
+
+const PrefsBody = z.object({
+  examSlug: z.string().max(60).nullable().optional(),
+  examName: z.string().max(60).optional(),
+  subjectId: z.string().max(60).nullable().optional(),
+  subjectName: z.string().max(60).nullable().optional(),
+});
+
+/**
+ * Check an exam choice against the exam bank and normalise it. A slug must be a
+ * real exam (and the subject one of its subjects); otherwise a typed exam name is kept as is.
+ */
+async function normaliseExam(input: { examSlug?: string | null; examName?: string; subjectId?: string | null; subjectName?: string | null }) {
+  const clean = (v?: string | null) => (v ?? "").replace(/[<>{}\\]/g, "").trim().slice(0, 60);
+  if (input.examSlug) {
+    const exam = (await getExamCatalog()).find((e) => e.slug === input.examSlug);
+    if (!exam) return null;
+    const subject = input.subjectId ? exam.subjects.find((s) => s.id === input.subjectId) : undefined;
+    if (input.subjectId && !subject) return null;
+    return { examSlug: exam.slug, examName: exam.name, subjectId: subject?.id ?? null, subjectName: subject?.name ?? null };
+  }
+  const examName = clean(input.examName);
+  if (!examName) return null;
+  return { examSlug: null, examName, subjectId: null, subjectName: clean(input.subjectName) || null };
+}
+
+/** Reference questions from the real exam bank, so the oral exam matches the exam's style and level. */
+async function examMaterial(exam: { examSlug: string | null; examName: string; subjectId: string | null; subjectName: string | null }): Promise<string> {
+  const header = `Exam: ${exam.examName}${exam.subjectName ? ` — ${exam.subjectName}` : ""}.`;
+  if (!exam.examSlug) {
+    return `${header} We have no past papers for this exam: write your own questions in its style and at its level.`;
+  }
+  try {
+    const quiz = await generateBankQuiz({ examSlug: exam.examSlug, subjectId: exam.subjectId ?? undefined, questionCount: 8 });
+    const lines = quiz.questions.map(
+      (q, i) =>
+        `${i + 1}. ${q.question.slice(0, 400)}\n   Options: ${q.options.join(" | ").slice(0, 300)}\n   Answer: ${q.correctAnswer.slice(0, 120)}` +
+        (q.explanation ? `\n   Why: ${q.explanation.slice(0, 240)}` : ""),
+    );
+    return `${header}\nReference questions from real past papers (never reveal the answers before the student answers):\n${lines.join("\n")}`;
+  } catch {
+    return `${header} No past questions were available: write your own questions in this exam's style and at its level.`;
+  }
+}
 
 const TurnBody = z.object({
   sessionId: SESSION_ID,
@@ -160,6 +216,24 @@ export const startTeacherSessionHandler = async (req: Request, res: Response): P
       res.status(404).json({ error: "Lesson not found in course" });
       return;
     }
+  } else if (body.mode === "exam") {
+    const exam = await normaliseExam(body);
+    if (!exam) {
+      res.status(400).json({ error: "Choose an exam to practise for" });
+      return;
+    }
+    // Remember the choice: next time the student is not asked again.
+    await savePrefs({ _id: user.id, ...exam, updatedAtMs: Date.now() }).catch(() => {});
+    resolved = {
+      courseId: null,
+      lessonId: null,
+      topicId: null,
+      context: {
+        title: `Oral exam: ${exam.examName}${exam.subjectName ? ` — ${exam.subjectName}` : ""}`,
+        material: await examMaterial(exam),
+        subject: exam.subjectName ?? exam.examName,
+      },
+    };
   } else {
     resolved = {
       courseId: null,
@@ -317,7 +391,14 @@ export const teacherTurnHandler = async (req: Request, res: Response): Promise<v
       pendingNotes: result.notes,
       nowMs: Date.now(),
     });
-    send("done", { next: result.next, summary: result.summary, secondsLeft: secondsLeft(session, Date.now()), dropped: result.notes.length });
+    if (result.result && session.mode === "exam") await setExamResult(session._id, result.result).catch(() => {});
+    send("done", {
+      next: result.next,
+      summary: result.summary,
+      result: session.mode === "exam" ? result.result : null,
+      secondsLeft: secondsLeft(session, Date.now()),
+      dropped: result.notes.length,
+    });
   } catch (err) {
     logger.error("teacher", `turn failed: ${err instanceof Error ? err.message : err}`);
     send("error", { error: "The teacher lost her train of thought. Say that again?" });
@@ -364,6 +445,27 @@ export const teacherTokenHandler = async (req: Request, res: Response): Promise<
   } catch (err) {
     res.status(err instanceof CartesiaError ? err.status : 502).json({ error: "The teacher's voice is unavailable right now." });
   }
+};
+
+export const getTeacherPrefsHandler = async (req: Request, res: Response): Promise<void> => {
+  const prefs = await getPrefs(req.user!.id);
+  res.json({ success: true, prefs: prefs ? { examSlug: prefs.examSlug, examName: prefs.examName, subjectId: prefs.subjectId, subjectName: prefs.subjectName } : null });
+};
+
+/** Save the exam the student is preparing for (onboarding, or changed on the oral exam page). */
+export const saveTeacherPrefsHandler = async (req: Request, res: Response): Promise<void> => {
+  const parsed = PrefsBody.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid exam choice" });
+    return;
+  }
+  const exam = await normaliseExam(parsed.data);
+  if (!exam) {
+    res.status(400).json({ error: "Unknown exam" });
+    return;
+  }
+  await savePrefs({ _id: req.user!.id, ...exam, updatedAtMs: Date.now() });
+  res.json({ success: true, prefs: exam });
 };
 
 export const settleTeacherSessionHandler = async (req: Request, res: Response): Promise<void> => {

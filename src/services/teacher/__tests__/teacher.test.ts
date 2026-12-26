@@ -172,3 +172,22 @@ describe("homework photos", () => {
     expect(studentTurnText({ text: "", isFirstTurn: true, boardNotes: [], secondsLeft: 600, hasImage: true })).toContain("photo");
   });
 });
+
+describe("oral exam result", () => {
+  it("reads the score and feedback from the end line", async () => {
+    fakeStream('{"say":"That is the end of your exam."}\n{"next":"end","summary":"Good work.","score":3.5,"outOf":5,"feedback":["Q1 right","Q2 revise indices"]}');
+    const r = await runTeacherTurn({ system: "s", history: [], studentText: "x", boardIds: [], onBeat: () => {} });
+    expect(r.result).toEqual({ score: 3.5, outOf: 5, feedback: ["Q1 right", "Q2 revise indices"] });
+  });
+
+  it("ignores an impossible score", () => {
+    expect(parseModelLine('{"next":"end","score":7,"outOf":5}')?.result).toBeUndefined();
+    expect(parseModelLine('{"next":"end","summary":"x"}')?.result).toBeUndefined();
+  });
+
+  it("tells the examiner how to end", () => {
+    const p = buildTeacherSystemPrompt({ mode: "exam", teacherName: "C", language: "en", maxMinutes: 15, context: { title: "Oral exam: WAEC", material: "Exam: WAEC" } });
+    expect(p).toContain('"score"');
+    expect(p).toContain("follow-up");
+  });
+});

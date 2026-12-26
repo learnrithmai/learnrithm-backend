@@ -9,6 +9,8 @@ import { Router } from "express";
 import { asyncWrapper } from "@/middleware/asyncWrapper";
 import {
   getTeacherAllowanceHandler,
+  getTeacherPrefsHandler,
+  saveTeacherPrefsHandler,
   settleTeacherSessionHandler,
   startTeacherSessionHandler,
   teacherHeartbeatHandler,
@@ -20,6 +22,8 @@ import { teacherRateLimiter } from "@/middleware/rateLimiter/teacherRateLimiter"
 const router = Router({ mergeParams: true });
 
 router.get("/allowance", asyncWrapper(getTeacherAllowanceHandler));
+router.get("/prefs", asyncWrapper(getTeacherPrefsHandler));
+router.put("/prefs", asyncWrapper(saveTeacherPrefsHandler));
 router.post("/session", teacherRateLimiter, asyncWrapper(startTeacherSessionHandler));
 router.post("/turn", asyncWrapper(teacherTurnHandler));
 router.post("/heartbeat", asyncWrapper(teacherHeartbeatHandler));
