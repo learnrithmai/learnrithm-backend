@@ -22,6 +22,7 @@ import { handlePaystackCreditCharge, handlePolarCreditOrder } from '@/services/d
 import { ngnPerUsd } from '@/services/developerApi/config';
 import { liveNgnPerUsd, refreshNgnRate, resetRate, setRateFetcher } from '@/services/developerApi/fxRate';
 import { resetGuards } from '@/services/developerApi/guard';
+import { receiptFor, receiptLines, receiptNumber, renderReceiptPdf } from '@/services/developerApi/receipts';
 import { generateKey, looksLikeKey, mintSession, verifySession } from '@/services/developerApi/keys';
 import { createMemoryStore, dayOf, setDevStore, type DevStore } from '@/services/developerApi/store';
 
@@ -527,5 +528,64 @@ describe('the naira rate for Paystack', () => {
     paystack.verifyTransaction.mockResolvedValue({ status: true, data: { status: 'success', amount: 1_424_000, metadata: init.metadata } });
     expect(await handlePaystackCreditCharge({ reference: checkout.body.reference, metadata: init.metadata })).toBe(true);
     expect((await store.getPartner(id))!.balanceMicros).toBe(10_000_000);
+  });
+});
+
+describe('payment receipts', () => {
+  const paystackEntry = { _id: 'paystack:devcr_abc_1_x', partnerId: '', type: 'topup' as const, amountMicros: 100_000, provider: 'paystack' as const, note: null, at: Date.parse('2026-12-26T00:58:00Z'), reference: 'devcr_abc_1_x', paidMinor: 14_457, paidCurrency: 'NGN', askedMinor: 14_240 };
+
+  it('says what was paid, at what rate, and what the fee was', async () => {
+    const { id } = await newPartner({ billingMode: 'credits', country: 'NG', name: 'Passify' });
+    const partner = (await store.getPartner(id))!;
+    const receipt = receiptFor({ ...paystackEntry, partnerId: id }, partner, null)!;
+    expect(receipt).toMatchObject({ company: 'Passify', country: 'Nigeria', creditUsd: 0.1, paid: { amount: 144.57, currency: 'NGN' }, rate: 1424, provider: 'paystack', reference: 'devcr_abc_1_x' });
+    expect(receipt.number).toMatch(/^LRN-20261226-[0-9A-F]{8}$/);
+    expect(receiptNumber(paystackEntry)).toBe(receipt.number);
+    expect(Object.fromEntries(receiptLines(receipt))).toMatchObject({ 'Paid with': 'Paystack', 'Exchange rate': 'NGN 1,424 per $1', 'Payment processing fee': 'NGN 2.17', 'Date paid': '26 December 2026 (UTC)' });
+    const pdf = await renderReceiptPdf(receipt);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(5000);
+    // A gift is not a purchase.
+    expect(receiptFor({ ...paystackEntry, partnerId: id, type: 'grant', provider: 'admin' }, partner, null)).toBeNull();
+    // A Polar payment has no rate or fee line.
+    const polar = receiptFor({ _id: 'polar:ord_1', partnerId: id, type: 'topup', amountMicros: 25_000_000, provider: 'polar', note: null, at: Date.now(), reference: 'ord_1', paidMinor: 2500, paidCurrency: 'USD' }, partner, null)!;
+    expect(polar).toMatchObject({ paid: { amount: 25, currency: 'USD' }, rate: null });
+    expect(receiptLines(polar).map(([label]) => label)).toEqual(['Receipt number', 'Date paid', 'Paid with', 'Payment reference']);
+  });
+
+  it('is downloadable by the account that paid, and by nobody else', async () => {
+    process.env.DEVELOPER_CREDITS_NGN_PER_USD = '1424';
+    const { id, key } = await newPartner({ billingMode: 'credits', country: 'NG' });
+    const other = await newPartner({ billingMode: 'credits', country: 'NG' });
+    paystack.initializeTransaction.mockImplementation(async (p: any) => ({ status: true, data: { authorization_url: 'https://paystack.test/pay', reference: p.reference } }));
+    const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 0.1 });
+    const init = paystack.initializeTransaction.mock.calls.at(-1)![0];
+    paystack.verifyTransaction.mockResolvedValue({ status: true, data: { status: 'success', amount: 14_457, requested_amount: 14_240, currency: 'NGN', metadata: init.metadata } });
+    await request(app).get('/developers/billing/paystack/callback').query({ reference: checkout.body.reference });
+
+    // The ledger remembers what was charged, and the balance says which rows have a receipt.
+    const entry = (await store.getLedgerEntry(`paystack:${checkout.body.reference}`))!;
+    expect(entry).toMatchObject({ reference: checkout.body.reference, paidMinor: 14_457, paidCurrency: 'NGN', askedMinor: 14_240 });
+    await request(app).post(`/developers/admin/partners/${id}/credits`).set(ADMIN).send({ amount_usd: 1 });
+    const rows = (await request(app).get('/developers/v1/balance').set(bearer(key))).body.transactions;
+    expect(rows.map((r: any) => [r.type, r.receipt])).toEqual(expect.arrayContaining([['topup', true], ['grant', false]]));
+
+    const receiptId = encodeURIComponent(entry._id);
+    const pdf = await request(app).get(`/developers/v1/billing/receipts/${receiptId}`).set(bearer(key)).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.headers['content-disposition']).toMatch(/^attachment; filename="Learnrithm-AI-receipt-LRN-\d{8}-[0-9A-F]{8}\.pdf"$/);
+    expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+
+    // Another account, a gift, a made-up id, a hostile id, no key: nothing.
+    expect((await request(app).get(`/developers/v1/billing/receipts/${receiptId}`).set(bearer(other.key))).status).toBe(404);
+    const gift = rows.find((r: any) => r.type === 'grant').id;
+    expect((await request(app).get(`/developers/v1/billing/receipts/${encodeURIComponent(gift)}`).set(bearer(key))).status).toBe(404);
+    for (const bad of ['paystack:nope_123', '%24ne', 'a', '..%2F..%2Fetc']) expect((await request(app).get(`/developers/v1/billing/receipts/${bad}`).set(bearer(key))).status, bad).toBe(404);
+    expect((await request(app).get(`/developers/v1/billing/receipts/${receiptId}`)).status).toBe(401);
   });
 });

@@ -22,11 +22,11 @@ function layout(heading: string, body: string, button: { label: string; url: str
 </div>`;
 }
 
-async function send(to: string, subject: string, html: string, text: string, link: string, sender?: { from: string; replyTo: string }): Promise<void> {
+async function send(to: string, subject: string, html: string, text: string, link: string, sender?: { from: string; replyTo: string }, attachments?: Array<{ filename: string; content: Buffer; contentType: string }>): Promise<void> {
   // Outside production there is usually no mail server: the link is logged so the flow can still be completed.
   if (process.env.NODE_ENV !== 'production') logger.info('DeveloperApi', `DEV email link for ${to}: ${link}`);
   try {
-    await sendEmail({ to, subject, html, text, ...(sender ?? {}) }, { kind: 'essential' });
+    await sendEmail({ to, subject, html, text, ...(sender ?? {}), ...(attachments?.length ? { attachments } : {}) }, { kind: 'essential' });
   } catch (error) {
     logger.error('DeveloperApi', `email "${subject}" not sent: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -76,7 +76,7 @@ export function sendWelcomeEmail(to: string, name: string, company: string): Pro
 const money = (usd: number): string => `$${usd.toFixed(2)}`;
 
 /** The wording of the credits letter, kept apart from sending so it can be read and tested. */
-export function creditsLetter(input: { name: string; company: string; amountUsd: number; balanceUsd: number; kind: 'gift' | 'payment'; note?: string | null }): { subject: string; paragraphs: string[] } {
+export function creditsLetter(input: { name: string; company: string; amountUsd: number; balanceUsd: number; kind: 'gift' | 'payment'; note?: string | null; hasReceipt?: boolean }): { subject: string; paragraphs: string[] } {
   const founder = founderIdentity();
   const given = input.name.trim().split(/\s+/)[0] || '';
   const first = given || 'there';
@@ -90,7 +90,7 @@ export function creditsLetter(input: { name: string; company: string; amountUsd:
           `I've just added ${amount} in credits to ${whose} Learnrithm AI account. It is on me, and it is ready to use right now: there is nothing you need to do.`,
           ...(note && !/^credit/i.test(note) ? [`Why: ${note}`] : []),
         ]
-      : [`Thank you. Your payment came through, and ${amount} in credits is now in ${whose} Learnrithm AI account, ready to use.`];
+      : [`Thank you. Your payment came through, and ${amount} in credits is now in ${whose} Learnrithm AI account, ready to use.${input.hasReceipt ? ' Your receipt is attached, and you can download it again from the billing page at any time.' : ''}`];
   const paragraphs = [
     `Hi ${first},`,
     ...opening,
@@ -108,12 +108,12 @@ export function creditsLetter(input: { name: string; company: string; amountUsd:
  * A short personal note from the founder when credits land on an account: a gift from us, or a payment of theirs.
  * Same plain-letter form and sender as the welcome email, so a reply reaches a person.
  */
-export function sendCreditsEmail(to: string, input: Parameters<typeof creditsLetter>[0]): Promise<void> {
+export function sendCreditsEmail(to: string, input: Parameters<typeof creditsLetter>[0], receipt?: { filename: string; content: Buffer }): Promise<void> {
   const founder = founderIdentity();
   const { subject, paragraphs } = creditsLetter(input);
   const text = paragraphs.join('\n\n');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#0a0910;max-width:560px">${paragraphs
     .map((p) => `<p style="margin:0 0 16px">${escapeHtml(p).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" style="color:#0269e0">$1</a>').replace(/\n/g, '<br>')}</p>`)
     .join('')}</div>`;
-  return send(to, subject, html, text, `${dashboardUrl()}/#billing`, { from: founder.from, replyTo: founder.email });
+  return send(to, subject, html, text, `${dashboardUrl()}/#billing`, { from: founder.from, replyTo: founder.email }, receipt ? [{ ...receipt, contentType: 'application/pdf' }] : undefined);
 }

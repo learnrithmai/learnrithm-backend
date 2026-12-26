@@ -9,6 +9,7 @@
  */
 import { emitWebhook } from './webhooks';
 import { sendCreditsEmail } from './emails';
+import { receiptFileName, receiptFor, renderReceiptPdf } from './receipts';
 import { paystackService } from '@/utils/paystackUtils';
 import logger from '@/utils/chalkLogger';
 import { escapeHtml } from '@/services/telegramBot';
@@ -24,19 +25,30 @@ export const CREDIT_PURPOSE = 'developer_credits';
  * Tells the account's owner by email that credits landed. Never awaited on a payment path and never throws:
  * the credits are already in the account whatever happens to the email.
  */
-export function thankForCredits(partnerId: string, amountMicros: number, kind: 'gift' | 'payment', note?: string | null): void {
+export function thankForCredits(partnerId: string, amountMicros: number, kind: 'gift' | 'payment', note?: string | null, ledgerId?: string): void {
   void (async () => {
     const store = devStore();
     const [partner, account] = await Promise.all([store.getPartner(partnerId), store.accountForPartner(partnerId)]);
     const to = account?.email ?? partner?.email;
     if (!partner || !to || amountMicros <= 0) return;
-    await sendCreditsEmail(to, { name: account?.name ?? partner.name, company: partner.name, amountUsd: microsToUsd(amountMicros), balanceUsd: Math.max(0, microsToUsd(partner.balanceMicros)), kind, note });
+    // A payment's letter carries its receipt. If the PDF cannot be made the letter still goes.
+    let receipt: { filename: string; content: Buffer } | undefined;
+    if (kind === 'payment' && ledgerId) {
+      try {
+        const entry = await store.getLedgerEntry(ledgerId);
+        const data = entry && entry.partnerId === partnerId ? receiptFor(entry, partner, account) : null;
+        if (data) receipt = { filename: receiptFileName(data), content: await renderReceiptPdf(data) };
+      } catch (error) {
+        logger.error('DeveloperApi', `receipt for ${ledgerId} not made: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    await sendCreditsEmail(to, { name: account?.name ?? partner.name, company: partner.name, amountUsd: microsToUsd(amountMicros), balanceUsd: Math.max(0, microsToUsd(partner.balanceMicros)), kind, note, hasReceipt: !!receipt }, receipt);
   })().catch((error) => logger.error('DeveloperApi', `credits email not sent: ${error instanceof Error ? error.message : String(error)}`));
 }
 
-function announce(partner: Partner, amountMicros: number, provider: string): void {
+function announce(partner: Partner, amountMicros: number, provider: string, ledgerId?: string): void {
   emitWebhook(partner._id, 'credits.added', { amount_usd: microsToUsd(amountMicros), provider: provider.toLowerCase() });
-  thankForCredits(partner._id, amountMicros, 'payment');
+  thankForCredits(partner._id, amountMicros, 'payment', null, ledgerId);
   sendAlert(`💳 <b>Developer API top-up</b>\n<b>${escapeHtml(partner.name)}</b> added $${microsToUsd(amountMicros).toFixed(2)} via ${provider}.`, 'recovery');
 }
 
@@ -170,11 +182,15 @@ export async function settlePaystackTopup(reference: string): Promise<'credited'
     provider: 'paystack',
     note: null,
     at: Date.now(),
+    reference,
+    ...(Number.isFinite(amount) && amount > 0 ? { paidMinor: amount } : {}),
+    paidCurrency: 'NGN',
+    askedMinor: topup.expectedMinor,
   });
   await store.setTopupStatus(reference, 'credited');
   if (!fresh) return 'already_credited';
   const partner = await store.getPartner(topup.partnerId);
-  if (partner) announce(partner, topup.creditMicros, 'Paystack');
+  if (partner) announce(partner, topup.creditMicros, 'Paystack', `paystack:${reference}`);
   return 'credited';
 }
 
@@ -241,7 +257,10 @@ export async function handlePolarCreditOrder(order: Record<string, any>): Promis
     provider: 'polar',
     note: null,
     at: Date.now(),
+    reference: String(order.id),
+    paidMinor: cents,
+    paidCurrency: 'USD',
   });
-  if (fresh) announce(partner, cents * 10_000, 'Polar');
+  if (fresh) announce(partner, cents * 10_000, 'Polar', `polar:${order.id}`);
   return true;
 }

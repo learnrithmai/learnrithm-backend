@@ -30,6 +30,7 @@ import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, se
 import { applyConfiguredGrants, createCheckout, reconcilePendingTopups, settlePaystackTopup, thankForCredits } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
 import { startRateRefresh } from '@/services/developerApi/fxRate';
+import { receiptFileName, receiptFor, renderReceiptPdf } from '@/services/developerApi/receipts';
 import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd, minTopupUsdFor, ngnPerUsd } from '@/services/developerApi/config';
 import { DevApiError, HOLD, holdFunds, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
@@ -182,8 +183,20 @@ async function balanceFor(partner: Partner) {
     max_topup_usd: DEV_LIMITS.maxTopupUsd,
     // What a dollar of credit costs in naira today, when this account pays with Paystack.
     ngn_per_usd: fundingProviderFor(fresh.country) === 'paystack' ? ngnPerUsd() : null,
-    transactions: ledger.map((e) => ({ id: e._id, type: e.type, amount_usd: microsToUsd(e.amountMicros), provider: e.provider, note: e.note, at: iso(e.at) })),
+    transactions: ledger.map((e) => ({ id: e._id, type: e.type, amount_usd: microsToUsd(e.amountMicros), provider: e.provider, note: e.note, at: iso(e.at), receipt: e.type === 'topup' })),
   };
+}
+
+/** The PDF receipt of one of this partner's payments. Another partner's payment, a gift or an unknown id: 404. */
+async function sendReceipt(partner: Partner, id: string, res: Response): Promise<void> {
+  const entry = /^[\w:.-]{6,160}$/.test(id) ? await devStore().getLedgerEntry(id) : null;
+  const receipt = entry && entry.partnerId === partner._id ? receiptFor(entry, partner, await devStore().accountForPartner(partner._id)) : null;
+  if (!receipt) throw new DevApiError(404, 'not_found', 'No receipt with that id. Receipts exist for payments, not for credits given by Learnrithm.');
+  const pdf = await renderReceiptPdf(receipt);
+  res
+    .status(200)
+    .set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${receiptFileName(receipt)}"`, 'Content-Length': String(pdf.length), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' })
+    .end(pdf);
 }
 
 // ── Chat ────────────────────────────────────────────────────────────────────
@@ -613,6 +626,7 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
   dash.get('/insights', asyncWrapper(async (_req, res) => void res.json(await partnerInsights(dashOf(res).partner._id))));
   dash.get('/users/:userId/mastery', asyncWrapper(async (req, res) => void res.json(await studentMastery(dashOf(res).partner._id, String(req.params.userId)))));
   dash.get('/balance', asyncWrapper(async (_req, res) => void res.json(await balanceFor(dashOf(res).partner))));
+  dash.get('/billing/receipts/:id', asyncWrapper(async (req, res) => sendReceipt(dashOf(res).partner, String(req.params.id), res)));
   dash.post(
     '/billing/checkout',
     asyncWrapper(async (req: Request, res: Response) => {
@@ -1191,6 +1205,7 @@ export function createDeveloperRouter(): Router {
     }),
   );
   v1.get('/balance', secret, asyncWrapper(async (req, res) => void res.json(await balanceFor(auth(req).partner))));
+  v1.get('/billing/receipts/:id', secret, asyncWrapper(async (req, res) => sendReceipt(auth(req).partner, String(req.params.id), res)));
   v1.post(
     '/billing/checkout',
     json,

@@ -258,6 +258,11 @@ export interface LedgerEntry {
   provider: 'paystack' | 'polar' | 'admin';
   note: string | null;
   at: number;
+  /** Payments only, for the receipt: the provider's reference, what was charged and what we asked for (minor units). */
+  reference?: string;
+  paidMinor?: number;
+  paidCurrency?: string;
+  askedMinor?: number;
 }
 
 export interface PendingTopup {
@@ -653,6 +658,9 @@ export class DevStore {
     if (!(await this.c.ledger.insert(entry))) return false;
     await this.adjustBalance(entry.partnerId, entry.amountMicros);
     return true;
+  }
+  getLedgerEntry(id: string): Promise<LedgerEntry | null> {
+    return this.c.ledger.findOne({ _id: id }) as Promise<LedgerEntry | null>;
   }
   listLedger(partnerId: string, limit = 50): Promise<LedgerEntry[]> {
     return this.c.ledger.find({ partnerId }, { sort: { at: -1 }, limit }) as Promise<LedgerEntry[]>;

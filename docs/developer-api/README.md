@@ -162,6 +162,7 @@ The widget only works on the sites registered for your account. Try it at
 | `GET /v1/users/ID` | One student and their recent requests |
 | `GET /v1/balance` | API credits and top-ups |
 | `POST /v1/billing/checkout` `{ "amount_usd": 20 }` | Returns a `checkout_url` to pay. No fixed minimum on Paystack (about ₦100); $1 on Polar; up to $5,000. `GET /v1/balance` gives `min_topup_usd` |
+| `GET /v1/billing/receipts/:id` | The PDF receipt of one payment (`id` is the transaction id from the balance, where `receipt` is true) |
 | `GET /v1/me` | Your account and limits |
 
 Logs are kept for 30 days. Ask us to switch off message text in logs if you
