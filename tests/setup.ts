@@ -22,3 +22,6 @@ process.env.JWT_SECRET = 'test-jwt-secret-key';
 process.env.EMAIL_SMTP_HOST = 'smtp.test.com';
 process.env.EMAIL_SMTP_USERNAME = 'test@example.com';
 process.env.EMAIL_SMTP_PASSWORD = 'test-password';
+
+// Questions keep the order the (fake) model wrote them in, so tests can answer by position.
+process.env.DEVELOPER_API_SHUFFLE_OPTIONS = 'false';

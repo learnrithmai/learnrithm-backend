@@ -202,3 +202,28 @@ describe('attempts and mastery', () => {
     expect(partial.body.concepts[0].next_review_at).toMatch(/^20/);
   });
 });
+
+describe('where the right answer sits', () => {
+  it('is spread across all four positions, and still points at the same option', async () => {
+    const { mixOptions } = await import('@/services/developerApi/questions');
+    const options = ['Stroma', 'Thylakoid', 'Nucleus', 'Cytoplasm'];
+    const seen = [0, 0, 0, 0];
+    for (let i = 0; i < 400; i++) {
+      const mixed = mixOptions(options, 1, () => Math.random());
+      expect(mixed.options[mixed.answerIndex]).toBe('Thylakoid');
+      expect([...mixed.options].sort()).toEqual([...options].sort());
+      seen[mixed.answerIndex] += 1;
+    }
+    // The model writes the answer second almost every time; after mixing no position gets it most of the time.
+    for (const count of seen) expect(count).toBeGreaterThan(50);
+  });
+
+  it('leaves options alone when they refer to each other by position', async () => {
+    const { mixOptions } = await import('@/services/developerApi/questions');
+    for (const last of ['All of the above', 'None of the above', 'Both A and C', 'A and B', 'Neither A nor B is correct', 'Same as option B']) {
+      const options = ['Light', 'Water', 'Carbon dioxide', last];
+      expect(mixOptions(options, 3, () => 0)).toEqual({ options, answerIndex: 3 });
+    }
+    expect(mixOptions(['Above the leaf', 'Both sides', 'None', 'All cells'], 0, () => 0).options).not.toEqual(['Above the leaf', 'Both sides', 'None', 'All cells']);
+  });
+});

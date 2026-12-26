@@ -128,6 +128,26 @@ const rawQuestion = z.object({
 });
 
 /** Which option a given answer means: an index, a letter ("B", "b)"), or the option's text. -1 when unclear. */
+/** Options whose meaning depends on where they sit ("All of the above", "Both A and C"). */
+const POSITIONAL = /\b(all|none|both|neither|any) of (the|these) (above|options)\b|\b(both|either|neither)\s+\(?[a-d]\)?\s+(and|or|nor)\s+\(?[a-d]\)?\b|^\(?[a-d]\)?\s+(and|or)\s+\(?[a-d]\)?\.?$|\boption [a-d]\b/i;
+
+/**
+ * Puts the options in a random order and says where the right one ended up. The model that writes questions
+ * favours one position for the right answer (the second option, in practice), which a student soon notices and
+ * which makes "always pick B" score well. Options that refer to each other by position are left as written.
+ */
+export function mixOptions(options: string[], answerIndex: number, random: () => number = Math.random): { options: string[]; answerIndex: number } {
+  // DEVELOPER_API_SHUFFLE_OPTIONS=false keeps the model's own order (used by tests that answer by position).
+  if (process.env.DEVELOPER_API_SHUFFLE_OPTIONS === 'false' && random === Math.random) return { options, answerIndex };
+  if (options.some((o) => POSITIONAL.test(o))) return { options, answerIndex };
+  const order = options.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return { options: order.map((i) => options[i]), answerIndex: order.indexOf(answerIndex) };
+}
+
 export function resolveAnswer(options: string[], answer: unknown): number {
   if (typeof answer === 'number') return Number.isInteger(answer) && answer >= 0 && answer < options.length ? answer : -1;
   if (typeof answer !== 'string') return -1;
@@ -167,10 +187,11 @@ export function parseQuestions(content: string, fallbackTopic: string, wanted: D
     if (answerIndex < 0 || !distinct || seen.has(key)) continue;
     seen.add(key);
     const d = (q.data.difficulty ?? '').toLowerCase();
+    const mixed = mixOptions(q.data.options, answerIndex);
     questions.push({
       question: q.data.question,
-      options: q.data.options,
-      answerIndex,
+      options: mixed.options,
+      answerIndex: mixed.answerIndex,
       explanation: q.data.explanation ?? '',
       difficulty: (d === 'easy' || d === 'medium' || d === 'hard' ? d : wanted === 'mixed' ? 'medium' : wanted) as LearnQuestion['difficulty'],
       concept: q.data.concept || topic,

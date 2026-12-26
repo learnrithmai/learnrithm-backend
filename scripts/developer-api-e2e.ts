@@ -56,7 +56,7 @@ function check(name: string, ok: boolean, detail = '') { if (ok) pass++; else fa
 async function main() {
   const model = await fakeModel();
   const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  const env = { ...process.env, DATABASE_URL: mongo.getUri('e2e'), NODE_ENV: 'development', POLAR_API_KEY: 'polar_dummy', PORT: '4800', JWT_SECRET: 'e2e-secret-0123456789abcdef', ADMIN_API_KEY: 'e2e-admin-key-0123456789', ALLOWED_ORIGINS: 'https://app.learnrithm.com', OPENAI_API_KEY: 'sk-fake', OPENAI_BASE_URL: 'http://127.0.0.1:4801/v1', OPENAI_MODEL: 'fake-model' };
+  const env = { ...process.env, DATABASE_URL: mongo.getUri('e2e'), NODE_ENV: 'development', POLAR_API_KEY: 'polar_dummy', PORT: '4800', JWT_SECRET: 'e2e-secret-0123456789abcdef', ADMIN_API_KEY: 'e2e-admin-key-0123456789', ALLOWED_ORIGINS: 'https://app.learnrithm.com', OPENAI_API_KEY: 'sk-fake', OPENAI_BASE_URL: 'http://127.0.0.1:4801/v1', OPENAI_MODEL: 'fake-model', DEVELOPER_API_SHUFFLE_OPTIONS: 'false' };
   const child = spawn('npx', ['tsx', 'src/server.ts'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; child.stdout.on('data', (d) => (log += d)); child.stderr.on('data', (d) => (log += d));
   const B = 'http://127.0.0.1:4800/developers';

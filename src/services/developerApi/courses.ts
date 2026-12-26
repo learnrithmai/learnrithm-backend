@@ -17,7 +17,7 @@ import logger from '@/utils/chalkLogger';
 import { tutorModel } from './config';
 import { DevApiError, HOLD, holdFunds } from './guard';
 import { recordEvidence } from './learning';
-import { recordAction, resolveAnswer, type ActionContext } from './questions';
+import { mixOptions, recordAction, resolveAnswer, type ActionContext } from './questions';
 import { devStore, newId, type Course, type CourseLesson, type Partner } from './store';
 import { emitWebhook } from './webhooks';
 
@@ -212,7 +212,7 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
         const check = parsed.data.check;
         const answerIndex = check ? resolveAnswer(check.options, check.answer_index) : -1;
         if (check && answerIndex >= 0 && new Set(check.options.map((o) => o.toLowerCase())).size === 4) {
-          lesson.check = { question: check.question, options: check.options, answerIndex, explanation: check.explanation ?? '' };
+          lesson.check = { question: check.question, ...mixOptions(check.options, answerIndex), explanation: check.explanation ?? '' };
         }
       });
       await save(course, { modules, lessonsReady: modules.reduce((n, m) => n + m.lessons.filter((l) => l.content).length, 0) });
