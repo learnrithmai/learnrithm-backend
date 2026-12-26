@@ -40,6 +40,16 @@ router.get('/incidents', requireMonitorKey, (req: Request, res: Response) => {
   res.status(200).json({ status, count: list.length, incidents: list });
 });
 
+/** Which optional integrations have their secrets set — presence only, never values. */
+router.get('/config', requireMonitorKey, (_req: Request, res: Response) => {
+  const has = (name: string) => Boolean(process.env[name]?.trim());
+  res.status(200).json({
+    cartesia: has('CARTESIA_API_KEY'),
+    anam: has('ANAM_API_KEY'),
+    model: has('OPENAI_API_KEY'),
+  });
+});
+
 router.get('/incidents/:id', requireMonitorKey, (req: Request, res: Response) => {
   const inc = incidentStore.incidents.get(req.params.id);
   if (!inc) {
