@@ -16,7 +16,15 @@ const num = (name: string, fallback: number) => {
   return Number.isFinite(v) && v >= 0 ? v : fallback;
 };
 
+/**
+ * While the AI Teacher is free for everyone (the founder's call, for now), nobody is
+ * blocked and nothing is charged; classes are still timed and capped per session.
+ * Set TEACHER_FREE_FOR_ALL=false to switch the allowance below back on.
+ */
+export const teacherFreeForAll = () => process.env.TEACHER_FREE_FOR_ALL !== "false";
+
 export const teacherLimits = () => ({
+  freeForAll: teacherFreeForAll(),
   freeMinutes: num("TEACHER_FREE_MINUTES", 10),
   proMonthlyMinutes: num("TEACHER_PRO_MONTHLY_MINUTES", 120),
   minutesPerCredit: Math.max(1, num("TEACHER_MINUTES_PER_CREDIT", 3)),
@@ -26,6 +34,8 @@ export const teacherLimits = () => ({
 });
 
 export interface TeacherAllowance {
+  /** True while the teacher is free for everyone: no minutes to show, nothing charged. */
+  free?: boolean;
   isPro: boolean;
   freeSecondsLeft: number;
   proSecondsLeft: number;
@@ -58,12 +68,19 @@ export function computeAllowance(
 }
 
 export async function getAllowance(user: SafeUser, nowMs = Date.now()): Promise<TeacherAllowance> {
+  if (teacherFreeForAll()) return freeAllowance();
   const [usage, sub, credits] = await Promise.all([
     getUsage(user.id),
     getUnifiedSubscriptionStatus(user).catch(() => ({ isPro: false })),
     getBalance(user.id),
   ]);
   return computeAllowance(usage, Boolean(sub.isPro), credits, nowMs);
+}
+
+/** Enough for any one class; the per-session cap still applies. */
+export function freeAllowance(): TeacherAllowance {
+  const seconds = Math.max(teacherLimits().maxSessionMinutes, 60) * 60;
+  return { free: true, isPro: false, freeSecondsLeft: seconds, proSecondsLeft: 0, credits: 0, creditSeconds: 0, totalSeconds: seconds };
 }
 
 /** Seconds actually billable: from start to the last sign of life (+ a short tail), capped, minus grace. */
@@ -95,6 +112,7 @@ export async function charge(
   usedSeconds: number,
   nowMs = Date.now(),
 ): Promise<TeacherBilling> {
+  if (teacherFreeForAll()) return { usedSeconds, freeSeconds: 0, proSeconds: 0, creditsCharged: 0 };
   const allowance = await getAllowance(user, nowMs);
   const split = splitUsage(usedSeconds, allowance);
   if (split.freeSeconds || split.proSeconds) {

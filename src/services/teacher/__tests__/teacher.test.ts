@@ -4,7 +4,7 @@ const { streamChatCompletion } = vi.hoisted(() => ({ streamChatCompletion: vi.fn
 vi.mock("@/services/openai/openaiService", () => ({ __esModule: true, default: { streamChatCompletion } }));
 
 import { runTeacherTurn, parseModelLine, LineSplitter } from "../brain";
-import { billableSeconds, computeAllowance, splitUsage, teacherLimits } from "../access";
+import { billableSeconds, charge, computeAllowance, getAllowance, splitUsage, teacherLimits } from "../access";
 import { buildTeacherSystemPrompt, studentTurnText } from "../prompt";
 
 /** Feed the model's reply in awkward chunks, like a real stream. */
@@ -99,6 +99,15 @@ describe("allowance", () => {
     expect(s.freeSeconds).toBe(60);
     expect(s.proSeconds).toBe(7200);
     expect(s.creditsCharged).toBe(Math.ceil(200 / (teacherLimits().minutesPerCredit * 60)));
+  });
+
+  it("is free for everyone unless TEACHER_FREE_FOR_ALL=false", async () => {
+    const user = { id: "u1" } as Parameters<typeof getAllowance>[0];
+    const a = await getAllowance(user, now);
+    expect(a.free).toBe(true);
+    expect(a.totalSeconds).toBeGreaterThanOrEqual(teacherLimits().maxSessionMinutes * 60);
+    const billing = await charge(user, "s1", 900, now);
+    expect(billing).toEqual({ usedSeconds: 900, freeSeconds: 0, proSeconds: 0, creditsCharged: 0 });
   });
 
   it("never charges more credits than the student has", () => {
