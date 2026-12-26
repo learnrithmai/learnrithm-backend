@@ -1,35 +1,37 @@
 /**
- * The naira price of a dollar, for Paystack top-ups.
+ * Live exchange rates, for top-ups typed in a developer's own currency.
  *
- * Read from a public exchange-rate feed, kept in memory and refreshed every
- * few hours, so a checkout never waits on (or fails because of) the feed.
- * Two independent feeds are tried in turn. A figure outside a sane range is
- * thrown away, and a figure too old to trust is not used: Paystack funding
- * then switches off and African partners pay by card through Polar, which is
- * what already happens when no rate is known (see fundingProviderFor).
+ * Read from a public exchange-rate feed (units of each currency per US
+ * dollar), kept in memory and refreshed every few hours, so a checkout never
+ * waits on (or fails because of) the feed. Two independent feeds are tried in
+ * turn. A feed whose naira figure is outside a sane range is thrown away as
+ * broken, and figures too old to trust are not used: Paystack funding then
+ * switches off and African partners pay by card through Polar, which is what
+ * already happens when no rate is known (see fundingProviderFor), and other
+ * currencies fall back to dollars.
  *
- * The amount to charge is fixed at checkout (the pending top-up stores the
- * credit and the kobo expected), so a rate change between checkout and
- * payment never changes what a payment is worth.
+ * The amount to charge and the credit it buys are fixed at checkout, so a
+ * rate change between checkout and payment never changes what a payment is
+ * worth.
  */
 import logger from '@/utils/chalkLogger';
 
 /** Feeds publish once a day; four times a day is plenty and survives one being down. */
 const REFRESH_MS = 6 * 3_600_000;
-/** After this long without a fresh figure the rate is not used. */
+/** After this long without a fresh figure the rates are not used. */
 const MAX_AGE_MS = 72 * 3_600_000;
 const TIMEOUT_MS = 8000;
-/** Anything outside this is a broken feed, not a real rate. */
+/** A naira figure outside this means a broken feed, not a real rate. */
 const SANE = { min: 300, max: 20_000 };
 
 type Fetcher = (url: string) => Promise<unknown>;
 
 const SOURCES: Array<{ name: string; url: string; pick: (body: any) => unknown }> = [
-  { name: 'open.er-api.com', url: 'https://open.er-api.com/v6/latest/USD', pick: (b) => (b?.result === 'success' ? b?.rates?.NGN : undefined) },
-  { name: 'currency-api', url: 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json', pick: (b) => b?.usd?.ngn },
+  { name: 'open.er-api.com', url: 'https://open.er-api.com/v6/latest/USD', pick: (b) => (b?.result === 'success' ? b?.rates : undefined) },
+  { name: 'currency-api', url: 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json', pick: (b) => b?.usd },
 ];
 
-let cached: { rate: number; at: number; source: string } | null = null;
+let cached: { rates: Record<string, number>; at: number; source: string } | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 
 async function getJson(url: string): Promise<unknown> {
@@ -45,33 +47,51 @@ export function saneRate(value: unknown): number | null {
   return Number.isFinite(n) && n >= SANE.min && n <= SANE.max ? n : null;
 }
 
-/** Asks the feeds, first good answer wins. Returns the market rate, or null when none answered sensibly. */
+/** Keeps the three-letter codes with a positive, finite figure; upper-cases them. */
+function cleanRates(raw: unknown): Record<string, number> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const out: Record<string, number> = {};
+  for (const [code, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (/^[A-Za-z]{3}$/.test(code) && typeof value === 'number' && Number.isFinite(value) && value > 0) out[code.toUpperCase()] = value;
+  }
+  // The naira figure doubles as the health check of the whole answer.
+  return saneRate(out.NGN) ? out : null;
+}
+
+/** Asks the feeds, first good answer wins. Returns the market naira rate, or null when none answered sensibly. */
 export async function refreshNgnRate(now = Date.now()): Promise<number | null> {
   for (const source of SOURCES) {
     try {
-      const rate = saneRate(source.pick(await fetcher(source.url)));
-      if (rate) {
-        cached = { rate, at: now, source: source.name };
-        return rate;
+      const rates = cleanRates(source.pick(await fetcher(source.url)));
+      if (rates) {
+        cached = { rates: { ...rates, USD: 1 }, at: now, source: source.name };
+        return rates.NGN;
       }
-      logger.error('DeveloperApi', `exchange rate from ${source.name} was not usable`);
+      logger.error('DeveloperApi', `exchange rates from ${source.name} were not usable`);
     } catch (error) {
-      logger.error('DeveloperApi', `exchange rate from ${source.name} failed: ${error instanceof Error ? error.message : String(error)}`);
+      logger.error('DeveloperApi', `exchange rates from ${source.name} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return null;
 }
 
-/** The market rate last read, or 0 when there is none recent enough to trust. */
+/** Units of a currency per US dollar at the market rate, or 0 when there is no figure recent enough to trust. */
+export function liveRate(currency: string, now = Date.now()): number {
+  const code = currency.toUpperCase();
+  if (code === 'USD') return 1;
+  return cached && now - cached.at <= MAX_AGE_MS ? (cached.rates[code] ?? 0) : 0;
+}
+
+/** The market naira rate last read, or 0 when there is none recent enough to trust. */
 export function liveNgnPerUsd(now = Date.now()): number {
-  return cached && now - cached.at <= MAX_AGE_MS ? cached.rate : 0;
+  return liveRate('NGN', now);
 }
 
-export function rateInfo(now = Date.now()): { rate: number; source: string | null; age_hours: number | null } {
-  return { rate: liveNgnPerUsd(now), source: cached?.source ?? null, age_hours: cached ? Math.round(((now - cached.at) / 3_600_000) * 10) / 10 : null };
+export function rateInfo(now = Date.now()): { rate: number; source: string | null; age_hours: number | null; currencies: number } {
+  return { rate: liveNgnPerUsd(now), source: cached?.source ?? null, age_hours: cached ? Math.round(((now - cached.at) / 3_600_000) * 10) / 10 : null, currencies: cached ? Object.keys(cached.rates).length : 0 };
 }
 
-/** Reads the rate now and keeps it fresh. Safe to call more than once. */
+/** Reads the rates now and keeps them fresh. Safe to call more than once. */
 export function startRateRefresh(): void {
   if (timer) return;
   void refreshNgnRate();

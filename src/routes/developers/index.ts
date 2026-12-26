@@ -27,11 +27,11 @@ import { developerApiAuth } from '@/middleware/auth/developerApiAuth';
 import { getClientIp } from '@/utils/clientIp';
 import { DASH_PREFIX, changePassword, isEmailVerified, login, logout, requestPasswordReset, requireVerifiedEmail, resendVerification, resetPassword, resolveSession, signup, verifyEmail } from '@/services/developerApi/accounts';
 import { listDeliveries, removeWebhook, rotateWebhookSecret, sendTestWebhook, setWebhook, webhookView } from '@/services/developerApi/webhooks';
-import { applyConfiguredGrants, createCheckout, reconcilePendingTopups, settlePaystackTopup, thankForCredits } from '@/services/developerApi/billing';
+import { applyConfiguredGrants, createCheckout, createLocalCheckout, reconcilePendingTopups, settlePaystackTopup, thankForCredits } from '@/services/developerApi/billing';
 import { chatBodySchema, completeChat, endUserSchema, prepareChat, streamChat } from '@/services/developerApi/chat';
 import { startRateRefresh } from '@/services/developerApi/fxRate';
 import { receiptFileName, receiptFor, renderReceiptPdf } from '@/services/developerApi/receipts';
-import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd, minTopupUsdFor, ngnPerUsd } from '@/services/developerApi/config';
+import { DEV_LIMITS, dashboardOrigins, developerApiEnabled, fundingProviderFor, microsToUsd, minTopupUsdFor, topupLimitsFor } from '@/services/developerApi/config';
 import { DevApiError, HOLD, holdFunds, requireFunds, reserveMessage, takeSlot } from '@/services/developerApi/guard';
 import { generateKey, mintSession } from '@/services/developerApi/keys';
 import { partnerInsights, recordEvidence, studentMastery } from '@/services/developerApi/learning';
@@ -181,10 +181,27 @@ async function balanceFor(partner: Partner) {
     funding_provider: fundingProviderFor(fresh.country),
     min_topup_usd: minTopupUsdFor(fundingProviderFor(fresh.country)),
     max_topup_usd: DEV_LIMITS.maxTopupUsd,
-    // What a dollar of credit costs in naira today, when this account pays with Paystack.
-    ngn_per_usd: fundingProviderFor(fresh.country) === 'paystack' ? ngnPerUsd() : null,
+    // The currency this account types top-ups in, its limits in that currency, and what one dollar of credit costs in it.
+    topup: (() => {
+      const t = topupLimitsFor(fresh.country);
+      return { currency: t.currency, min: t.min, max: t.max, per_usd: t.perUsd };
+    })(),
     transactions: ledger.map((e) => ({ id: e._id, type: e.type, amount_usd: microsToUsd(e.amountMicros), provider: e.provider, note: e.note, at: iso(e.at), receipt: e.type === 'topup' })),
   };
+}
+
+/**
+ * Starts a top-up. Either `{ amount_usd }`, or `{ amount, currency? }` in the developer's own currency
+ * (the account's currency when none is named), which the live rate turns into dollars of credit.
+ */
+const checkoutBody = z.union([
+  z.object({ amount_usd: z.number() }).strict(),
+  z.object({ amount: z.number(), currency: z.string().trim().regex(/^[A-Za-z]{3}$/).optional() }).strict(),
+]);
+function startCheckout(partner: Partner, raw: unknown) {
+  const body = checkoutBody.parse(raw);
+  if ('amount_usd' in body) return createCheckout(partner, body.amount_usd);
+  return createLocalCheckout(partner, body.amount, body.currency ?? topupLimitsFor(partner.country).currency);
 }
 
 /** The PDF receipt of one of this partner's payments. Another partner's payment, a gift or an unknown id: 404. */
@@ -630,9 +647,8 @@ function createDashboardRouter(json: ReturnType<typeof express.json>): Router {
   dash.post(
     '/billing/checkout',
     asyncWrapper(async (req: Request, res: Response) => {
-      const { amount_usd } = z.object({ amount_usd: z.number() }).strict().parse(req.body);
       requireVerifiedEmail(dashOf(res).account);
-      res.json(await createCheckout(dashOf(res).partner, amount_usd));
+      res.json(await startCheckout(dashOf(res).partner, req.body));
     }),
   );
 
@@ -1211,8 +1227,7 @@ export function createDeveloperRouter(): Router {
     json,
     secret,
     asyncWrapper(async (req: Request, res: Response) => {
-      const { amount_usd } = z.object({ amount_usd: z.number() }).strict().parse(req.body);
-      res.json(await createCheckout(auth(req).partner, amount_usd));
+      res.json(await startCheckout(auth(req).partner, req.body));
     }),
   );
   router.use('/developers/v1', v1);

@@ -4,7 +4,7 @@
  */
 import express from 'express';
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const ai = vi.hoisted(() => ({
   chatCompletion: vi.fn(),
@@ -512,11 +512,11 @@ describe('the naira rate for Paystack', () => {
 
   it('charges an African partner in naira at the live rate, and by card when there is no rate', async () => {
     const { id, key } = await newPartner({ billingMode: 'credits', country: 'NG' });
-    expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body).toMatchObject({ funding_provider: 'polar', ngn_per_usd: null });
+    expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body).toMatchObject({ funding_provider: 'polar', topup: { currency: 'USD', min: 1, max: 5000, per_usd: 1 } });
     setRateFetcher(feed(1395.7));
     await refreshNgnRate();
     paystack.initializeTransaction.mockImplementation(async (p: any) => ({ status: true, data: { authorization_url: 'https://paystack.test/pay', reference: p.reference } }));
-    expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body).toMatchObject({ funding_provider: 'paystack', ngn_per_usd: 1424, min_topup_usd: 0.08 });
+    expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body).toMatchObject({ funding_provider: 'paystack', min_topup_usd: 0.08, topup: { currency: 'NGN', min: 100, max: 7_120_000, per_usd: 1424 } });
     const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount_usd: 10 });
     expect(checkout.body.provider).toBe('paystack');
     const init = paystack.initializeTransaction.mock.calls.at(-1)![0];
@@ -538,10 +538,12 @@ describe('payment receipts', () => {
     const { id } = await newPartner({ billingMode: 'credits', country: 'NG', name: 'Passify' });
     const partner = (await store.getPartner(id))!;
     const receipt = receiptFor({ ...paystackEntry, partnerId: id }, partner, null)!;
-    expect(receipt).toMatchObject({ company: 'Passify', country: 'Nigeria', creditUsd: 0.1, paid: { amount: 144.57, currency: 'NGN' }, rate: 1424, provider: 'paystack', reference: 'devcr_abc_1_x' });
+    expect(receipt).toMatchObject({ company: 'Passify', country: 'Nigeria', creditUsd: 0.1, paid: { amount: 144.57, currency: 'NGN' }, fee: 2.17, provider: 'paystack', reference: 'devcr_abc_1_x' });
     expect(receipt.number).toMatch(/^LRN-20261226-[0-9A-F]{8}$/);
     expect(receiptNumber(paystackEntry)).toBe(receipt.number);
-    expect(Object.fromEntries(receiptLines(receipt))).toMatchObject({ 'Paid with': 'Paystack', 'Exchange rate': 'NGN 1,424 per $1', 'Payment processing fee': 'NGN 2.17', 'Date paid': '26 December 2026 (UTC)' });
+    // The exchange rate is not shown to the payer.
+    expect(receiptLines(receipt).map(([label]) => label)).not.toContain('Exchange rate');
+    expect(Object.fromEntries(receiptLines(receipt))).toMatchObject({ 'Paid with': 'Paystack', 'Payment processing fee': 'NGN 2.17', 'Date paid': '26 December 2026 (UTC)' });
     const pdf = await renderReceiptPdf(receipt);
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdf.length).toBeGreaterThan(5000);
@@ -549,7 +551,7 @@ describe('payment receipts', () => {
     expect(receiptFor({ ...paystackEntry, partnerId: id, type: 'grant', provider: 'admin' }, partner, null)).toBeNull();
     // A Polar payment has no rate or fee line.
     const polar = receiptFor({ _id: 'polar:ord_1', partnerId: id, type: 'topup', amountMicros: 25_000_000, provider: 'polar', note: null, at: Date.now(), reference: 'ord_1', paidMinor: 2500, paidCurrency: 'USD' }, partner, null)!;
-    expect(polar).toMatchObject({ paid: { amount: 25, currency: 'USD' }, rate: null });
+    expect(polar).toMatchObject({ paid: { amount: 25, currency: 'USD' }, fee: 0 });
     expect(receiptLines(polar).map(([label]) => label)).toEqual(['Receipt number', 'Date paid', 'Paid with', 'Payment reference']);
   });
 
@@ -587,5 +589,81 @@ describe('payment receipts', () => {
     expect((await request(app).get(`/developers/v1/billing/receipts/${encodeURIComponent(gift)}`).set(bearer(key))).status).toBe(404);
     for (const bad of ['paystack:nope_123', '%24ne', 'a', '..%2F..%2Fetc']) expect((await request(app).get(`/developers/v1/billing/receipts/${bad}`).set(bearer(key))).status, bad).toBe(404);
     expect((await request(app).get(`/developers/v1/billing/receipts/${receiptId}`)).status).toBe(401);
+  });
+});
+
+describe('top-ups typed in the developer\'s own currency', () => {
+  const rates = { NGN: 1395.7, EUR: 0.9, KES: 129, JPY: 150, GHS: 15 };
+  let fetchMock: ReturnType<typeof vi.spyOn>;
+  afterEach(() => {
+    fetchMock.mockRestore();
+    delete process.env.POLAR_API_KEY;
+    delete process.env.DEVELOPER_CREDITS_POLAR_PRODUCT_ID;
+  });
+  beforeEach(async () => {
+    process.env.POLAR_API_KEY = 'polar_test';
+    fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ id: 'chk_1', url: 'https://polar.test/pay' }), { status: 201 }));
+    resetRate();
+    delete process.env.DEVELOPER_CREDITS_FX_SPREAD_PCT;
+    delete process.env.DEVELOPER_CREDITS_LIVE_RATE;
+    process.env.DEVELOPER_CREDITS_POLAR_PRODUCT_ID = 'prod_credits';
+    setRateFetcher(async () => ({ result: 'success', rates }));
+    await refreshNgnRate();
+    paystack.initializeTransaction.mockImplementation(async (p: any) => ({ status: true, data: { authorization_url: 'https://paystack.test/pay', reference: p.reference } }));
+  });
+  const polarCalls = () => (fetchMock.mock.calls as any[]).filter(([url]) => String(url).includes('/v1/checkouts')).map(([, init]) => JSON.parse(String(init.body)));
+
+  it('charges a Nigerian exactly the naira typed and credits its dollar worth, rounded down', async () => {
+    const { id, key } = await newPartner({ billingMode: 'credits', country: 'NG' });
+    const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 2000 });
+    expect(checkout.status).toBe(200);
+    const init = paystack.initializeTransaction.mock.calls.at(-1)![0];
+    expect(init.amount).toBe(200_000); // ₦2,000 exactly
+    expect(checkout.body).toMatchObject({ provider: 'paystack', amount_usd: 1.404494 }); // 2000 / 1424, never rounded up
+    paystack.verifyTransaction.mockResolvedValue({ status: true, data: { status: 'success', amount: 203_000, requested_amount: 200_000, currency: 'NGN', metadata: init.metadata } });
+    await request(app).get('/developers/billing/paystack/callback').query({ reference: checkout.body.reference });
+    expect((await store.getPartner(id))!.balanceMicros).toBe(1_404_494);
+    // The smallest and largest naira amounts.
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 100 })).status).toBe(200);
+    for (const amount of [99, 0, -2000, 7_120_001, Number.NaN]) {
+      const res = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount });
+      expect(res.status, String(amount)).toBe(400);
+    }
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 50 })).body.error.message).toBe('The amount must be between 100 and 7120000 NGN.');
+  });
+
+  it('turns another currency into dollars of credit and charges that by card', async () => {
+    const { key } = await newPartner({ billingMode: 'credits', country: 'DE' });
+    const balance = (await request(app).get('/developers/v1/balance').set(bearer(key))).body;
+    expect(balance.topup).toEqual({ currency: 'EUR', min: 0.92, max: 4590, per_usd: 0.918 }); // 0.9 plus 2%
+    const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 20 });
+    expect(checkout.body).toMatchObject({ provider: 'polar', amount_usd: 21.78 }); // 20 / 0.918 = 21.786, rounded down
+    expect(polarCalls().at(-1).prices.prod_credits[0]).toMatchObject({ price_amount: 2178, price_currency: 'usd' });
+    // Naming a currency works for any account; whole-number currencies have whole-number limits.
+    const jp = await newPartner({ billingMode: 'credits', country: 'JP' });
+    expect((await request(app).get('/developers/v1/balance').set(bearer(jp.key))).body.topup).toMatchObject({ currency: 'JPY', min: 153 });
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 3000, currency: 'jpy' })).body.amount_usd).toBe(19.6);
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 10, currency: 'XYZ' })).body.error.code).toBe('unsupported_currency');
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 10, currency: 'EURO' })).status).toBe(400);
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 10, amount_usd: 10 })).status).toBe(400);
+  });
+
+  it('charges an African outside Nigeria the naira worth of what they typed', async () => {
+    const { key } = await newPartner({ billingMode: 'credits', country: 'KE' });
+    expect((await request(app).get('/developers/v1/balance').set(bearer(key))).body).toMatchObject({ funding_provider: 'paystack', topup: { currency: 'KES' } });
+    const checkout = await request(app).post('/developers/v1/billing/checkout').set(bearer(key)).send({ amount: 1000 });
+    expect(checkout.body).toMatchObject({ provider: 'paystack', amount_usd: 7.59 }); // 1000 / 131.58
+    expect(paystack.initializeTransaction.mock.calls.at(-1)![0].amount).toBe(1_080_816); // $7.59 at ₦1,424
+  });
+
+  it('asks in dollars when there is no rate for the country, and still takes amount_usd', async () => {
+    const zw = await newPartner({ billingMode: 'credits', country: 'ZW' });
+    expect((await request(app).get('/developers/v1/balance').set(bearer(zw.key))).body.topup).toMatchObject({ currency: 'USD', per_usd: 1 });
+    const us = await newPartner({ billingMode: 'credits', country: 'US' });
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(us.key)).send({ amount: 25 })).body).toMatchObject({ provider: 'polar', amount_usd: 25 });
+    expect((await request(app).post('/developers/v1/billing/checkout').set(bearer(us.key)).send({ amount_usd: 25 })).body).toMatchObject({ provider: 'polar', amount_usd: 25 });
+    resetRate();
+    const de = await newPartner({ billingMode: 'credits', country: 'DE' });
+    expect((await request(app).get('/developers/v1/balance').set(bearer(de.key))).body.topup).toMatchObject({ currency: 'USD' });
   });
 });

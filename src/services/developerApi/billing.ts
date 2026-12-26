@@ -14,7 +14,7 @@ import { paystackService } from '@/utils/paystackUtils';
 import logger from '@/utils/chalkLogger';
 import { escapeHtml } from '@/services/telegramBot';
 import { sendAlert } from '@/services/monitoring/alerts';
-import { DEV_LIMITS, fundingProviderFor, microsToUsd, minTopupUsdFor, ngnPerUsd, polarCreditsProductId, publicApiUrl } from './config';
+import { DEV_LIMITS, fundingProviderFor, microsToUsd, minTopupUsdFor, ngnPerUsd, topupLimitsFor, unitsPerUsd, polarCreditsProductId, publicApiUrl } from './config';
 import { DevApiError } from './guard';
 import { devStore, newId, type Partner } from './store';
 
@@ -91,24 +91,56 @@ export interface CheckoutResult {
   provider: 'paystack' | 'polar';
   checkout_url: string;
   reference: string;
+  /** Credits this payment adds, in US dollars. */
   amount_usd: number;
 }
 
-export async function createCheckout(partner: Partner, amountUsd: number, provider = fundingProviderFor(partner.country)): Promise<CheckoutResult> {
+/**
+ * A top-up typed in the developer's own currency ("2000" naira, "20" euros). The live rate turns it into
+ * dollars of credit, rounded down so a payment never buys more than it paid for. Naira on Paystack is charged
+ * exactly as typed; everything else is charged its dollar value by card.
+ */
+export async function createLocalCheckout(partner: Partner, amount: number, currency: string): Promise<CheckoutResult> {
+  const code = currency.toUpperCase();
+  const limits = topupLimitsFor(partner.country);
+  const perUsd = unitsPerUsd(code);
+  if (!perUsd) throw new DevApiError(400, 'unsupported_currency', `Top-ups in ${code} are not available right now. Send amount_usd instead.`);
+  const usd = Number.isFinite(amount) ? amount / perUsd : Number.NaN;
+  const provider = fundingProviderFor(partner.country);
+  const minUsd = code === limits.currency ? limits.min / perUsd : minTopupUsdFor(provider);
+  if (!Number.isFinite(usd) || amount <= 0 || usd < minUsd - 1e-9 || usd > DEV_LIMITS.maxTopupUsd) {
+    const [min, max] = code === limits.currency ? [limits.min, limits.max] : [Math.ceil(minUsd * perUsd * 100) / 100, Math.floor(DEV_LIMITS.maxTopupUsd * perUsd)];
+    throw new DevApiError(400, 'invalid_amount', `The amount must be between ${min} and ${max} ${code}.`);
+  }
+  if (provider === 'paystack' && code === 'NGN') {
+    const kobo = Math.round(amount * 100);
+    return createCheckout(partner, usd, provider, { kobo, creditMicros: Math.floor((kobo / 100 / perUsd) * 1_000_000) });
+  }
+  // Charged in dollars (or, on Paystack, the naira worth of those dollars). Whole cents, rounded down.
+  return createCheckout(partner, Math.max(Math.floor(usd * 100) / 100, minTopupUsdFor(provider)), provider);
+}
+
+export async function createCheckout(
+  partner: Partner,
+  amountUsd: number,
+  provider = fundingProviderFor(partner.country),
+  /** Set by createLocalCheckout: charge exactly this many kobo for exactly this credit. */
+  exact?: { kobo: number; creditMicros: number },
+): Promise<CheckoutResult> {
   const min = minTopupUsdFor(provider);
-  if (!Number.isFinite(amountUsd) || amountUsd < min || amountUsd > DEV_LIMITS.maxTopupUsd) {
+  if (!Number.isFinite(amountUsd) || (!exact && amountUsd < min) || amountUsd > DEV_LIMITS.maxTopupUsd) {
     throw new DevApiError(400, 'invalid_amount', `amount_usd must be between ${min} and ${DEV_LIMITS.maxTopupUsd}.`);
   }
   if (!partner.email) throw new DevApiError(400, 'billing_email_missing', 'This account has no billing email. Contact Learnrithm support.');
   const cents = Math.round(amountUsd * 100);
-  const creditMicros = cents * 10_000;
+  const creditMicros = exact?.creditMicros ?? cents * 10_000;
   const store = devStore();
 
   if (provider === 'paystack') {
     const rate = ngnPerUsd();
     if (!rate) throw new DevApiError(503, 'funding_unavailable', 'Paystack funding is not available yet.');
     const reference = `devcr_${partner._id.slice(-6)}_${Date.now()}_${newId('r').slice(-6)}`;
-    const kobo = Math.round((cents / 100) * rate * 100);
+    const kobo = exact?.kobo ?? Math.round((cents / 100) * rate * 100);
     await store.createTopup({ _id: reference, partnerId: partner._id, provider: 'paystack', creditMicros, expectedMinor: kobo, status: 'pending', at: Date.now() });
     const init = await paystackService.initializeTransaction({
       email: partner.email,
@@ -121,7 +153,7 @@ export async function createCheckout(partner: Partner, amountUsd: number, provid
       await store.setTopupStatus(reference, 'failed');
       throw new DevApiError(502, 'funding_unavailable', 'Could not start the Paystack checkout. Try again.');
     }
-    return { provider, checkout_url: init.data.authorization_url, reference, amount_usd: cents / 100 };
+    return { provider, checkout_url: init.data.authorization_url, reference, amount_usd: microsToUsd(creditMicros) };
   }
 
   const productId = polarCreditsProductId();

@@ -6,7 +6,7 @@
 import { sendEmail } from '@/utils/emailUtils';
 import logger from '@/utils/chalkLogger';
 import { escapeHtml } from '@/services/telegramBot';
-import { dashboardOrigins, founderIdentity, onboardingCallUrl, publicApiUrl } from './config';
+import { billingSender, dashboardOrigins, developerSender, founderIdentity, onboardingCallUrl, publicApiUrl } from './config';
 
 export function dashboardUrl(): string {
   return dashboardOrigins()[0] || 'https://developers.learnrithm.com';
@@ -26,7 +26,9 @@ async function send(to: string, subject: string, html: string, text: string, lin
   // Outside production there is usually no mail server: the link is logged so the flow can still be completed.
   if (process.env.NODE_ENV !== 'production') logger.info('DeveloperApi', `DEV email link for ${to}: ${link}`);
   try {
-    await sendEmail({ to, subject, html, text, ...(sender ?? {}), ...(attachments?.length ? { attachments } : {}) }, { kind: 'essential' });
+    // Account emails come from the developer address unless a letter names its own sender.
+    const from = sender ?? { from: developerSender().from, replyTo: developerSender().email };
+    await sendEmail({ to, subject, html, text, ...from, ...(attachments?.length ? { attachments } : {}) }, { kind: 'essential' });
   } catch (error) {
     logger.error('DeveloperApi', `email "${subject}" not sent: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -70,7 +72,8 @@ export function sendWelcomeEmail(to: string, name: string, company: string): Pro
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#0a0910;max-width:560px">${paragraphs
     .map((p) => `<p style="margin:0 0 16px">${escapeHtml(p).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" style="color:#0269e0">$1</a>').replace(/\n/g, '<br>')}</p>`)
     .join('')}</div>`;
-  return send(to, `Welcome to Learnrithm AI, ${first}`, html, text, call || dash, { from: founder.from, replyTo: founder.email });
+  // The founder's name on the developer address; a reply goes to the founder.
+  return send(to, `Welcome to Learnrithm AI, ${first}`, html, text, call || dash, { from: `${founder.name} <${developerSender().email}>`, replyTo: founder.email });
 }
 
 const money = (usd: number): string => `$${usd.toFixed(2)}`;
@@ -115,5 +118,7 @@ export function sendCreditsEmail(to: string, input: Parameters<typeof creditsLet
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.65;color:#0a0910;max-width:560px">${paragraphs
     .map((p) => `<p style="margin:0 0 16px">${escapeHtml(p).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" style="color:#0269e0">$1</a>').replace(/\n/g, '<br>')}</p>`)
     .join('')}</div>`;
-  return send(to, subject, html, text, `${dashboardUrl()}/#billing`, { from: founder.from, replyTo: founder.email }, receipt ? [{ ...receipt, contentType: 'application/pdf' }] : undefined);
+  // A payment is a billing email; a gift is a letter from the founder on the developer address.
+  const sender = input.kind === 'payment' ? { from: `${founder.name} <${billingSender().email}>`, replyTo: billingSender().email } : { from: `${founder.name} <${developerSender().email}>`, replyTo: founder.email };
+  return send(to, subject, html, text, `${dashboardUrl()}/#billing`, sender, receipt ? [{ ...receipt, contentType: 'application/pdf' }] : undefined);
 }

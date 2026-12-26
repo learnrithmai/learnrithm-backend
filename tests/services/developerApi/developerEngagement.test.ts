@@ -257,7 +257,7 @@ describe('welcome email from the founder', () => {
     await post('/verify-email', { token: tokenIn(mails()[0].text, 'verify') });
     await vi.waitFor(() => expect(mails()).toHaveLength(2));
     const welcome = mails()[1];
-    expect(welcome).toMatchObject({ to: 'ada@brightpath.test', subject: 'Welcome to Learnrithm AI, Ada', from: 'Peter Okafor <peter@learnrithm.com>', replyTo: 'peter@learnrithm.com' });
+    expect(welcome).toMatchObject({ to: 'ada@brightpath.test', subject: 'Welcome to Learnrithm AI, Ada', from: 'Peter Okafor <developer@learnrithm.com>', replyTo: 'peter@learnrithm.com' });
     expect(welcome.text).toContain("I'm Peter, the founder of Learnrithm AI");
     expect(welcome.text).toContain('https://meetings.learnrithm.com/developers');
     expect(welcome.text).toContain('weekdays between 9 and 11pm West Africa Time');

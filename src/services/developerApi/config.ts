@@ -1,5 +1,6 @@
 /** Developer API limits and prices. Env values are read at call time so tests and ops can change them. */
-import { liveNgnPerUsd } from './fxRate';
+import { currencyForCountry, decimalsOf } from './currencies';
+import { liveNgnPerUsd, liveRate } from './fxRate';
 function num(name: string, fallback: number): number {
   const v = Number(process.env[name]);
   return Number.isFinite(v) && v >= 0 && process.env[name] !== undefined && process.env[name] !== '' ? v : fallback;
@@ -63,8 +64,49 @@ export function ngnPerUsd(): number {
   if (process.env.DEVELOPER_CREDITS_LIVE_RATE === 'false') return 0;
   const live = liveNgnPerUsd();
   if (!live) return 0;
-  const spread = Math.min(Math.max(num('DEVELOPER_CREDITS_FX_SPREAD_PCT', 2), 0), 20);
-  return Math.ceil(live * (1 + spread / 100));
+  return Math.ceil(live * (1 + fxSpread()));
+}
+function fxSpread(): number {
+  return Math.min(Math.max(num('DEVELOPER_CREDITS_FX_SPREAD_PCT', 2), 0), 20) / 100;
+}
+/**
+ * How many units of a currency one dollar of credit costs: the live market rate plus the same margin as naira.
+ * 1 for dollars; 0 when there is no usable rate for that currency (the developer is then asked in dollars).
+ */
+export function unitsPerUsd(currency: string): number {
+  const code = currency.toUpperCase();
+  if (code === 'USD') return 1;
+  if (code === 'NGN') return ngnPerUsd();
+  if (process.env.DEVELOPER_CREDITS_LIVE_RATE === 'false') return 0;
+  const live = liveRate(code);
+  return live ? live * (1 + fxSpread()) : 0;
+}
+/** The currency a developer types top-ups in: their country's, when we have a rate for it; dollars otherwise. */
+export function topupCurrencyFor(country: string | null | undefined): string {
+  const local = currencyForCountry(country);
+  return unitsPerUsd(local) > 0 ? local : 'USD';
+}
+/** Rounds up to the smallest unit people actually type in that currency. */
+function roundUpIn(currency: string, amount: number): number {
+  const unit = 10 ** decimalsOf(currency);
+  return Math.ceil(amount * unit - 1e-9) / unit;
+}
+/** The smallest and largest top-up for an account, in the currency it types in. */
+export function topupLimitsFor(country: string | null | undefined): { currency: string; min: number; max: number; perUsd: number } {
+  const currency = topupCurrencyFor(country);
+  const perUsd = unitsPerUsd(currency);
+  const provider = fundingProviderFor(country);
+  const min = currency === 'NGN' && provider === 'paystack' ? DEV_LIMITS.minTopupNgn : roundUpIn(currency, minTopupUsdFor(provider) * perUsd);
+  return { currency, min, max: Math.floor(DEV_LIMITS.maxTopupUsd * perUsd), perUsd };
+}
+/** Who developer emails come from: account emails and letters, and billing emails. Both must be real mailboxes. */
+export function developerSender(): { from: string; email: string } {
+  const email = (process.env.DEVELOPER_EMAIL_FROM || 'developer@learnrithm.com').trim();
+  return { email, from: `Learnrithm AI for Developers <${email}>` };
+}
+export function billingSender(): { from: string; email: string } {
+  const email = (process.env.DEVELOPER_BILLING_EMAIL_FROM || 'billing@learnrithm.com').trim();
+  return { email, from: `Learnrithm AI Billing <${email}>` };
 }
 /** Polar product used for credit top-ups (price is set per checkout). */
 export function polarCreditsProductId(): string | null {

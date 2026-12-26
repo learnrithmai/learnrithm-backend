@@ -14,7 +14,7 @@
 import crypto from 'crypto';
 import PDFDocument from 'pdfkit';
 import { LOGO_PNG_BASE64 } from './brandLogo';
-import { dashboardOrigins, founderIdentity } from './config';
+import { billingSender, dashboardOrigins } from './config';
 import type { DevAccount, LedgerEntry, Partner } from './store';
 
 const BLUE = '#0f67f1';
@@ -35,8 +35,8 @@ export interface Receipt {
   creditUsd: number;
   /** What the payer was charged, in the currency they paid in. */
   paid: { amount: number; currency: string } | null;
-  /** Naira per dollar used at checkout, when paid in naira. */
-  rate: number | null;
+  /** What the payment provider added on top of the amount asked for, in the currency paid. */
+  fee: number;
   provider: 'paystack' | 'polar';
   reference: string;
 }
@@ -73,7 +73,7 @@ export function receiptFor(entry: LedgerEntry, partner: Partner, account: DevAcc
     country: countryName(partner.country),
     creditUsd,
     paid: Number.isFinite(paidMinor) && paidMinor > 0 ? { amount: paidMinor / 100, currency } : entry.provider === 'polar' ? { amount: creditUsd, currency: 'USD' } : null,
-    rate: entry.provider === 'paystack' && Number.isFinite(askedMinor) && askedMinor > 0 && creditUsd > 0 ? Math.round(askedMinor / creditUsd) / 100 : null,
+    fee: Number.isFinite(paidMinor) && Number.isFinite(askedMinor) && paidMinor > askedMinor && askedMinor > 0 ? (paidMinor - askedMinor) / 100 : 0,
     provider: entry.provider,
     reference: entry.reference ?? entry._id.replace(/^(paystack|polar):/, ''),
   };
@@ -91,20 +91,18 @@ export const receiptFileName = (receipt: Receipt): string => `Learnrithm-AI-rece
 function sellerLines(): string[] {
   const set = (process.env.DEVELOPER_RECEIPT_SELLER ?? '').split('|').map((l) => l.trim()).filter(Boolean).slice(0, 6);
   if (set.length) return set;
-  return ['Learnrithm AI', (dashboardOrigins()[0] || 'https://developers.learnrithm.com').replace(/^https?:\/\//, ''), founderIdentity().email];
+  return ['Learnrithm AI', (dashboardOrigins()[0] || 'https://developers.learnrithm.com').replace(/^https?:\/\//, ''), billingSender().email];
 }
 
 /** The fields shown on the receipt, in order, so the wording can be tested without reading a PDF. */
 export function receiptLines(receipt: Receipt): Array<[string, string]> {
   const date = new Date(receipt.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const fee = receipt.paid && receipt.rate ? receipt.paid.amount - receipt.creditUsd * receipt.rate : 0;
   return [
     ['Receipt number', receipt.number],
     ['Date paid', `${date} (UTC)`],
     ['Paid with', receipt.provider === 'paystack' ? 'Paystack' : 'Card, through Polar'],
     ['Payment reference', receipt.reference],
-    ...(receipt.rate ? ([['Exchange rate', `NGN ${receipt.rate.toLocaleString('en-US', { maximumFractionDigits: 2 })} per $1`]] as Array<[string, string]>) : []),
-    ...(fee >= 0.01 && receipt.paid ? ([['Payment processing fee', money(fee, receipt.paid.currency)]] as Array<[string, string]>) : []),
+    ...(receipt.fee >= 0.01 && receipt.paid ? ([['Payment processing fee', money(receipt.fee, receipt.paid.currency)]] as Array<[string, string]>) : []),
   ];
 }
 
@@ -193,7 +191,7 @@ export function renderReceiptPdf(receipt: Receipt): Promise<Buffer> {
       receipt.provider === 'polar'
         ? 'This confirms your payment. Card payments are processed by Polar, the merchant of record, which sends its own tax invoice.'
         : 'This is a receipt for your payment. It is not a tax invoice.';
-    doc.fillColor(MUTED).font('Helvetica').fontSize(9).text(`${note} Questions about this payment? Reply to the email it came with, or write to ${founderIdentity().email}.`, left, doc.page.height - 112, { width, align: 'center', lineGap: 2 });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(9).text(`${note} Questions about this payment? Reply to the email it came with, or write to ${billingSender().email}.`, left, doc.page.height - 112, { width, align: 'center', lineGap: 2 });
     doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(9).text('Thank you for building with Learnrithm AI.', left, doc.page.height - 76, { width, align: 'center' });
 
     doc.end();
