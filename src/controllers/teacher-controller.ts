@@ -49,6 +49,10 @@ const TurnBody = z.object({
   text: z.string().max(2000).default(""),
   /** What the student heard before interrupting (the teacher's words up to the cut). */
   heard: z.string().max(2000).optional(),
+  /** The teacher said she would carry on ("next":"continue"): no student input. */
+  continue: z.boolean().optional(),
+  /** The student said nothing after the teacher's question. */
+  silent: z.boolean().optional(),
 });
 
 const SessionOnly = z.object({ sessionId: SESSION_ID });
@@ -201,7 +205,7 @@ export const teacherTurnHandler = async (req: Request, res: Response): Promise<v
     res.status(400).json({ error: "sessionId is required" });
     return;
   }
-  const { sessionId, text, heard } = parsed.data;
+  const { sessionId, text, heard, continue: carryOn, silent } = parsed.data;
   const session = await getSession(sessionId, user.id);
   if (!session) {
     res.status(404).json({ error: "Unknown class" });
@@ -225,6 +229,8 @@ export const teacherTurnHandler = async (req: Request, res: Response): Promise<v
     text,
     isFirstTurn: session.turns === 0,
     interruptedAfter: heard ?? null,
+    carryOn: Boolean(carryOn),
+    silent: Boolean(silent),
     boardNotes: session.pendingNotes,
     secondsLeft: left,
   });

@@ -116,6 +116,8 @@ export function studentTurnText(input: {
   text: string;
   isFirstTurn: boolean;
   interruptedAfter?: string | null;
+  carryOn?: boolean;
+  silent?: boolean;
   boardNotes: string[];
   secondsLeft: number;
 }): string {
@@ -133,7 +135,9 @@ export function studentTurnText(input: {
   } else if (input.interruptedAfter) {
     lines.push(`[The student interrupted you. They heard you up to: "${input.interruptedAfter.slice(-200)}"]`);
     lines.push(`Student: ${input.text.trim()}`);
-  } else if (!input.text.trim()) {
+  } else if (input.carryOn && !input.text.trim()) {
+    lines.push("[Carry on teaching from where you stopped.]");
+  } else if (input.silent || !input.text.trim()) {
     lines.push("[The student said nothing for a while. Check in gently, or rephrase your last question more simply.]");
   } else {
     lines.push(`Student: ${input.text.trim()}`);
