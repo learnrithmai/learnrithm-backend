@@ -231,6 +231,6 @@ export async function solveSnap(ctx: ActionContext, input: { image: Buffer; note
     throw new DevApiError(422, 'unreadable_image', out.problem || 'No question could be read from this photo. Take it closer, in good light, with the whole question in view.');
   }
   // A short video on the idea behind the question, for the student who wants it explained aloud.
-  const video = input.videos === false ? null : await videoFor(out.concept || out.subject, { topic: out.subject, level: input.level });
+  const video = input.videos === false ? null : await videoFor(out.concept || out.subject, { topic: out.subject, level: input.level }, 5000);
   return { id: billed.id, question: out.question, subject: out.subject || null, concept: out.concept || null, steps: out.steps, answer: out.answer ?? null, video, usage: billed.usage, cost_usd: billed.cost_usd };
 }

@@ -9,7 +9,7 @@
  *  - gradeAttempt: scores answers, records them as evidence, and returns the
  *    student's updated mastery for the concepts involved.
  */
-import { videosFor, type VideoRef } from './videos';
+import { videosNowAndLater, type VideoRef } from './videos';
 import path from 'node:path';
 import { z } from 'zod';
 import openaiService, { type OpenAIUsage } from '@/services/openai/openaiService';
@@ -249,7 +249,18 @@ export async function generateQuestions(ctx: ActionContext, input: GenerateInput
   if (!questions.length) throw new DevApiError(502, 'upstream_error', 'No usable questions could be written from these notes. Please try again.');
 
   // One short video per idea, to show when a student gets that idea wrong. Best effort and free: see videos.ts.
-  const videos = input.videos === false ? new Map<string, VideoRef>() : await videosFor(questions.map((x) => x.concept), { topic: parsed.topic, level: input.level });
+  // The ones not known yet are looked up in the background and written onto the saved questions, so they are
+  // there by the time the student's answers are marked (which is when a video is shown).
+  const saved: LearnQuestion[] = [];
+  const videos =
+    input.videos === false
+      ? new Map<string, VideoRef>()
+      : await videosNowAndLater(questions.map((x) => x.concept), { topic: parsed.topic, level: input.level }, async (found) => {
+          for (const row of saved) {
+            const video = found.get(row.concept.trim());
+            if (video && !row.video) await store.colls.questions.findAndModify({ _id: row._id }, { $set: { video } });
+          }
+        });
 
   const now = Date.now();
   const doc: LearnDocument = {
@@ -265,7 +276,6 @@ export async function generateQuestions(ctx: ActionContext, input: GenerateInput
     createdAt: now,
   };
   await store.colls.documents.insert(doc);
-  const saved: LearnQuestion[] = [];
   for (const [order, q] of questions.entries()) {
     const row: LearnQuestion = { _id: newId('q'), partnerId: ctx.partner._id, endUserId: ctx.endUserId, documentId: doc._id, order, createdAt: now, ...q, video: videos.get(q.concept.trim()) ?? null };
     await store.colls.questions.insert(row);

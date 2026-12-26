@@ -416,6 +416,26 @@ describe('explanation videos', () => {
     expect(await videoFor('Osmosis')).toBeNull();
   });
 
+  it('does not hold up a response for a slow search: the video is written onto the question afterwards', async () => {
+    const { setVideoSearcher } = await import('@/services/developerApi/videos');
+    process.env.DEVELOPER_API_VIDEOS = 'true';
+    let searches = 0;
+    setVideoSearcher(async () => {
+      searches += 1;
+      await new Promise((r) => setTimeout(r, 1500));
+      return { videoId: 'dQw4w9WgXcQ', title: 'Explained' };
+    });
+    const started = Date.now();
+    const made = (await api().post('/developers/v1/documents').set(A()).send({ user: 'vid_2', text: NOTES, num_questions: 3 })).body;
+    expect(Date.now() - started).toBeLessThan(1450); // did not wait for the search
+    for (const q of made.questions) expect(q.video).toBeNull();
+    await new Promise((r) => setTimeout(r, 600));
+    // By the time the answers are marked, it is there. One search per idea, shared by both passes.
+    const marked = (await api().post('/developers/v1/attempts').set(A()).send({ user: 'vid_2', answers: made.questions.map((q: any) => ({ question_id: q.id, answer: 0 })) })).body;
+    for (const r of marked.results) expect(r.video?.id).toBe('dQw4w9WgXcQ');
+    expect(searches).toBe(new Set(made.questions.map((q: any) => q.concept)).size);
+  });
+
   it('comes with questions, marked answers and exam reviews, unless the request says no', async () => {
     const { setVideoSearcher } = await import('@/services/developerApi/videos');
     process.env.DEVELOPER_API_VIDEOS = 'true';

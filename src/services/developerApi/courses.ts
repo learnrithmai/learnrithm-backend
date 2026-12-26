@@ -217,7 +217,7 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
         }
       });
       // A short video for each lesson that was written. The course is built in the background, so this slows nobody down.
-      const videos = await videosFor(module.lessons.filter((l) => l.content).map((l) => l.concept), { topic: course.title, level: course.level }, 8000);
+      const videos = await videosFor(module.lessons.filter((l) => l.content).map((l) => l.concept), { topic: course.title, level: course.level }, 25_000);
       for (const lesson of module.lessons) if (lesson.content) lesson.video = videos.get(lesson.concept.trim()) ?? null;
       await save(course, { modules, lessonsReady: modules.reduce((n, m) => n + m.lessons.filter((l) => l.content).length, 0) });
     }
