@@ -101,7 +101,7 @@ Finish with a summary: what was added and where, what each action costs, what wa
 # Reference
 
 Auth on every request: "Authorization: Bearer lrn_live_…". JSON in and out unless marked multipart. Every error: { "error": { "code", "message", "request_id" } }; the id is also in the X-Request-Id header.
-Charged calls (they use the tutor): chat, documents, courses, flashcards, snap. Everything else is free. Every charged response carries "usage" and "cost_usd".
+Charged calls (they use the tutor): chat, documents, courses, flashcards, snap. Everything else is free. Every charged response carries "usage" and "cost_usd": log it, and quote real figures to the developer rather than guessing. As a guide only (prices are per token and can change): a chat reply or a snap is a small fraction of a cent, a set of questions or flashcards about a tenth of a cent, a four-module course under one cent.
 
 ## Node package
 npm i learnrithm
@@ -133,7 +133,7 @@ POST /v1/attempts   { "user", "answers": [{ "question_id", "answer": "B" | 1 | "
 -> { "score", "total", "percent", "feedback", "results": [{ "question_id", "correct", "your_answer", "correct_answer", "explanation", "concept", "video" }], "concepts": [..], "weak_concepts": [..], "next_step": { "concept", "action", "difficulty", "reason" } }
 POST /v1/evidence   results from the app's OWN tests: { "user", "results": [{ "concept": "Quadratic equations", "correct": true, "subject"?, "difficulty"?, "choices"?: 4, "at"?: ISO_TIME }] }
 GET /v1/users/ID/mastery -> { "summary", "next_step", "weak_concepts", "strengths", "review_due", "concepts": [{ "concept", "mastery", "learned", "retention", "attempts", "accuracy_percent", "next_review_at", "review_due", "trend", "status": "mastered" | "learning" | "struggling" }] }
-GET /v1/insights -> the whole class: "hardest_concepts", "strongest_concepts", "students_needing_help", "reviews_due"
+GET /v1/insights -> every student on the account: "hardest_concepts", "strongest_concepts", "students_needing_help", "reviews_due". It is account-wide: if the app has classes or schools, filter the students to the viewer's own on the server, or build a class view from each student's mastery.
 Mastery allows for lucky guesses and slips, fades with time, and needs correct answers on three separate days to count as mastered.
 
 ## Explanation videos
