@@ -10,6 +10,7 @@ import { asyncWrapper } from "@/middleware/asyncWrapper";
 import {
   getTeacherAllowanceHandler,
   getTeacherPrefsHandler,
+  getDailyClassHandler,
   saveTeacherPrefsHandler,
   settleTeacherSessionHandler,
   startTeacherSessionHandler,
@@ -23,6 +24,7 @@ const router = Router({ mergeParams: true });
 
 router.get("/allowance", asyncWrapper(getTeacherAllowanceHandler));
 router.get("/prefs", asyncWrapper(getTeacherPrefsHandler));
+router.get("/daily", asyncWrapper(getDailyClassHandler));
 router.put("/prefs", asyncWrapper(saveTeacherPrefsHandler));
 router.post("/session", teacherRateLimiter, asyncWrapper(startTeacherSessionHandler));
 router.post("/turn", asyncWrapper(teacherTurnHandler));

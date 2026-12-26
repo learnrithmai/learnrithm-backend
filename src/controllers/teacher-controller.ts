@@ -37,6 +37,7 @@ import {
   setExamResult,
 } from "@/services/teacher/teacherStore";
 import { generateBankQuiz, getExamCatalog } from "@/services/examBank/bankService";
+import { completeDailyClass, dailyDoneToday, dailyMaterial, DAILY_MINUTES, pickDailyTopic } from "@/services/teacher/daily";
 import { pickTeacherVoice } from "@/services/teacher/voices";
 import { checkHomeworkImage, ImageError } from "@/services/teacher/image";
 
@@ -62,6 +63,7 @@ const StartBody = z.discriminatedUnion("mode", [
     subjectId: z.string().max(60).optional(),
     subjectName: z.string().max(60).optional(),
   }),
+  z.object({ mode: z.literal("daily") }),
 ]);
 
 const PrefsBody = z.object({
@@ -142,10 +144,16 @@ async function settle(user: SafeUser, s: TeacherSessionDoc, nowMs: number) {
   const usedSeconds = billableSeconds(s, nowMs);
   // Close first (exactly once), then charge — a retry or a race finds it closed.
   const placeholder = { usedSeconds, freeSeconds: 0, proSeconds: 0, creditsCharged: 0 };
-  if (!(await closeSession(s._id, nowMs, placeholder))) return null;
+  if (!(await closeSession(s._id, nowMs, placeholder))) return { billing: null, daily: null };
   const billing = await charge(user, s._id, usedSeconds, nowMs);
   await closeSession(s._id, nowMs, billing).catch(() => {}); // already closed: record the final billing best-effort
-  return billing;
+  let daily: { counted: boolean; streak: number | null } | null = null;
+  if (s.mode === "daily") {
+    const topic = typeof s.context.extra?.dailyTopic === "string" ? s.context.extra.dailyTopic : null;
+    const u = user as SafeUser & { timezone?: string | null };
+    daily = await completeDailyClass({ id: u.id, email: u.email, timezone: u.timezone }, { sessionId: s._id, usedSeconds, topic }, new Date(nowMs));
+  }
+  return { billing, daily };
 }
 
 /** A lesson from the student's own course, with what we know about their weak spots. */
@@ -216,6 +224,19 @@ export const startTeacherSessionHandler = async (req: Request, res: Response): P
       res.status(404).json({ error: "Lesson not found in course" });
       return;
     }
+  } else if (body.mode === "daily") {
+    const [topic, prefs] = await Promise.all([pickDailyTopic(user.id), getPrefs(user.id).catch(() => null)]);
+    resolved = {
+      courseId: null,
+      lessonId: null,
+      topicId: null,
+      context: {
+        title: topic.topic ? `Today's class: ${topic.topic}` : "Today's class",
+        material: dailyMaterial(topic, prefs?.examName),
+        subject: topic.subject,
+        extra: { dailyTopic: topic.topic, dailySource: topic.source },
+      },
+    };
   } else if (body.mode === "exam") {
     const exam = await normaliseExam(body);
     if (!exam) {
@@ -262,7 +283,10 @@ export const startTeacherSessionHandler = async (req: Request, res: Response): P
     res.status(402).json({ error: "You've used your AI Teacher minutes.", code: "NO_TEACHER_MINUTES", allowance });
     return;
   }
-  const capSeconds = Math.min(allowance.totalSeconds, teacherLimits().maxSessionMinutes * 60);
+  const capSeconds = Math.min(
+    allowance.totalSeconds,
+    (body.mode === "daily" ? DAILY_MINUTES : teacherLimits().maxSessionMinutes) * 60,
+  );
 
   const voice = pickTeacherVoice({ country: user.country, language: resolved.language ?? user.language });
   const context = resolved.context;
@@ -447,6 +471,13 @@ export const teacherTokenHandler = async (req: Request, res: Response): Promise<
   }
 };
 
+/** Today's class: the topic it would teach and whether today's class already counted. */
+export const getDailyClassHandler = async (req: Request, res: Response): Promise<void> => {
+  const user = req.user as SafeUser & { timezone?: string | null };
+  const [topic, done] = await Promise.all([pickDailyTopic(user.id), dailyDoneToday(user.id, user.timezone)]);
+  res.json({ success: true, topic: topic.topic, subject: topic.subject, reason: topic.reason, source: topic.source, minutes: DAILY_MINUTES, doneToday: done });
+};
+
 export const getTeacherPrefsHandler = async (req: Request, res: Response): Promise<void> => {
   const prefs = await getPrefs(req.user!.id);
   res.json({ success: true, prefs: prefs ? { examSlug: prefs.examSlug, examName: prefs.examName, subjectId: prefs.subjectId, subjectName: prefs.subjectName } : null });
@@ -484,6 +515,6 @@ export const settleTeacherSessionHandler = async (req: Request, res: Response): 
     res.json({ success: true, alreadySettled: true, billing: session.billing });
     return;
   }
-  const billing = await settle(user, session, Date.now());
-  res.json({ success: true, billing, allowance: await getAllowance(user) });
+  const { billing, daily } = await settle(user, session, Date.now());
+  res.json({ success: true, billing, daily, allowance: await getAllowance(user) });
 };
