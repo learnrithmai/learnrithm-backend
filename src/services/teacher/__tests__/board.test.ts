@@ -149,3 +149,24 @@ describe("beats", () => {
     expect(v.dropped[0].reason).toMatch(/line 2/);
   });
 });
+
+describe("math written line by line", () => {
+  it("adds each line at its own cue, checked as a whole", async () => {
+    const { validateBeat } = await import("../board/validate");
+    const v = validateBeat({
+      say: "Start with [[1]]this. [[2]]Take three from both sides, [[3]]then halve it.",
+      board: [{ op: "math", id: "m1", lines: ["2x + 3 = 11", "2x = 8", "x = 4"], cues: [1, 2, 3] }],
+    });
+    expect(v.steps.map((s) => [s.word, s.step.kind === "math" ? s.step.lines.length : 0])).toEqual([
+      [2, 1],
+      [3, 2],
+      [8, 3],
+    ]);
+    // A wrong line anywhere: nothing is written.
+    const bad = validateBeat({ say: "[[1]]a [[2]]b", board: [{ op: "math", id: "m2", lines: ["2x = 8", "x = 5"], cues: [1, 2] }] });
+    expect(bad.steps).toHaveLength(0);
+    // Lines sharing a cue appear together.
+    const same = validateBeat({ say: "[[1]]all of it", board: [{ op: "math", id: "m3", lines: ["2x = 8", "x = 4"], cues: [1, 1] }] });
+    expect(same.steps.map((s) => (s.step.kind === "math" ? s.step.lines.length : 0))).toEqual([2]);
+  });
+});

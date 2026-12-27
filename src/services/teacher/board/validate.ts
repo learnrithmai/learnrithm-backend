@@ -45,6 +45,12 @@ const MathCmd = z.object({
   mode: z.enum(["equation", "expression"]).optional(),
   /** Short words beside each line ("subtract 3"), optional. */
   notes: z.array(z.string().max(40)).optional(),
+  /**
+   * One cue per line, so each line is written as the teacher says it (like writing a
+   * worked solution on the board while explaining it). Lines without their own cue
+   * appear with the line before.
+   */
+  cues: z.array(z.number().int().min(0).max(20)).max(12).optional(),
 });
 const PlotCmd = z.object({
   op: z.literal("plot"),
@@ -247,7 +253,21 @@ export function validateBeat(raw: unknown, known: Set<string> = new Set()): Vali
       const step = toRender(cmd, known);
       if ("id" in step && step.kind !== "mark") known.add(step.id);
       if (step.kind === "clear") known.clear();
-      steps.push({ word, step });
+      if (step.kind === "math" && cmd.op === "math" && cmd.cues?.length && step.lines.length > 1) {
+        // Written line by line: the whole chain was checked above; each cue adds its line.
+        const wordFor = (c: number | undefined) =>
+          c !== undefined && cues.has(c) ? Math.min(cues.get(c)!, Math.max(0, wordCount - 1)) : undefined;
+        let lineWord = word;
+        for (let n = 1; n <= step.lines.length; n++) {
+          const w = wordFor(cmd.cues[n - 1]);
+          if (w !== undefined) lineWord = Math.max(lineWord, w);
+          const last = steps[steps.length - 1];
+          const grown = { ...step, lines: step.lines.slice(0, n) };
+          // Lines cued on the same word are written together.
+          if (n > 1 && last && last.step.kind === "math" && last.step.id === step.id && last.word === lineWord) last.step = grown;
+          else steps.push({ word: lineWord, step: grown });
+        }
+      } else steps.push({ word, step });
     } catch (e) {
       const reason =
         e instanceof MathInputError ||

@@ -20,6 +20,40 @@ beforeEach(() => {
   streamChatCompletion.mockReset();
 });
 
+describe("runTeacherTurn: speaking before the board steps arrive", () => {
+  it("sends a beat's words as soon as they are written, then the same beat with its steps", async () => {
+    fakeStream(
+      [
+        '{"say":"Let us [[1]]solve this.","board":[{"op":"math","id":"m1","cue":1,"lines":["2x + 3 = 11","2x = 8","x = 4"],"cues":[1,1,1]}]}',
+        '{"say":"Over to you.","board":[{"op":"math","id":"bad","lines":["2 + 2 = 5"]}]}',
+        '{"next":"listen"}',
+      ].join("\n"),
+    );
+    const events: string[] = [];
+    const r = await runTeacherTurn({
+      system: "s",
+      history: [],
+      studentText: "hi",
+      boardIds: [],
+      onSay: (s) => events.push(`say ${s.index} ${s.say}`),
+      onBeat: (b) => events.push(`beat ${b.index} ${b.say} steps=${b.steps.length}`),
+    });
+    expect(events).toEqual(["say 0 Let us solve this.", "beat 0 Let us solve this. steps=1", "say 1 Over to you.", "beat 1 Over to you. steps=0"]);
+    expect(r.beats).toHaveLength(2);
+  });
+
+  it("keeps words already spoken when the rest of the line turns out broken", async () => {
+    fakeStream(['{"say":"Here is the idea.","board":[{"op":"text",', '{"next":"listen"}'].join("\n"));
+    const said: string[] = [];
+    const beats: string[] = [];
+    const r = await runTeacherTurn({ system: "s", history: [], studentText: "hi", boardIds: [], onSay: (s) => said.push(s.say), onBeat: (b) => beats.push(b.say) });
+    expect(said).toEqual(["Here is the idea."]);
+    expect(beats).toEqual(["Here is the idea."]);
+    expect(r.historyText).toContain("Here is the idea.");
+    expect(r.next).toBe("listen");
+  });
+});
+
 describe("runTeacherTurn", () => {
   it("emits each beat as soon as its line completes, with checked board steps", async () => {
     fakeStream(

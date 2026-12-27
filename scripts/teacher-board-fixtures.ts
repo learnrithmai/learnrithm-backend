@@ -10,10 +10,10 @@ import { validateBeat } from "../src/services/teacher/board/validate";
 
 const beats = [
   {
-    say: "Today we solve a linear equation. [[1]]Here it is: two x plus three equals eleven.",
+    say: "Today we solve a linear equation. [[1]]Here it is: two x plus three equals eleven. [[2]]Take three from both sides, so two x equals eight. [[3]]Then divide by two: x equals four.",
     board: [
       { op: "text", id: "t1", style: "title", text: "Solving linear equations" },
-      { op: "math", id: "s1", cue: 1, lines: ["2x + 3 = 11", "2x = 8", "x = 4"], notes: ["", "subtract 3", "divide by 2"] },
+      { op: "math", id: "s1", lines: ["2x + 3 = 11", "2x = 8", "x = 4"], notes: ["", "subtract 3", "divide by 2"], cues: [1, 2, 3] },
     ],
   },
   {

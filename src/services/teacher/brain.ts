@@ -6,7 +6,7 @@
  */
 import openAIService from "@/services/openai/openaiService";
 import { tutorModel } from "@/services/developerApi/config";
-import { validateBeat, type CuedStep } from "./board/validate";
+import { parseCues, validateBeat, type CuedStep } from "./board/validate";
 import type { TeacherMessage } from "./teacherStore";
 
 export type TeacherNext = "listen" | "continue" | "end";
@@ -42,6 +42,10 @@ export class LineSplitter {
     const parts = this.buf.split("\n");
     this.buf = parts.pop() ?? "";
     return parts;
+  }
+  /** The line being written right now (not yet ended by a newline). */
+  peek(): string {
+    return this.buf;
   }
   flush(): string[] {
     const rest = this.buf;
@@ -88,6 +92,21 @@ export function parseModelLine(line: string): { beat?: unknown; next?: TeacherNe
   return spoken ? { beat: { say: spoken } } : null;
 }
 
+/**
+ * The spoken words of a beat whose line is still being written: `{"say":"…"` with its
+ * closing quote already streamed. Lets the voice start before the board steps arrive.
+ */
+const EARLY_SAY = /^\s*\{\s*"say"\s*:\s*"((?:[^"\\]|\\.)*)"/;
+export function earlySay(partialLine: string): string | null {
+  const m = partialLine.match(EARLY_SAY);
+  if (!m) return null;
+  try {
+    return JSON.parse(`"${m[1]}"`) as string;
+  } catch {
+    return null;
+  }
+}
+
 export async function runTeacherTurn(input: {
   system: string;
   history: TeacherMessage[];
@@ -96,6 +115,11 @@ export async function runTeacherTurn(input: {
   imageDataUrl?: string | null;
   boardIds: string[];
   onBeat: (beat: TeacherBeatOut) => void;
+  /**
+   * A beat's words, sent as soon as they are written and before its board steps,
+   * so speech starts sooner. The same beat (same index) follows on onBeat with its steps.
+   */
+  onSay?: (say: { index: number; say: string }) => void;
   signal?: AbortSignal;
 }): Promise<TurnResult> {
   const known = new Set(input.boardIds);
@@ -107,10 +131,33 @@ export async function runTeacherTurn(input: {
   const splitter = new LineSplitter();
   let usage: TurnResult["usage"];
 
+  /** Words already sent early for the line being written (index = beats.length). */
+  let announced: string | null = null;
+  const announce = () => {
+    if (!input.onSay || announced !== null || beats.length >= MAX_BEATS || input.signal?.aborted) return;
+    const raw = earlySay(splitter.peek());
+    if (raw === null) return;
+    const text = parseCues(raw).text;
+    if (!text) return;
+    announced = text;
+    input.onSay({ index: beats.length, say: text });
+  };
+
   const handleLine = (line: string) => {
+    const early = announced;
+    announced = null;
     if (beats.length >= MAX_BEATS || input.signal?.aborted) return;
     const parsed = parseModelLine(line);
-    if (!parsed) return;
+    if (!parsed || parsed.next) {
+      // Its words were already spoken: keep the beat, without board steps.
+      if (early) {
+        const beat = { index: beats.length, say: early, steps: [] };
+        beats.push(beat);
+        input.onBeat(beat);
+        notes.push("a beat's board steps were not in the right format");
+      }
+      if (!parsed) return;
+    }
     if (parsed.next) {
       next = parsed.next;
       if (parsed.summary) summary = parsed.summary.slice(0, 600);
@@ -121,10 +168,15 @@ export async function runTeacherTurn(input: {
       const v = validateBeat(parsed.beat, known);
       for (const d of v.dropped) notes.push(`${d.op}${d.id ? ` ${d.id}` : ""}: ${d.reason}`);
       if (!v.say && v.steps.length === 0) return;
-      const beat = { index: beats.length, say: v.say, steps: v.steps };
+      const beat = { index: beats.length, say: early ?? v.say, steps: v.steps };
       beats.push(beat);
       input.onBeat(beat);
     } catch {
+      if (early) {
+        const beat = { index: beats.length, say: early, steps: [] };
+        beats.push(beat);
+        input.onBeat(beat);
+      }
       notes.push("a beat was not in the right format");
     }
   };
@@ -146,6 +198,7 @@ export async function runTeacherTurn(input: {
       {
         onToken: (t: string) => {
           for (const line of splitter.push(t)) handleLine(line);
+          announce();
         },
         onDone: (_full: string, u?: TurnResult["usage"]) => {
           for (const line of splitter.flush()) handleLine(line);

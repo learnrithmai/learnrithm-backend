@@ -405,6 +405,7 @@ export const teacherTurnHandler = async (req: Request, res: Response): Promise<v
       boardIds: session.boardIds,
       signal: abort.signal,
       onBeat: (beat) => send("beat", beat),
+      onSay: (say) => send("say", say),
     });
     await recordTurn(session._id, {
       add: [

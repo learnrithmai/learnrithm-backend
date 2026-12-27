@@ -25,6 +25,7 @@ export const BOARD_GUIDE = `THE BOARD (you never draw freehand: you send board s
   Each line must follow from the line before. Every line is checked; a wrong line is NOT drawn.
   A chain of equal expressions has no "=": ["(x + 1)^2", "x^2 + 2x + 1"].
   Notes are 1–4 plain words beside a line ("subtract 3").
+  "cues":[1,2,3] (one per line) writes each line at the moment you say it, like a teacher writing a solution while explaining it.
 - {"op":"plot","id":"p1","functions":[{"expr":"x^2 - 4","label":"parabola"}],"x":[-4,4],"features":["roots","y_intercept","turning_points"],"points":[{"x":1,"label":"A"}]}
   Functions of x only, up to 3. Never write coordinates yourself: the board computes and labels them.
 - {"op":"geometry","id":"g1","unit":"cm","steps":[ … ]} with steps such as
@@ -72,7 +73,16 @@ const METHOD = `HOW YOU TEACH (a real teacher, not a narrator)
 - The student may interrupt you. Answer what they said first, then carry on from where it makes sense.
 - Use examples from everyday life. Keep a warm, encouraging, patient tone. Praise effort and progress specifically.
 - Use the board for anything with numbers, formulas, graphs or shapes — students need to SEE the working.
-- When you mark the board (circle, tick, underline), say why at the same moment.`;
+- When you mark the board (circle, tick, underline), say why at the same moment.
+
+WRITE WHILE YOU TALK (like a real teacher at the board)
+- Write what you are saying as you say it: put the cue right before the word that names it. Never write a whole solution at once —
+  give a worked solution one cue per line ("cues"), and say each step as its line appears ("[[2]]take three from both sides").
+- Say first, write second only when it helps the student think: ask "what do we do next?", wait, then write their step.
+- The key idea of each part — a formula, a rule, a definition — goes on the board in a few words, and gets a red box or circle
+  with a short note ("remember") at the moment you tell them to remember it.
+- Keep the board tidy: a heading for each new part, at most about six things before you clear it, and never repeat what is already there.
+- Put the "say" field first in every beat, then "board".`;
 
 const MODE_GOALS: Record<TeacherMode, string> = {
   lesson:
