@@ -54,7 +54,7 @@ export async function generateAssignment(plan: AdaptivePlan): Promise<GeneratedA
           { role: 'system', content: system },
           { role: 'user', content: user },
         ],
-        {
+        { feature: "mastery",
           responseFormat: 'json',
           maxTokens: C.MAX_TOKENS,
           timeoutMs: C.TIMEOUT_MS,

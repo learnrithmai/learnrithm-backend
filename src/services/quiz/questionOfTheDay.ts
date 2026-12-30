@@ -235,7 +235,7 @@ async function currentTopic(userId: string, email: string | null): Promise<{ top
 async function generateCandidate(userId: string, email: string | null, asked: string[]): Promise<Candidate | null> {
   const subject = await currentTopic(userId, email);
   if (!subject) return null;
-  const result = await openaiService.generateQuiz({
+  const result = await openaiService.generateQuiz({ feature: "qotd",
     topic: subject.topic,
     difficulty: subject.difficulty,
     numberOfQuestions: 2,

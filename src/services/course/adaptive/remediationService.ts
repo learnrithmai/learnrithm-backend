@@ -90,7 +90,7 @@ export async function buildMicroLesson(args: {
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
-      { responseFormat: 'json', maxTokens: 2500, timeoutMs: 60000, retries: 1 },
+      { feature: "remediation", responseFormat: 'json', maxTokens: 2500, timeoutMs: 60000, retries: 1 },
     );
     if (!result?.content) return null;
     const parsed = RemediationSchema.safeParse(JSON.parse(stripMarkdownCodeFence(result.content)));

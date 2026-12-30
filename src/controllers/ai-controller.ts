@@ -57,7 +57,7 @@ export const chatCompletion = async (
     });
   }
 
-  const result = await openaiService.chatCompletion(finalMessages);
+  const result = await openaiService.chatCompletion(finalMessages, { feature: "ai_chat" });
 
   await costTracker.track({
     userId,
@@ -159,7 +159,7 @@ export const chatStream = async (
         errorMessage: error.message,
       });
     },
-  });
+  }, { feature: "ai_chat_stream" });
 };
 
 // ---------------------------------------------------------------------------
@@ -220,7 +220,7 @@ export const generateTopics = async (
     userAgent: req.metadata?.userAgent,
   }).catch(() => { /* non-blocking by contract */ });
 
-  const result = await openaiService.generateCourseTopics({
+  const result = await openaiService.generateCourseTopics({ feature: "course_topics",
     courseName,
     description,
     educationLevel,
@@ -266,7 +266,7 @@ export const generateContent = async (
   const userId = getUserId(req);
   const startTime = Date.now();
 
-  const result = await openaiService.generateSubtopicContent({
+  const result = await openaiService.generateSubtopicContent({ feature: "lesson_generation",
     mainTopic,
     subtopicTitle,
     contentType: contentType || "Text",
@@ -337,7 +337,7 @@ export const generateQuiz = async (
   // busy, try again" and actually retry.
   let result;
   try {
-    result = await openaiService.generateQuiz({
+    result = await openaiService.generateQuiz({ feature: "quiz_generation",
       topic,
       difficulty,
       numberOfQuestions: numQuestions,
@@ -451,7 +451,7 @@ export const analyzeQuizResults = async (
   const userId = getUserId(req);
   const startTime = Date.now();
 
-  const result = await openaiService.analyzeQuizResults({
+  const result = await openaiService.analyzeQuizResults({ feature: "quiz_analysis",
     topic,
     score,
     totalQuestions,
@@ -494,7 +494,7 @@ export const analyzeFailedQuestions = async (
   const userId = getUserId(req);
   const startTime = Date.now();
 
-  const result = await openaiService.analyzeFailedQuestions({
+  const result = await openaiService.analyzeFailedQuestions({ feature: "quiz_analysis",
     quizTopic,
     failedQuestions,
   });
@@ -536,7 +536,7 @@ export const getTopicContent = async (
   const userId = getUserId(req);
   const startTime = Date.now();
 
-  const result = await openaiService.generateTopicTheory({
+  const result = await openaiService.generateTopicTheory({ feature: "topic_theory",
     subtopicTitle,
     mainTopicTitle,
     courseSubject,
@@ -574,7 +574,7 @@ export const quizExplainVideo = async (
   const userId = getUserId(req);
   const startTime = Date.now();
 
-  const result = await openaiService.generateVideoSearchQuery({
+  const result = await openaiService.generateVideoSearchQuery({ feature: "video_search_query",
     question,
     correctAnswer,
     explanation,

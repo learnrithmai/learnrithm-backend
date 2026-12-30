@@ -73,7 +73,7 @@ export async function generateDeck(ctx: ActionContext, input: DeckInput) {
           { role: 'system', content: CARD_PROMPT },
           { role: 'user', content: ask },
         ],
-        { model: tutorModel(), maxTokens: Math.min(input.count * 120 + 300, 5000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' },
+        { feature: "developer_api:flashcards", model: tutorModel(), maxTokens: Math.min(input.count * 120 + 300, 5000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' },
       );
       parsed = parseJson(result.content);
       billed = await recordAction(ctx, { kind: 'flashcards', usage: result.usage, promptChars: CARD_PROMPT.length + ask.length, outputChars: result.content.length, input: label, output: `${Array.isArray(parsed?.cards) ? parsed.cards.length : 0} cards`, startedAt });
@@ -216,7 +216,7 @@ export async function solveSnap(ctx: ActionContext, input: { image: Buffer; note
   try {
     try {
       // The message carries an image part, which the shared message type (text only) does not describe.
-      const result = await openaiService.chatCompletion(messages as never, { model: visionModel(), maxTokens: 1500, temperature: 0.3, timeoutMs: 90000, responseFormat: 'json' });
+      const result = await openaiService.chatCompletion(messages as never, { feature: "developer_api:flashcards", model: visionModel(), maxTokens: 1500, temperature: 0.3, timeoutMs: 90000, responseFormat: 'json' });
       const parsed = rawSnap.safeParse(parseJson(result.content));
       out = parsed.success ? parsed.data : { readable: false, problem: 'The photo could not be read.' };
       billed = await recordAction(ctx, { kind: 'snap', usage: result.usage, promptChars: SNAP_PROMPT.length + ask.length + 3000, outputChars: result.content.length, input: label, output: out.question?.slice(0, 300) ?? out.problem ?? '', startedAt });

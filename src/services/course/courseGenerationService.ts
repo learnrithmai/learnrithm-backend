@@ -371,7 +371,7 @@ async function generateTopicsParallel(
             },
             { role: "user", content: prompt },
           ],
-          {
+          { feature: "course_generation",
             responseFormat: "json",
             maxTokens: 50000,
             timeoutMs: 90000 + chunk.count * 15000,
@@ -392,7 +392,7 @@ async function generateTopicsParallel(
             },
             { role: "user", content: prompt },
           ],
-          {
+          { feature: "course_generation",
             maxTokens: 50000,
             timeoutMs: 90000 + chunk.count * 15000,
             retries: 1,
@@ -518,7 +518,7 @@ Return JSON:
         },
         { role: "user", content: prompt },
       ],
-      {
+      { feature: "course_generation",
         responseFormat: "json",
         maxTokens: 4096,
         timeoutMs: Math.min(30000 + topicCount * 5000, 90000),
@@ -539,7 +539,7 @@ Return JSON:
         },
         { role: "user", content: prompt },
       ],
-      {
+      { feature: "course_generation",
         maxTokens: 4096,
         timeoutMs: Math.min(30000 + topicCount * 5000, 90000),
         retries: 1,
@@ -788,7 +788,7 @@ async function generateContentForSubtopicsParallel(
         let error = null;
 
         try {
-          result = await openaiService.generateSubtopicContent({
+          result = await openaiService.generateSubtopicContent({ feature: "lesson_generation",
             mainTopic,
             subtopicTitle: subtopic.title,
             contentType: "Text",

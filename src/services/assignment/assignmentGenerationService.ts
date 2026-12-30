@@ -83,7 +83,7 @@ Return valid JSON format:
         },
         { role: "user", content: prompt }
       ],
-      { responseFormat: "json", maxTokens: 2000, timeoutMs: 120000 }
+      { feature: "assignment_generation", responseFormat: "json", maxTokens: 2000, timeoutMs: 120000 }
     );
 
     const generated = JSON.parse(result.content) as GeneratedAssignment;

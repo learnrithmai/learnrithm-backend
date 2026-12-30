@@ -236,7 +236,7 @@ export async function generateQuestions(ctx: ActionContext, input: GenerateInput
   let content = '';
   let usage: OpenAIUsage | undefined;
   try {
-    const result = await openaiService.chatCompletion(messages, { model: tutorModel(), maxTokens: Math.min(input.count * 230 + 400, 8000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' });
+    const result = await openaiService.chatCompletion(messages, { feature: "developer_api:questions", model: tutorModel(), maxTokens: Math.min(input.count * 230 + 400, 8000), temperature: 0.5, timeoutMs: 90000, responseFormat: 'json' });
     content = result.content;
     usage = result.usage;
   } catch (error) {

@@ -355,7 +355,7 @@ const maxTokens = (ctx: ChatContext) => (ctx.body.max_tokens ?? DEV_LIMITS.defau
 export async function completeChat(ctx: ChatContext): Promise<ChatOutcome> {
   const startedAt = Date.now();
   try {
-    const result = await openaiService.chatCompletion(ctx.messages, { model: tutorModel(), maxTokens: maxTokens(ctx), temperature: 0.6, timeoutMs: 45000 });
+    const result = await openaiService.chatCompletion(ctx.messages, { feature: "developer_api:chat", model: tutorModel(), maxTokens: maxTokens(ctx), temperature: 0.6, timeoutMs: 45000 });
     return await settle(ctx, { content: result.content, usage: result.usage, model: MODEL_NAME }, startedAt, false);
   } catch (error) {
     await settle(ctx, { content: '', model: MODEL_NAME, error: error instanceof Error ? error.message : String(error) }, startedAt, false);
@@ -390,7 +390,7 @@ export function streamChat(ctx: ChatContext, onToken: (token: string) => void): 
           );
         },
       },
-      { model: tutorModel(), maxTokens: maxTokens(ctx), temperature: 0.6, includeUsage: true },
+      { feature: "developer_api:chat", model: tutorModel(), maxTokens: maxTokens(ctx), temperature: 0.6, includeUsage: true },
     );
   });
 }

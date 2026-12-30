@@ -46,7 +46,7 @@ export async function tagConcepts(text: string): Promise<TaggedConcept[]> {
         { role: 'system', content: 'You extract educational concepts. Return ONLY JSON: {"concepts":[{"subject":string,"topic":string,"title":string}]}. 1-5 concepts. No prose.' },
         { role: 'user', content: `Extract concepts from: ${text.slice(0, 4000)}` },
       ],
-      { responseFormat: 'json', maxTokens: 800, temperature: 0.2 }
+      { feature: "concept", responseFormat: 'json', maxTokens: 800, temperature: 0.2 }
     );
     const parsed = JSON.parse(result.content) as { concepts?: TaggedConcept[] };
     const list = Array.isArray(parsed.concepts) ? parsed.concepts : [];

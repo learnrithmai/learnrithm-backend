@@ -111,7 +111,7 @@ async function generateLessonContent(
   difficulty: string,
   subject: string,
 ): Promise<GeneratedLesson> {
-  const result = await openaiService.generateSubtopicContent({
+  const result = await openaiService.generateSubtopicContent({ feature: "agent_path",
     mainTopic: subject || topic,
     subtopicTitle: topic,
     contentType: "Text",
@@ -203,7 +203,7 @@ Return ONLY JSON: {"accuracy": <1-10>, "level_fit": <1-10>, "weakness_fit": <1-1
         },
         { role: "user", content: prompt },
       ],
-      { responseFormat: "json", maxTokens: 4000, timeoutMs: 45000, retries: 1 },
+      { feature: "agent_path", responseFormat: "json", maxTokens: 4000, timeoutMs: 45000, retries: 1 },
     );
     return parseVerdict(result?.content ?? "");
   } catch (error) {

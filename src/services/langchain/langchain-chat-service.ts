@@ -30,6 +30,7 @@ import { openaiConfig, takesThinkingToggle } from "../../config/openai/openaiCon
 import { getRespanLangChainCallbacks } from "../../config/respan";
 import openaiService from "../openai/openaiService";
 import logger from "../../utils/chalkLogger";
+import { recordAiUsage, normalizeUsage, estimateTokens } from "../aiUsage/usageRecorder";
 
 // ─── Constants ───────────────────────────────────────────────
 
@@ -102,6 +103,8 @@ export class LangChainChatService {
         baseURL: openaiConfig.baseUrl,
       },
       streaming: true,
+      // Final chunk carries usage_metadata (per-feature AI usage tracking).
+      streamUsage: true,
       maxRetries: 2,
     };
 
@@ -220,6 +223,10 @@ export class LangChainChatService {
       `Streaming session=${sessionId} mode=${config.mode}`,
     );
 
+    const startedAt = Date.now();
+    let outChars = 0;
+    let usageMeta: unknown;
+    let ok = false;
     try {
       const stream = await runnable.stream(
         { system_prompt: systemPrompt, input },
@@ -236,6 +243,9 @@ export class LangChainChatService {
         if (!chunk || typeof chunk !== "object") continue;
 
         const content = (chunk as unknown as Record<string, unknown>).content;
+        const meta = (chunk as unknown as Record<string, unknown>).usage_metadata;
+        if (meta) usageMeta = meta;
+        if (typeof content === "string") outChars += content.length;
 
         if (typeof content === "string") {
           yield content;
@@ -253,9 +263,25 @@ export class LangChainChatService {
           }
         }
       }
+      ok = true;
     } catch (error) {
       logger.error("LangChain", `Streaming error: ${error}`);
       throw error;
+    } finally {
+      // History tokens are not visible here; the estimate covers the
+      // system prompt + new message only when the provider sends no usage.
+      recordAiUsage({
+        feature: "ai_chat_langchain",
+        model: openaiConfig.model,
+        usage: normalizeUsage(usageMeta) ?? {
+          promptTokens: estimateTokens(systemPrompt) + estimateTokens(input),
+          cachedPromptTokens: 0,
+          completionTokens: Math.ceil(outChars / 4),
+          estimated: true,
+        },
+        ok,
+        latencyMs: Date.now() - startedAt,
+      });
     }
   }
 

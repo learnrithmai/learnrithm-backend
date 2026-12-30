@@ -80,7 +80,7 @@ export async function generateLessonContent(args: {
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
-      { maxTokens: 4000, timeoutMs: 90000, retries: 1 },
+      { feature: "adaptive_lesson", maxTokens: 4000, timeoutMs: 90000, retries: 1 },
     );
     if (result?.content && result.content.length > 200) {
       theory = result.content;

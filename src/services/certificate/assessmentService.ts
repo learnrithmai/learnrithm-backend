@@ -236,7 +236,7 @@ async function writeQuestions(course: CertificateCourse): Promise<SealedQuestion
   // Ask for spare so malformed and repeated ones can be dropped; one retry.
   for (let attempt = 0; attempt < 2 && collected.length < ASSESSMENT_QUESTION_COUNT; attempt++) {
     try {
-      const result = await openaiService.generateQuiz({
+      const result = await openaiService.generateQuiz({ feature: "certificate_assessment",
         topic,
         numberOfQuestions: ASSESSMENT_QUESTION_COUNT + 4,
         difficulty: "medium",

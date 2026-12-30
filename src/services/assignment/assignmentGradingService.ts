@@ -114,7 +114,7 @@ Return ONLY valid JSON with no additional text:
         },
         { role: "user", content: prompt }
       ],
-      { responseFormat: "json", maxTokens: 2000, timeoutMs: 120000 }
+      { feature: "assignment_grading", responseFormat: "json", maxTokens: 2000, timeoutMs: 120000 }
     );
 
     const gradingResult: GradingResult = JSON.parse(result.content);

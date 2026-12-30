@@ -182,7 +182,7 @@ export async function planForStudent(dossier: Dossier): Promise<PlannerResult> {
 
     let content: string;
     try {
-      const result = await openAIService.chatCompletion(messages, options);
+      const result = await openAIService.chatCompletion(messages, { ...options, feature: "agent_path_planner" });
       content = result.content;
     } catch (err) {
       // Infrastructure failure — retrying with "fix your JSON" is nonsense

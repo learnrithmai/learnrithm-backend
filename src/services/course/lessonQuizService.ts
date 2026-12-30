@@ -149,7 +149,7 @@ export async function getLessonQuiz(
   let collected: LessonQuizQuestion[] = [];
   for (let attempt = 0; attempt < 2 && collected.length < LESSON_QUIZ_COUNT; attempt++) {
     try {
-      const result = await openaiService.generateQuiz({
+      const result = await openaiService.generateQuiz({ feature: "lesson_quiz",
         topic,
         numberOfQuestions: LESSON_QUIZ_COUNT + 4,
         difficulty: "easy",

@@ -79,7 +79,7 @@ export async function assessAnswer(input: AssessAnswerInput): Promise<AnswerAsse
         },
         { role: 'user', content: lines },
       ],
-      { responseFormat: 'json', maxTokens: 300, temperature: 0.1, timeoutMs: 20000, retries: 1 },
+      { feature: "mastery_grading", responseFormat: 'json', maxTokens: 300, temperature: 0.1, timeoutMs: 20000, retries: 1 },
     );
     if (!result?.content) return null;
     const parsed = AssessmentSchema.safeParse(JSON.parse(stripCodeFence(result.content)));

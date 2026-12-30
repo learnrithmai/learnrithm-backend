@@ -144,7 +144,7 @@ export async function runCourseBuild(ctx: ActionContext, course: Course, input: 
           { role: 'system', content: system },
           { role: 'user', content: ask },
         ],
-        { model: tutorModel(), maxTokens, temperature: 0.5, timeoutMs: 120000, responseFormat: 'json' },
+        { feature: "developer_api:courses", model: tutorModel(), maxTokens, temperature: 0.5, timeoutMs: 120000, responseFormat: 'json' },
       );
       const billed = await recordAction(ctx, { kind: 'course', usage: result.usage, promptChars: system.length + ask.length, outputChars: result.content.length, input: label, output: `${result.content.length} characters`, startedAt });
       course.totalTokens += billed.usage.total_tokens;

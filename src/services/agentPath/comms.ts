@@ -149,7 +149,7 @@ New course created for them: "${p.courseTitle}"
 Write the subject and the body.`,
       },
     ],
-    { responseFormat: 'json', maxTokens: 700, temperature: 0.8, timeoutMs: 30000 },
+    { feature: "agent_path_comms", responseFormat: 'json', maxTokens: 700, temperature: 0.8, timeoutMs: 30000 },
   );
 
   const parsed = JSON.parse(result.content) as { subject?: unknown; body?: unknown };
@@ -259,7 +259,7 @@ async function classifySubject(input: {
           content: `Course: ${input.courseTitle}\nQuiz topic: ${input.topic ?? "(none)"}\nMissed question: ${input.missedQuestion ?? "(none)"}\nDiagnosis: ${input.diagnosis ?? "(none)"}\n\nWhat subject is this?`,
         },
       ],
-      { responseFormat: "json", maxTokens: 30, timeoutMs: 20000 }
+      { feature: "agent_path_comms", responseFormat: "json", maxTokens: 30, timeoutMs: 20000 }
     );
     const parsed = JSON.parse(result.content) as { subject?: string };
     const subject = String(parsed.subject || "").trim();

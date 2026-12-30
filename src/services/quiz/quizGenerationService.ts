@@ -190,7 +190,7 @@ async function generateQuizQuestions(
   topicContent: string,
   numberOfQuestions: number
 ): Promise<QuizQuestion[]> {
-  const result = await openaiService.generateQuiz({
+  const result = await openaiService.generateQuiz({ feature: "quiz_generation",
     topic: topicContent,
     numberOfQuestions,
     difficulty: 'medium',

@@ -405,7 +405,7 @@ function lessonToLearn(lesson: Lesson, topic: string, estimatedMinutes: number):
 /** The general quiz generator, used only when the lesson-based questions came up short. */
 async function fallbackQuestions(target: Target, count: number, material: string, exclude: Set<string>): Promise<StudyQuestion[]> {
   const raw = await openaiService
-    .generateQuiz({ topic: target.topic, difficulty: target.difficulty, numberOfQuestions: count, documentContent: material ? material.slice(0, 6000) : undefined })
+    .generateQuiz({ feature: "study_quiz", topic: target.topic, difficulty: target.difficulty, numberOfQuestions: count, documentContent: material ? material.slice(0, 6000) : undefined })
     .then((r) => r.content)
     .catch((err) => {
       logger.warn("Study", `Question generation failed: ${err instanceof Error ? err.message : String(err)}`);

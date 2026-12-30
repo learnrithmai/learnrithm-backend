@@ -15,6 +15,7 @@ import { dailyErrorLine } from '@/services/monitoring/errorWatch';
 import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import cron from 'node-cron';
 import { aiStatsCommentary } from './telegramInsights';
+import { aiUsageDigestLine, initAiUsageReports } from './aiUsage/usageReport';
 import { sendTelegramMessage, escapeHtml, trendPercent, telegramConfigured } from './telegramBot';
 import { formatAmount } from './telegramPurchaseNotifier';
 import { liveRevenue, liveProCounts, LiveRevenueReport, ProviderRevenue } from './telegramLiveRevenue';
@@ -180,6 +181,12 @@ export async function buildDailyDigestText(): Promise<string> {
   try {
     lines.push('');
     lines.push(dailyErrorLine());
+  } catch {
+    /* never block the digest */
+  }
+
+  try {
+    lines.push(await aiUsageDigestLine());
   } catch {
     /* never block the digest */
   }
@@ -485,6 +492,9 @@ export function initTelegramDigestScheduler(): void {
     console.log('[Telegram Digest] Not configured — skipping scheduler registration');
     return;
   }
+
+  // AI usage: daily per-feature breakdown (08:07 Lagos) + hourly spike check.
+  initAiUsageReports();
 
   // Daily at 23:59 Lagos — end-of-day summary of the day just finished.
   cron.schedule('59 23 * * *', () => {

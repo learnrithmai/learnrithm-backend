@@ -8,6 +8,7 @@
  *   /churn             — cancelled/expired subscriptions
  *   /community <slug>  — one partner community: code, cap, who came in
  *   /communities       — all partner communities, ranked by redemptions
+ *   /ai [Nd]           — AI usage per feature (today, or last N days)
  *   /help              — command list
  *
  * Format rules: plain words, one fact per line, blank lines between sections,
@@ -18,6 +19,7 @@ import { buildStatusText, handleMuteCommand, handleUnmuteCommand } from '@/servi
 import prisma from '@/config/db/prisma';
 import { sendTelegramMessage, escapeHtml } from './telegramBot';
 import { aiStatsCommentary } from './telegramInsights';
+import { handleAiCommand } from './aiUsage/usageReport';
 import { formatAmount } from './telegramPurchaseNotifier';
 import { liveRevenue, revenueCatEntitlement, LiveRevenueReport } from './telegramLiveRevenue';
 import {
@@ -44,6 +46,7 @@ const HELP_TEXT = [
   '<code>/churn</code> — cancelled subscriptions',
   '<code>/community nlp-academy</code> — one community: code, cap, who came in',
   '<code>/communities</code> — all partner communities, ranked',
+  '<code>/ai</code> / <code>/ai 7d</code> — AI token usage + cost per feature (today, or last N days)',
   '<code>/status</code> — is everything up? errors, workers, jobs',
   '<code>/mute 1h</code> / <code>/unmute</code> — pause or resume alerts',
   '<code>/help</code> — this list',
@@ -77,6 +80,9 @@ export async function handleTelegramCommand(rawText: string): Promise<CommandRep
 
     case '/communities':
       return { text: await buildCommunitiesText() };
+
+    case '/ai':
+      return { text: await handleAiCommand(args[0]) };
 
     case '/status':
       return { text: buildStatusText() };

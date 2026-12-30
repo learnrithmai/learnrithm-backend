@@ -41,7 +41,7 @@ export const KitoReplyHandler = asyncWrapper(async (req: Request, res: Response)
         },
       ],
       // Default model (OPENAI_MODEL); the app waits 20s, so give up just before.
-      { temperature: 0.8, maxTokens: 80, timeoutMs: 19000 },
+      { feature: "kito_screen", temperature: 0.8, maxTokens: 80, timeoutMs: 19000 },
     );
     res.status(200).json({ reply: sanitizeKitoReply(result.content) });
   } catch {
@@ -64,7 +64,7 @@ export const KitoOpenerHandler = asyncWrapper(async (req: Request, res: Response
         { role: 'user', content: prompt.user },
       ],
       // Warm on purpose: the wording should differ per student.
-      { temperature: 1, maxTokens: 60, timeoutMs: 10000 },
+      { feature: "kito_screen", temperature: 1, maxTokens: 60, timeoutMs: 10000 },
     );
     res.status(200).json({ question: sanitizeKitoOpener(result.content) });
   } catch {

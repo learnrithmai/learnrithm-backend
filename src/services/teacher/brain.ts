@@ -207,7 +207,7 @@ export async function runTeacherTurn(input: {
         },
         onError: (e: unknown) => reject(e instanceof Error ? e : new Error(String(e))),
       },
-      { model: tutorModel(), temperature: 0.6, maxTokens: 1400, includeUsage: true },
+      { feature: "ai_teacher", model: tutorModel(), temperature: 0.6, maxTokens: 1400, includeUsage: true },
     );
   });
 

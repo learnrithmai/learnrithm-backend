@@ -10,6 +10,7 @@
  */
 
 import { openaiConfig } from '@/config/openai/openaiConfig';
+import { recordAiUsage, normalizeUsage, estimateTokens } from '@/services/aiUsage/usageRecorder';
 
 const TIMEOUT_MS = 15000;
 const MAX_TOKENS = 200;
@@ -37,6 +38,19 @@ export async function aiStatsCommentary(reportText: string): Promise<string | nu
   const apiKey = openaiConfig.apiKey;
   if (!apiKey) return null;
 
+  const startedAt = Date.now();
+  let recorded = false;
+  const record = (ok: boolean, usage: unknown, model: string, out = '', promptChars = 0) => {
+    if (recorded) return;
+    recorded = true;
+    recordAiUsage({
+      feature: 'telegram_insights',
+      model,
+      usage: normalizeUsage(usage) ?? { promptTokens: Math.ceil(promptChars / 4), cachedPromptTokens: 0, completionTokens: estimateTokens(out), estimated: ok },
+      ok,
+      latencyMs: Date.now() - startedAt,
+    });
+  };
   try {
     // Strip Telegram HTML so the model reads clean numbers.
     const clean = reportText
@@ -65,17 +79,20 @@ export async function aiStatsCommentary(reportText: string): Promise<string | nu
     });
 
     if (!res.ok) {
+      record(false, null, openaiConfig.model);
       console.warn(`[Telegram Insights] OpenAI ${res.status} — skipping AI take`);
       return null;
     }
 
     const json: any = await res.json();
     const text: string | undefined = json?.choices?.[0]?.message?.content?.trim();
+    record(!!text, json?.usage, json?.model || openaiConfig.model, text ?? '', clean.length + SYSTEM_PROMPT.length);
     if (!text) return null;
 
     console.log('[Telegram Insights] ✅ AI take generated');
     return text;
   } catch (error: any) {
+    record(false, null, openaiConfig.model);
     console.warn('[Telegram Insights] Skipped:', error?.message ?? error);
     return null;
   }

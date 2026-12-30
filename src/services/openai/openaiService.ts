@@ -4,6 +4,8 @@ import type OpenAI from "openai";
 import { openaiConfig, getCompletionTokenLimit, takesThinkingToggle } from "../../config/openai/openaiConfig";
 import logger from "../../utils/chalkLogger";
 import { monitoredAICall, trackTokenUsage, monitorAIStreaming } from "../../utils/aiServiceMonitoring";
+import { recordAiUsage, resolveFeature, normalizeUsage, estimateUsageFromText, withAiFeature, currentAiFeature } from "../aiUsage/usageRecorder";
+import "../aiUsage/usageStore";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -342,6 +344,7 @@ class OpenAIService {
     context?: string,
     retries = 3,
   ): Promise<string> {
+    return withAiFeature(currentAiFeature() ?? "chatbot", async () => {
     try {
       const messages: ChatMessage[] = [
         { role: "system", content: SYSTEM_PROMPTS.default },
@@ -359,6 +362,7 @@ class OpenAIService {
       logger.error("OpenAI API Error:", errorMessage);
       throw new Error(`Failed to generate chat response: ${errorMessage}`);
     }
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -374,8 +378,12 @@ class OpenAIService {
       retries?: number;
       timeoutMs?: number;
       responseFormat?: "json" | "text";
+      /** Short stable feature name for per-feature AI usage tracking. */
+      feature?: string;
     } = {},
   ): Promise<CompletionResult> {
+    // Resolve before any await so the caller frame is still on the stack.
+    const usageFeature = resolveFeature(options.feature, options.feature ? undefined : new Error().stack);
     const {
       model = this.model,
       temperature = openaiConfig.temperature,
@@ -424,8 +432,22 @@ class OpenAIService {
           }
 
           const openai = await this.getOpenAI();
-          const response = await openai.chat.completions.create(params, {
-            timeout: timeoutMs,
+          const startedAt = Date.now();
+          let response: OpenAI.ChatCompletion;
+          try {
+            response = await openai.chat.completions.create(params, {
+              timeout: timeoutMs,
+            });
+          } catch (err) {
+            recordAiUsage({ feature: usageFeature, model, usage: null, ok: false, latencyMs: Date.now() - startedAt });
+            throw err;
+          }
+          recordAiUsage({
+            feature: usageFeature,
+            model: response.model || model,
+            usage: normalizeUsage(response.usage) ?? estimateUsageFromText(messages, response.choices?.[0]?.message?.content ?? ""),
+            ok: !!response.choices?.[0]?.message?.content,
+            latencyMs: Date.now() - startedAt,
           });
 
           // Log response structure for debugging
@@ -509,16 +531,38 @@ class OpenAIService {
       model?: string;
       temperature?: number;
       maxTokens?: number;
-      /** Ask the provider for token usage on the final chunk (passed to onDone). */
+      /**
+       * Ask the provider for token usage on the final chunk (passed to onDone).
+       * Defaults to true so usage tracking gets real counts.
+       */
       includeUsage?: boolean;
+      /** Short stable feature name for per-feature AI usage tracking. */
+      feature?: string;
     } = {},
   ): Promise<void> {
+    const usageFeature = resolveFeature(options.feature, options.feature ? undefined : new Error().stack);
+    const startedAt = Date.now();
     const {
       model = this.model,
       temperature = openaiConfig.temperature,
       maxTokens = openaiConfig.maxTokens,
-      includeUsage = false,
+      includeUsage = true,
     } = options;
+    let streamedText = "";
+    let streamUsage: OpenAIUsage | undefined;
+    let streamModel = model;
+    let recorded = false;
+    const recordStream = (ok: boolean) => {
+      if (recorded) return;
+      recorded = true;
+      recordAiUsage({
+        feature: usageFeature,
+        model: streamModel,
+        usage: normalizeUsage(streamUsage) ?? estimateUsageFromText(messages, streamedText),
+        ok,
+        latencyMs: Date.now() - startedAt,
+      });
+    };
 
     // Same completion-cap clamp as chatCompletion (streaming path).
     const safeMaxTokens = Math.min(maxTokens, getCompletionTokenLimit(model));
@@ -557,16 +601,20 @@ class OpenAIService {
       );
 
       for await (const chunk of stream as unknown as AsyncIterable<OpenAI.ChatCompletionChunk>) {
-        if (chunk.usage) usage = chunk.usage as OpenAIUsage;
+        if (chunk.usage) usage = streamUsage = chunk.usage as OpenAIUsage;
+        if (chunk.model) streamModel = chunk.model;
         const delta = chunk.choices[0]?.delta?.content;
         if (delta) {
           fullText += delta;
+          streamedText = fullText;
           monitoredCallbacks.onToken(delta);
         }
       }
 
+      recordStream(true);
       monitoredCallbacks.onDone();
     } catch (error) {
+      recordStream(false);
       callbacks.onError(
         error instanceof Error ? error : new Error(String(error)),
       );
@@ -599,7 +647,10 @@ class OpenAIService {
     educationLevel?: string;
     language?: string;
     numberOfTopics?: number;
+    /** Per-feature AI usage tag (defaults to "course_topics"). */
+    feature?: string;
   }): Promise<CompletionResult> {
+    return withAiFeature(params.feature ?? currentAiFeature() ?? "course_topics", async () => {
     const {
       courseName,
       description,
@@ -637,6 +688,7 @@ Generate exactly ${numberOfTopics} topics. Return JSON:
       // topic-plan JSON fits well under gpt-4o-mini's 16384 completion cap
       { responseFormat: "json", maxTokens: 16000 },
     );
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -649,7 +701,10 @@ Generate exactly ${numberOfTopics} topics. Return JSON:
     contentType: string;
     educationLevel?: string;
     language?: string;
+    /** Per-feature AI usage tag (defaults to "lesson_generation"). */
+    feature?: string;
   }): Promise<CompletionResult> {
+    return withAiFeature(params.feature ?? currentAiFeature() ?? "lesson_generation", async () => {
     const {
       mainTopic,
       subtopicTitle,
@@ -679,6 +734,7 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
       // 3-5 paragraphs of lesson prose — fits comfortably in 4000 tokens
       { maxTokens: 4000 },
     );
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -694,7 +750,10 @@ Write 3-5 detailed paragraphs explaining this subtopic. Include examples, key co
     subtopics?: string[];
     /** Optional extracted document text — grounds questions in the source. */
     documentContent?: string;
+    /** Per-feature AI usage tag (defaults to "quiz_generation"). */
+    feature?: string;
   }): Promise<CompletionResult> {
+    return withAiFeature(params.feature ?? currentAiFeature() ?? "quiz_generation", async () => {
     const {
       topic,
       difficulty,
@@ -867,6 +926,7 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
     });
 
     return sequentialResult;
+    });
   }
 
   /**
@@ -1011,7 +1071,10 @@ Return JSON: {"questions":[{"question":"text","options":["A","B","C","D"],"corre
       correctAnswer: string;
       isCorrect: boolean;
     }>;
+    /** Per-feature AI usage tag (defaults to "quiz_analysis"). */
+    feature?: string;
   }): Promise<CompletionResult> {
+    return withAiFeature(params.feature ?? currentAiFeature() ?? "quiz_analysis", async () => {
     const { topic, score, totalQuestions, answeredQuestions } = params;
 
     // Simplify prompt to reduce token usage
@@ -1040,6 +1103,7 @@ Provide JSON analysis: {"summary":"...","strengths":["..."],"weaknesses":["..."]
       ],
       { responseFormat: "json", maxTokens: 8000, timeoutMs: 60000 },
     );
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -1054,7 +1118,10 @@ Provide JSON analysis: {"summary":"...","strengths":["..."],"weaknesses":["..."]
       correctAnswer: string;
       explanation?: string;
     }>;
+    /** Per-feature AI usage tag (defaults to "quiz_analysis"). */
+    feature?: string;
   }): Promise<CompletionResult> {
+    return withAiFeature(params.feature ?? currentAiFeature() ?? "quiz_analysis", async () => {
     const { quizTopic, failedQuestions } = params;
     const prompt = `Analyze these ${failedQuestions.length} failed quiz questions from a "${quizTopic}" assessment.
 
@@ -1092,6 +1159,7 @@ Return JSON:
       ],
       { responseFormat: "json", maxTokens: 2048 },
     );
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -1103,7 +1171,10 @@ Return JSON:
     mainTopicTitle: string;
     courseSubject: string;
     educationLevel?: string;
+    /** Per-feature AI usage tag (defaults to "topic_theory"). */
+    feature?: string;
   }): Promise<CompletionResult> {
+    return withAiFeature(params.feature ?? currentAiFeature() ?? "topic_theory", async () => {
     const { subtopicTitle, mainTopicTitle, courseSubject, educationLevel } =
       params;
     const prompt = `You are an expert educational content creator. Generate comprehensive, detailed theory content.
@@ -1126,6 +1197,7 @@ Write 3-5 comprehensive paragraphs explaining this topic in detail. Include key 
       // 3-5 paragraphs of lesson prose — fits comfortably in 4000 tokens
       { maxTokens: 4000 },
     );
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -1137,7 +1209,10 @@ Write 3-5 comprehensive paragraphs explaining this topic in detail. Include key 
     correctAnswer: string;
     explanation: string;
     topic?: string;
+    /** Per-feature AI usage tag (defaults to "video_search_query"). */
+    feature?: string;
   }): Promise<CompletionResult> {
+    return withAiFeature(params.feature ?? currentAiFeature() ?? "video_search_query", async () => {
     const { question, correctAnswer, explanation, topic } = params;
     const prompt = `Generate a concise YouTube search query to find an educational video explaining this quiz question concept.
 
@@ -1159,6 +1234,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
       ],
       { maxTokens: 100 },
     );
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -1177,6 +1253,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
     searchResults?: Array<{ title: string; url: string }>;
     images?: Array<{ src: string; caption?: string }>;
   } | null> {
+    return withAiFeature(currentAiFeature() ?? "chain_of_thought", async () => {
     try {
       const sysMessage: ChatMessage = {
         role: "system",
@@ -1214,6 +1291,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
     } catch {
       return null;
     }
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -1221,6 +1299,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
   // -----------------------------------------------------------------------
 
   async generateConversationTitle(firstMessage: string): Promise<string> {
+    return withAiFeature(currentAiFeature() ?? "chat_title", async () => {
     try {
       const result = await this.chatCompletion(
         [
@@ -1237,6 +1316,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
     } catch {
       return firstMessage.slice(0, 30) || "New Conversation";
     }
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -1246,6 +1326,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
   async generateChatSuggestions(
     conversationContext: string,
   ): Promise<string[]> {
+    return withAiFeature(currentAiFeature() ?? "chat_suggestions", async () => {
     try {
       const result = await this.chatCompletion(
         [
@@ -1264,6 +1345,7 @@ Return ONLY the search query string, nothing else. Make it specific enough to fi
     } catch {
       return [];
     }
+    });
   }
 
   // -----------------------------------------------------------------------

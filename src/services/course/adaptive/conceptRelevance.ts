@@ -56,7 +56,7 @@ export async function conceptRelevantToSubject(
           content: `Concept: "${a}"\nSubject domain: "${b}"\nIs this concept part of this subject's domain?`,
         },
       ],
-      { maxTokens: 5, temperature: 0, timeoutMs: 15000, retries: 1 },
+      { feature: "concept_relevance", maxTokens: 5, temperature: 0, timeoutMs: 15000, retries: 1 },
     );
     relevant = /^\s*yes\b/i.test(result?.content ?? '');
   } catch (err) {
@@ -98,7 +98,7 @@ export async function filterRelevantConcepts(
             content: `Subject domain: "${subject}"\nConcepts:\n${list}\n\nWhich indexes belong to this subject?`,
           },
         ],
-        { responseFormat: 'json', maxTokens: 200, temperature: 0, timeoutMs: 20000, retries: 1 },
+        { feature: "concept_relevance", responseFormat: 'json', maxTokens: 200, temperature: 0, timeoutMs: 20000, retries: 1 },
       );
       const parsed = JSON.parse(result?.content ?? '[]');
       // Models may return a bare array [1] or an object {"indexes":[1]} / {"relevant":[1]}

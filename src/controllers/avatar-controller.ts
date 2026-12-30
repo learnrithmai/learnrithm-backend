@@ -255,7 +255,7 @@ async function persistTutorSessionSummary(ctx: SessionSummaryContext): Promise<v
                 : "Write the ~50-word session log."),
           },
         ],
-        { maxTokens: 140, temperature: 0.4, timeoutMs: 15000 }
+        { feature: "avatar", maxTokens: 140, temperature: 0.4, timeoutMs: 15000 }
       );
       summary = result.content.trim();
     } catch {

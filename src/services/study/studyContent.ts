@@ -241,7 +241,7 @@ async function askJson(system: string, user: string, opts: CallOptions): Promise
       { role: "system", content: system },
       { role: "user", content: user },
     ],
-    { responseFormat: "json", maxTokens: opts.maxTokens, timeoutMs: Math.max(1500, opts.timeoutMs), retries: 0, temperature: 0.4 }
+    { feature: "study_content", responseFormat: "json", maxTokens: opts.maxTokens, timeoutMs: Math.max(1500, opts.timeoutMs), retries: 0, temperature: 0.4 }
   );
   return parseJson(res?.content ?? "");
 }

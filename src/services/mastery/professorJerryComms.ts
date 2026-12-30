@@ -70,7 +70,7 @@ Write the email body. You MUST include:
 
 Talk like a cool, caring teacher — not stiff, not trying too hard, just genuine.`,
       },
-    ], { responseFormat: 'text', maxTokens: 500, temperature: 0.85, timeoutMs: 30000 });
+    ], { feature: "professor_jerry", responseFormat: 'text', maxTokens: 500, temperature: 0.85, timeoutMs: 30000 });
     return result.content.trim();
   } catch (err) {
     logger.warn('ProfessorJerry', `AI body generation failed, using fallback: ${err}`);

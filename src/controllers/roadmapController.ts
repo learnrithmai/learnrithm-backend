@@ -160,7 +160,7 @@ export const generateRoadmap = async (
 
   // ── Primary: AI-generated roadmap (topics + subtopic titles only) ───────
   try {
-    const result = await openaiService.generateCourseTopics({
+    const result = await openaiService.generateCourseTopics({ feature: "roadmap",
       courseName: rawSubject,
       educationLevel: level,
       numberOfTopics: ROADMAP_TOPIC_COUNT,

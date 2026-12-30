@@ -226,7 +226,7 @@ export const getOnboardingSample = async (
 
   // ── Primary: AI-generated questions on the user's subject ──────────────
   try {
-    const aiResult = await openaiService.generateQuiz({
+    const aiResult = await openaiService.generateQuiz({ feature: "onboarding_sample",
       topic: promptSubject || "general knowledge",
       numberOfQuestions: count,
       difficulty: "easy",

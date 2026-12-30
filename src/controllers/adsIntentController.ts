@@ -52,7 +52,7 @@ async function generateSingle(prompt: string): Promise<IntentResult> {
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: prompt },
       ],
-      {
+      { feature: "ads_intent",
         // inherit openaiService default model (OPENAI_MODEL) — a hardcoded
         // model bypasses the provider switch and calls OpenAI directly.
         // Warm (NOT 0) on purpose — the whole point is the model phrasing
@@ -86,7 +86,7 @@ async function generateBatch(prompt: string, count: number) {
         { role: 'system', content: `${SYSTEM_PROMPT}\n\n${buildBatchInstruction(count)}` },
         { role: 'user', content: prompt },
       ],
-      {
+      { feature: "ads_intent",
         temperature: 1,
         // ~30 tokens a sentence plus the JSON wrapper, with wide headroom: on
         // reasoning models the hidden reasoning tokens come out of this same
