@@ -2,7 +2,7 @@
  * Raw-MongoDB persistence for AI usage (no Prisma model — same raw-command
  * approach as xp_daily / question_of_the_day).
  *
- *   ai_usage_daily   _id = <yyyy-MM-dd>|<feature>|<model>   counters, TTL 35 days
+ *   ai_usage_daily   _id = <yyyy-MM-dd>|<feature>|<model>   counters, TTL 400 days
  *   ai_usage_hourly  _id = <yyyy-MM-ddTHH>|<feature>        cost/requests, TTL 8 days
  *
  * Pending in-memory deltas are $inc-upserted every 30s, so a container
@@ -111,7 +111,7 @@ function mergeDaily(rows: DailyRow[]): DailyRow[] {
 export async function loadDailyRows(fromDay: string, toDay: string): Promise<DailyRow[]> {
   const pending = [...aggregator.pending.values()].filter((r) => r.day >= fromDay && r.day <= toDay);
   try {
-    const res = await runCommand({ find: AI_USAGE_COLLECTIONS.daily, filter: { day: { $gte: fromDay, $lte: toDay } }, limit: 20000 });
+    const res = await runCommand({ find: AI_USAGE_COLLECTIONS.daily, filter: { day: { $gte: fromDay, $lte: toDay } }, projection: { expiresAt: 0 }, limit: 60000, batchSize: 60000 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const stored: DailyRow[] = firstBatch(res).map((d: any) => ({
       day: d.day, feature: d.feature, model: d.model,
@@ -127,7 +127,7 @@ export async function loadDailyRows(fromDay: string, toDay: string): Promise<Dai
 export async function loadHourlyRows(fromHour: string, toHour: string): Promise<HourlyRow[]> {
   const pending = [...aggregator.pendingHourly.values()].filter((r) => r.hour >= fromHour && r.hour <= toHour);
   try {
-    const res = await runCommand({ find: AI_USAGE_COLLECTIONS.hourly, filter: { hour: { $gte: fromHour, $lte: toHour } }, limit: 50000 });
+    const res = await runCommand({ find: AI_USAGE_COLLECTIONS.hourly, filter: { hour: { $gte: fromHour, $lte: toHour } }, projection: { expiresAt: 0 }, limit: 50000, batchSize: 50000 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const stored: HourlyRow[] = firstBatch(res).map((d: any) => ({ hour: d.hour, feature: d.feature, costUsd: Number(d.costUsd) || 0, requests: Number(d.requests) || 0 }));
     const m = new Map<string, HourlyRow>();

@@ -8,7 +8,7 @@
 import cron from 'node-cron';
 import { sendTelegramMessage, escapeHtml } from '@/services/telegramBot';
 import { sendAlert } from '@/services/monitoring/alerts';
-import { addCounters, emptyCounters, utcDay, utcHour, type DailyRow, type HourlyRow, type UsageCounters } from './usageRecorder';
+import { addCounters, emptyCounters, RETENTION_DAYS, utcDay, utcHour, type DailyRow, type HourlyRow, type UsageCounters } from './usageRecorder';
 import { loadDailyRows, loadHourlyRows, flushAiUsage } from './usageStore';
 
 const DAY = 86_400_000;
@@ -135,10 +135,13 @@ export async function sendDailyAiUsageReport(): Promise<{ sent: boolean }> {
 export async function handleAiCommand(arg: string | undefined, now = Date.now()): Promise<string> {
   const a = (arg ?? '').trim().toLowerCase();
   if (a === 'yesterday') return buildDailyAiUsageText(now);
-  const m = a.match(/^(\d{1,2})d?$/);
+  if (a === 'week' || a === 'weekly') return buildPeriodAiUsageText('weekly', now);
+  if (a === 'month' || a === 'monthly') return buildPeriodAiUsageText('monthly', now);
+  if (a === 'year' || a === 'yearly') return buildPeriodAiUsageText('yearly', now);
+  const m = a.match(/^(\d{1,3})d?$/);
   await flushAiUsage();
   if (m && Number(m[1]) > 0) {
-    const days = Math.min(Number(m[1]), 35);
+    const days = Math.min(Number(m[1]), RETENTION_DAYS);
     const from = utcDay(now - (days - 1) * DAY);
     const to = utcDay(now);
     const s = summarize(await loadDailyRows(from, to), `${from} → ${to} (UTC, incl. today so far)`, days);
@@ -147,6 +150,91 @@ export async function handleAiCommand(arg: string | undefined, now = Date.now())
   const today = utcDay(now);
   const s = summarize(await loadDailyRows(today, today), `${today} so far (UTC)`, 1);
   return formatSummary(s, { title: 'AI usage — today' });
+}
+
+// ────────────────────────────────────────────────────────────────
+// Weekly / monthly / yearly (complete UTC periods)
+// ────────────────────────────────────────────────────────────────
+
+export type ReportPeriod = 'weekly' | 'monthly' | 'yearly';
+export interface PeriodRange { from: string; to: string; prevFrom: string; prevTo: string; days: number; prevDays: number; label: string; prevLabel: string }
+
+const isoDay = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY) + 1;
+
+/** The period just ended: last 7 complete days, previous calendar month, previous calendar year. */
+export function periodRange(period: ReportPeriod, now = Date.now()): PeriodRange {
+  const d = new Date(now);
+  const y = d.getUTCFullYear();
+  const mo = d.getUTCMonth();
+  let from: string, to: string, prevFrom: string, prevTo: string, label: string, prevLabel: string;
+  if (period === 'weekly') {
+    to = utcDay(now - DAY); from = utcDay(now - 7 * DAY);
+    prevTo = utcDay(now - 8 * DAY); prevFrom = utcDay(now - 14 * DAY);
+    label = `${from} → ${to}`; prevLabel = 'week before';
+  } else if (period === 'monthly') {
+    from = isoDay(y, mo - 1, 1); to = isoDay(y, mo, 0);
+    prevFrom = isoDay(y, mo - 2, 1); prevTo = isoDay(y, mo - 1, 0);
+    label = from.slice(0, 7); prevLabel = prevFrom.slice(0, 7);
+  } else {
+    from = isoDay(y - 1, 0, 1); to = isoDay(y - 1, 11, 31);
+    prevFrom = isoDay(y - 2, 0, 1); prevTo = isoDay(y - 2, 11, 31);
+    label = String(y - 1); prevLabel = String(y - 2);
+  }
+  return { from, to, prevFrom, prevTo, days: daysBetween(from, to), prevDays: daysBetween(prevFrom, prevTo), label, prevLabel };
+}
+
+function pctChange(cur: number, prev: number): string {
+  if (prev <= 0) return cur > 0 ? 'new' : 'flat';
+  const p = Math.round(((cur - prev) / prev) * 100);
+  return `${p >= 0 ? '+' : '−'}${Math.abs(p)}%`;
+}
+
+/** Lines for the digest's AI usage section (same period as the report). */
+export async function aiUsageSectionLines(period: ReportPeriod, now = Date.now(), maxRows = 5): Promise<string[]> {
+  await flushAiUsage();
+  const r = periodRange(period, now);
+  const [rows, prevRows] = await Promise.all([loadDailyRows(r.from, r.to), loadDailyRows(r.prevFrom, r.prevTo)]);
+  const s = summarize(rows, r.label, r.days);
+  const p = summarize(prevRows, r.prevLabel, r.prevDays);
+  const t = s.total;
+  const lines = ['<b>AI usage</b> (UTC days)'];
+  if (!t.requests) {
+    lines.push('No AI calls recorded.');
+    return lines;
+  }
+  lines.push(`Requests: ${t.requests.toLocaleString('en-US')}${t.failed ? ` (${t.failed} failed)` : ''}`);
+  lines.push(`Tokens: ${fmtTokens(t.promptTokens)} in (${fmtTokens(t.cachedPromptTokens)} cached) / ${fmtTokens(t.completionTokens)} out`);
+  lines.push(`Est. cost: ${fmtUsd(t.costUsd)} (${fmtUsd(t.costUsd / s.days)}/day)`);
+  if (p.total.requests) {
+    lines.push(`vs ${escapeHtml(r.prevLabel)}: cost ${fmtUsd(p.total.costUsd)} (${pctChange(t.costUsd, p.total.costUsd)}), requests ${p.total.requests.toLocaleString('en-US')} (${pctChange(t.requests, p.total.requests)})`);
+  }
+  const prevByFeature = new Map(p.features.map((f) => [f.feature, f.costUsd]));
+  for (const f of s.features.slice(0, maxRows)) {
+    const share = t.costUsd > 0 ? Math.round((f.costUsd / t.costUsd) * 100) : 0;
+    const prev = prevByFeature.get(f.feature);
+    const change = p.total.requests ? ` (${pctChange(f.costUsd, prev ?? 0)})` : '';
+    lines.push(`<code>${escapeHtml(f.feature)}</code> ${fmtUsd(f.costUsd)} · ${share}%${change}`);
+  }
+  if (s.features.length > maxRows) lines.push(`…${s.features.length - maxRows} more features`);
+  return lines;
+}
+
+export async function buildPeriodAiUsageText(period: ReportPeriod, now = Date.now()): Promise<string> {
+  const r = periodRange(period, now);
+  const title = { weekly: 'AI usage — last week', monthly: 'AI usage — last month', yearly: 'AI usage — last year' }[period];
+  const lines = await aiUsageSectionLines(period, now, 15);
+  return [`<b>${title}</b>`, `${r.label} (${r.from} → ${r.to})`, '', ...lines.slice(1)].join('\n');
+}
+
+/** Build (and optionally send) a report on demand — used by the monitor test endpoint. */
+export async function buildAiUsageReportText(period: string, now = Date.now()): Promise<string | null> {
+  switch (period) {
+    case 'today': return handleAiCommand(undefined, now);
+    case 'daily': return buildDailyAiUsageText(now);
+    case 'weekly': case 'monthly': case 'yearly': return buildPeriodAiUsageText(period, now);
+    default: return null;
+  }
 }
 
 /** One line for the end-of-day digest. */

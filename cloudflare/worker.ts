@@ -25,7 +25,7 @@ interface Env {
 
 const INTERNAL_PREFIX = "/api/v2/internal/";
 /** Internal paths an external fixer may reach with a valid x-monitor-key. */
-const MONITOR_PUBLIC = /^\/api\/v2\/internal\/monitor\/(incidents(\/[\w-]+(\/note)?)?|notify|test-error|config)$/;
+const MONITOR_PUBLIC = /^\/api\/v2\/internal\/monitor\/(incidents(\/[\w-]+(\/note)?)?|notify|test-error|config|ai-usage\/report)$/;
 
 /** Constant-time string compare (Workers have no timingSafeEqual on strings). */
 export function keyMatches(got: string | null, expected: string | undefined): boolean {

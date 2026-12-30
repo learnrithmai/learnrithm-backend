@@ -6,9 +6,9 @@ vi.mock('@/services/telegramBot', () => ({
 }));
 vi.mock('@/services/monitoring/alerts', () => ({ sendAlert: vi.fn() }));
 
-import { summarize, formatSummary, topChanges, detectSpikes, handleAiCommand, buildDailyAiUsageText, aiUsageDigestLine, checkAiUsageSpikes } from '../usageReport';
+import { summarize, formatSummary, topChanges, detectSpikes, handleAiCommand, buildDailyAiUsageText, aiUsageDigestLine, checkAiUsageSpikes, periodRange, aiUsageSectionLines, buildAiUsageReportText } from '../usageReport';
 import { __setAiUsageRunCommandForTests, flushAiUsage, AI_USAGE_COLLECTIONS } from '../usageStore';
-import { aggregator, emptyCounters, recordAiUsage, type DailyRow } from '../usageRecorder';
+import { aggregator, emptyCounters, recordAiUsage, RETENTION_DAYS, type DailyRow } from '../usageRecorder';
 import { sendAlert } from '@/services/monitoring/alerts';
 
 const row = (day: string, feature: string, costUsd: number, extra: Partial<DailyRow> = {}): DailyRow => ({
@@ -25,7 +25,7 @@ function fakeMongo() {
     if (cmd.update) {
       for (const u of cmd.updates) {
         const c = col(cmd.update);
-        const doc = c.get(u.q._id) ?? { _id: u.q._id };
+        const doc: Record<string, unknown> = c.get(u.q._id) ?? { _id: u.q._id };
         for (const [k, v] of Object.entries(u.u.$inc)) doc[k] = ((doc[k] as number) ?? 0) + (v as number);
         Object.assign(doc, u.u.$set);
         c.set(u.q._id, doc);
@@ -134,5 +134,56 @@ describe('store + /ai command', () => {
     const spikes = await checkAiUsageSpikes(now);
     expect(spikes.map((s) => s.feature)).toEqual(['kito_screen']);
     expect(sendAlert).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('weekly / monthly / yearly sections', () => {
+  let mongo: ReturnType<typeof fakeMongo>;
+  beforeEach(() => {
+    mongo = fakeMongo();
+    __setAiUsageRunCommandForTests(mongo.run);
+    aggregator.drain();
+  });
+  const usage = { promptTokens: 1_000_000, cachedPromptTokens: 500_000, completionTokens: 0, estimated: false }; // $0.0765
+  const at = (iso: string) => Date.parse(iso);
+
+  it('computes complete UTC periods', () => {
+    const now = at('2027-01-01T08:00:00Z');
+    expect(periodRange('weekly', now)).toMatchObject({ from: '2026-12-25', to: '2026-12-31', prevFrom: '2026-12-18', prevTo: '2026-12-24', days: 7 });
+    expect(periodRange('monthly', now)).toMatchObject({ from: '2026-12-01', to: '2026-12-31', prevFrom: '2026-11-01', prevTo: '2026-11-30', days: 31, prevDays: 30 });
+    expect(periodRange('yearly', now)).toMatchObject({ from: '2026-01-01', to: '2026-12-31', prevFrom: '2025-01-01', prevTo: '2025-12-31', days: 365 });
+  });
+
+  it('monthly section compares with the month before', async () => {
+    recordAiUsage({ feature: 'ai_teacher', model: 'deepseek-flash', usage, ok: true, latencyMs: 1, at: at('2026-12-10T10:00:00Z') });
+    recordAiUsage({ feature: 'ai_teacher', model: 'deepseek-flash', usage, ok: true, latencyMs: 1, at: at('2026-12-11T10:00:00Z') });
+    recordAiUsage({ feature: 'qotd', model: 'deepseek-flash', usage, ok: true, latencyMs: 1, at: at('2026-12-12T10:00:00Z') });
+    recordAiUsage({ feature: 'ai_teacher', model: 'deepseek-flash', usage, ok: true, latencyMs: 1, at: at('2026-11-12T10:00:00Z') });
+    const text = (await aiUsageSectionLines('monthly', at('2027-01-01T08:00:00Z'))).join('\n');
+    expect(text).toContain('Requests: 3');
+    expect(text).toContain('3.00M in (1.50M cached)');
+    expect(text).toContain('vs 2026-11: cost $0.08 (+200%), requests 1 (+200%)');
+    expect(text).toContain('<code>ai_teacher</code> $0.15 · 67% (+100%)');
+    expect(text).toContain('<code>qotd</code> $0.08 · 33% (new)');
+  });
+
+  it('yearly section works across 400-day retention and omits the comparison without prior data', async () => {
+    recordAiUsage({ feature: 'qotd', model: 'deepseek-flash', usage, ok: true, latencyMs: 1, at: at('2026-02-01T10:00:00Z') });
+    const text = (await aiUsageSectionLines('yearly', at('2027-01-01T08:00:00Z'))).join('\n');
+    expect(text).toContain('Requests: 1');
+    expect(text).not.toContain('vs 2025');
+    expect(RETENTION_DAYS).toBe(400);
+    const doc = mongo.cols[AI_USAGE_COLLECTIONS.daily].get('2026-02-01|qotd|deepseek-flash')!;
+    expect(Date.parse((doc.expiresAt as { $date: string }).$date) - Date.parse('2026-02-01')).toBe(401 * 86_400_000);
+  });
+
+  it('/ai month and /ai year and /ai 90d', async () => {
+    recordAiUsage({ feature: 'qotd', model: 'deepseek-flash', usage, ok: true, latencyMs: 1, at: at('2026-12-02T10:00:00Z') });
+    const now = at('2027-01-01T08:00:00Z');
+    expect(await handleAiCommand('month', now)).toContain('AI usage — last month');
+    expect(await handleAiCommand('year', now)).toContain('AI usage — last year');
+    expect(await handleAiCommand('90d', now)).toContain('last 90 days');
+    expect(await handleAiCommand('999d', now)).toContain('last 400 days');
+    expect(await buildAiUsageReportText('bogus', now)).toBeNull();
   });
 });

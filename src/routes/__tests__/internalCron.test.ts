@@ -77,6 +77,13 @@ describe('worker monitor key gate', () => {
     expect((await call('/api/v2/internal/monitor/config', { headers: { 'x-monitor-key': 'nope' } })).status).toBe(404);
     expect((await call('/api/v2/internal/monitor/config', { headers: { 'x-monitor-key': KEY } })).status).toBe(200);
   });
+  it('forwards the keyed AI usage test report, hides it without the key', async () => {
+    const path = '/api/v2/internal/monitor/ai-usage/report?period=daily';
+    expect((await call(path, { method: 'POST' })).status).toBe(404);
+    expect((await call(path, { method: 'POST', headers: { 'x-monitor-key': 'nope' } })).status).toBe(404);
+    expect((await call(path, { method: 'POST', headers: { 'x-monitor-key': KEY } })).status).toBe(200);
+    expect((await call('/api/v2/internal/monitor/ai-usage/other', { method: 'POST', headers: { 'x-monitor-key': KEY } })).status).toBe(404);
+  });
   it('worker exception hook: 404 unless keyed POST, throws when authorized', async () => {
     expect((await call('/__monitor/test-worker-exception', { method: 'POST' })).status).toBe(404);
     expect((await call('/__monitor/test-worker-exception', { method: 'POST', headers: { 'x-monitor-key': 'nope' } })).status).toBe(404);

@@ -24,3 +24,29 @@ describe("GET /internal/monitor/config", () => {
     expect(JSON.stringify(res.body)).not.toContain("sk_car");
   });
 });
+
+vi.mock("@/services/aiUsage/usageReport", () => ({
+  buildAiUsageReportText: vi.fn(async (p: string) => (["today", "daily", "weekly", "monthly", "yearly"].includes(p) ? `<b>AI usage ${p}</b>` : null)),
+}));
+vi.mock("@/services/telegramBot", async (orig) => ({ ...(await orig<object>()), sendTelegramMessage: vi.fn(async () => ({ sent: true })) }));
+
+describe("POST /internal/monitor/ai-usage/report", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const url = "/api/v2/internal/monitor/ai-usage/report";
+
+  it("is hidden without (or with a wrong) monitor key", async () => {
+    vi.stubEnv("MONITOR_API_KEY", "k".repeat(32));
+    expect((await request(app).post(`${url}?period=daily`)).status).toBe(404);
+    expect((await request(app).post(`${url}?period=daily`).set("x-monitor-key", "nope")).status).toBe(404);
+  });
+
+  it("sends the report and returns its text; rejects unknown periods", async () => {
+    vi.stubEnv("MONITOR_API_KEY", "k".repeat(32));
+    const res = await request(app).post(`${url}?period=monthly`).set("x-monitor-key", "k".repeat(32));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ period: "monthly", sent: true, text: "<b>AI usage monthly</b>" });
+    const dry = await request(app).post(`${url}?period=yearly&send=0`).set("x-monitor-key", "k".repeat(32));
+    expect(dry.body.sent).toBe(false);
+    expect((await request(app).post(`${url}?period=hourly`).set("x-monitor-key", "k".repeat(32))).status).toBe(400);
+  });
+});

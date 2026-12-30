@@ -15,7 +15,7 @@ import { dailyErrorLine } from '@/services/monitoring/errorWatch';
 import { withHeartbeat } from '@/services/monitoring/heartbeats';
 import cron from 'node-cron';
 import { aiStatsCommentary } from './telegramInsights';
-import { aiUsageDigestLine, initAiUsageReports } from './aiUsage/usageReport';
+import { aiUsageDigestLine, aiUsageSectionLines, initAiUsageReports } from './aiUsage/usageReport';
 import { sendTelegramMessage, escapeHtml, trendPercent, telegramConfigured } from './telegramBot';
 import { formatAmount } from './telegramPurchaseNotifier';
 import { liveRevenue, liveProCounts, LiveRevenueReport, ProviderRevenue } from './telegramLiveRevenue';
@@ -288,6 +288,13 @@ export async function buildWeeklyReportText(): Promise<string> {
     lines.push(escapeHtml(ai));
   }
 
+  try {
+    lines.push('');
+    lines.push(...(await aiUsageSectionLines('weekly')));
+  } catch {
+    /* never block the report */
+  }
+
   return lines.join('\n');
 }
 
@@ -380,6 +387,13 @@ export async function buildMonthlyReportText(): Promise<string> {
     lines.push(escapeHtml(ai));
   }
 
+  try {
+    lines.push('');
+    lines.push(...(await aiUsageSectionLines('monthly')));
+  } catch {
+    /* never block the report */
+  }
+
   return lines.join('\n');
 }
 
@@ -461,6 +475,13 @@ export async function buildYearlyReportText(): Promise<string> {
     lines.push('');
     lines.push('<b>AI take</b>');
     lines.push(escapeHtml(ai));
+  }
+
+  try {
+    lines.push('');
+    lines.push(...(await aiUsageSectionLines('yearly')));
+  } catch {
+    /* never block the report */
   }
 
   return lines.join('\n');

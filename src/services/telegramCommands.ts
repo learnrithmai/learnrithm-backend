@@ -46,7 +46,7 @@ const HELP_TEXT = [
   '<code>/churn</code> — cancelled subscriptions',
   '<code>/community nlp-academy</code> — one community: code, cap, who came in',
   '<code>/communities</code> — all partner communities, ranked',
-  '<code>/ai</code> / <code>/ai 7d</code> — AI token usage + cost per feature (today, or last N days)',
+  '<code>/ai</code> / <code>/ai 7d</code> / <code>/ai month</code> / <code>/ai year</code> — AI token usage + cost per feature',
   '<code>/status</code> — is everything up? errors, workers, jobs',
   '<code>/mute 1h</code> / <code>/unmute</code> — pause or resume alerts',
   '<code>/help</code> — this list',

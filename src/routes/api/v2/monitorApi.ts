@@ -12,6 +12,8 @@ import { incidentStore } from '@/services/monitoring/context';
 import { componentIncidents } from '@/services/monitoring';
 import { RateLimiter } from '@/services/monitoring/alertCore';
 import { sendAlertAsync } from '@/services/monitoring/alerts';
+import { sendTelegramMessage } from '@/services/telegramBot';
+import { buildAiUsageReportText } from '@/services/aiUsage/usageReport';
 
 export const MONITOR_KEY_HEADER = 'x-monitor-key';
 
@@ -29,6 +31,27 @@ export function requireMonitorKey(req: Request, res: Response, next: NextFunctio
 
 const notifyLimiter = new RateLimiter(10, 60 * 60_000);
 const router = Router();
+
+/**
+ * On-demand AI usage report: builds the report for ?period=today|daily|
+ * weekly|monthly|yearly, sends it to the founder Telegram chat (unless
+ * ?send=0) and returns its text. Counts only — no prompts or user data.
+ */
+router.post('/ai-usage/report', requireMonitorKey, async (req: Request, res: Response) => {
+  const period = String(req.query.period ?? 'today');
+  try {
+    const text = await buildAiUsageReportText(period);
+    if (text === null) {
+      res.status(400).json({ error: 'period must be today, daily, weekly, monthly or yearly' });
+      return;
+    }
+    const send = String(req.query.send ?? '1') !== '0';
+    const sent = send ? (await sendTelegramMessage(text.slice(0, 4000))).sent : false;
+    res.status(200).json({ period, sent, text });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'failed' });
+  }
+});
 
 router.get('/incidents', requireMonitorKey, (req: Request, res: Response) => {
   const raw = String(req.query.status ?? 'open');

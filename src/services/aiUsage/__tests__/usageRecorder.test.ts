@@ -93,7 +93,7 @@ describe('aggregation', () => {
 
   it(`prunes local rows older than ${RETENTION_DAYS} days`, () => {
     const a = new UsageAggregator();
-    a.record({ feature: 'old', model: 'm', usage, ok: true, latencyMs: 1, at: day1 - 40 * 86_400_000 });
+    a.record({ feature: 'old', model: 'm', usage, ok: true, latencyMs: 1, at: day1 - (RETENTION_DAYS + 5) * 86_400_000 });
     a.record({ feature: 'new', model: 'm', usage, ok: true, latencyMs: 1, at: day1 });
     expect([...a.local.values()].map((r) => r.feature)).toEqual(['new']);
   });

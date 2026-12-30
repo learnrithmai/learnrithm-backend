@@ -157,7 +157,8 @@ export interface UsageEvent {
   at?: number;
 }
 
-export const RETENTION_DAYS = 35;
+/** Daily rows are kept ~13 months so monthly and yearly reports work. */
+export const RETENTION_DAYS = 400;
 
 export function emptyCounters(): UsageCounters {
   return { requests: 0, failed: 0, estimated: 0, promptTokens: 0, cachedPromptTokens: 0, completionTokens: 0, costUsd: 0, latencyMs: 0 };
